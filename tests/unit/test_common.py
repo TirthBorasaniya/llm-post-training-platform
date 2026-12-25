@@ -3,6 +3,7 @@
 import json
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -19,7 +20,7 @@ from llmplatform.common.hardware import (
 from llmplatform.common.hashing import sha256_file, sha256_json, sha256_text
 from llmplatform.common.io import read_jsonl, write_jsonl
 from llmplatform.common.logging_utils import JsonFormatter
-from llmplatform.common.results import build_results, load_results, write_results
+from llmplatform.common.results import build_results, load_results, read_code_version, write_results
 from llmplatform.common.settings import Settings
 
 pytestmark = pytest.mark.unit
@@ -179,3 +180,23 @@ def test_json_formatter_fields() -> None:
     assert payload["level"] == "info"
     assert payload["run_id"] == "r1"
     assert "ts" in payload
+
+
+@pytest.mark.parametrize(
+    ("changed", "dirty"),
+    [([], False), (["results/contracts/a.json"], False), (["src/x.py", "results/a.json"], True)],
+)
+def test_results_files_do_not_mark_the_code_as_modified(
+    changed: list[str], dirty: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A run that writes several results files records the same clean version in each."""
+
+    def fake_run(command: list[str], **_: object) -> SimpleNamespace:
+        if "rev-parse" in command:
+            return SimpleNamespace(stdout="abc1234\n")
+        hidden = ":(exclude)results" in command
+        listed = [name for name in changed if not (hidden and name.startswith("results/"))]
+        return SimpleNamespace(stdout="".join(f"?? {name}\n" for name in listed))
+
+    monkeypatch.setattr("llmplatform.common.results.subprocess.run", fake_run)
+    assert read_code_version(tmp_path) == ("abc1234", "abc1234-dirty" if dirty else None)

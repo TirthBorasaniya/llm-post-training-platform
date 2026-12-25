@@ -7,7 +7,7 @@ import pytest
 import yaml
 
 from llmplatform.common.compute import load_compute
-from llmplatform.common.render import BLOCKS, process
+from llmplatform.common.render import BLOCKS, process, render_text
 
 pytestmark = pytest.mark.unit
 
@@ -50,18 +50,26 @@ def test_readme_follows_the_template(root: Path) -> None:
     )
 
 
-def test_readme_has_a_block_for_every_experiment_and_none_are_filled(root: Path) -> None:
-    text = (root / "README.md").read_text()
-    for name in ["headline", *[n for n in BLOCKS if n != "data_manifest"]]:
-        assert f"<!-- results:{name}:start -->\n<!-- results:{name}:end -->" in text, name
-    assert (
-        "<!-- results:data_manifest:start -->\n<!-- results:data_manifest:end -->"
-        in (root / "docs/DATA.md").read_text()
-    )
+def test_every_experiment_has_one_block(root: Path) -> None:
+    readme = (root / "README.md").read_text()
+    data = (root / "docs/DATA.md").read_text()
+    for name in ["headline", *BLOCKS]:
+        text = data if name == "data_manifest" else readme
+        for marker in ("start", "end"):
+            assert text.count(f"<!-- results:{name}:{marker} -->") == 1, name
 
 
-def test_results_check_passes_with_no_results(root: Path, tmp_path: Path) -> None:
-    assert process(root, tmp_path / "empty-results", o_check=True) == []
+def test_blocks_show_exactly_the_results_files(root: Path) -> None:
+    assert process(root, root / "results", o_check=True) == []
+
+
+def test_blocks_are_empty_without_results(root: Path, tmp_path: Path) -> None:
+    for name in ("README.md", "docs/DATA.md"):
+        target = tmp_path / name
+        target.parent.mkdir(exist_ok=True)
+        target.write_text(render_text((root / name).read_text(), tmp_path / "results"))
+        assert ":start -->\n<!-- results:" in target.read_text()
+    assert process(tmp_path, tmp_path / "results", o_check=True) == []
 
 
 def test_readme_contains_no_status_text_or_roadmap(root: Path) -> None:
