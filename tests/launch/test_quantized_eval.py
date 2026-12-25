@@ -14,8 +14,9 @@ VARIANTS = {
     "eval-variant-awq": ("distilled_1_5b_awq", 30000),
     "eval-variant-gguf": ("teacher_q4km", 8080),
 }
-# packages IFEval imports, declared by lm-eval as an optional extra
+# optional extras of lm-eval: what IFEval imports, and what every chat server model needs
 IFEVAL_PACKAGES = {"langdetect", "immutabledict", "nltk"}
+API_PACKAGES = {"aiohttp", "requests", "tenacity", "tqdm"}
 
 
 @pytest.mark.parametrize("name", VARIANTS)
@@ -41,7 +42,7 @@ def test_served_name_matches_the_evaluated_name(name: str, job_runs: dict[str, J
 
 
 @pytest.mark.parametrize("environment", ["eval", "eval-vllm"])
-def test_evaluation_environments_hold_the_ifeval_packages(root: Path, environment: str) -> None:
+def test_evaluation_environments_hold_the_optional_packages(root: Path, environment: str) -> None:
     text = (root / "envs" / f"{environment}.txt").read_text()
     pinned = set(re.findall(r"^([a-z0-9-]+)==", text, flags=re.MULTILINE))
-    assert pinned >= IFEVAL_PACKAGES
+    assert pinned >= IFEVAL_PACKAGES | API_PACKAGES

@@ -1,5 +1,6 @@
 """Verify that every flag the platform passes exists in the installed engine versions."""
 
+import argparse
 import sys
 
 from llmplatform.serve.flags import HELP_COMMANDS, check_tool
@@ -7,6 +8,7 @@ from llmplatform.serve.flags import HELP_COMMANDS, check_tool
 
 def main() -> int:
     """Check each tool whose command is available and report missing flags."""
+    argparse.ArgumentParser(description=__doc__).parse_args()
     status = 0
     for tool in HELP_COMMANDS:
         try:

@@ -33,6 +33,8 @@ A job that asks for more GPUs than the backend allows fails before submission wi
 
 `make test-launch` runs every job script on a CPU through both backends and checks the resulting commands against the pinned packages. It downloads about 120 MB of engine source on first use, into `.cache/engine-sources` or the directory named by `ENGINE_SOURCE_DIR`. It does not load a model or start a server, so run a short job of each kind on a new machine before a long one.
 
+`python scripts/ci_local.py [JOB ...]` runs CI jobs in a fresh clone of the current commit, with a new virtual environment and without the caches and variables of this checkout. It reads the commands from the workflow files. Use it for a failure that appears in CI but not in the working copy. `--include PATH` adds an uncommitted file or folder. The clones stay in `.tmp/ci-local`, about 1.5 GB for a job that installs PyTorch.
+
 ## Secrets and storage
 
 Secrets for job bodies live in `~/.llmplatform.env` on the machine that runs them (mode 600, never synced), with `HF_TOKEN`, `GROQ_API_KEY`, `HF_NAMESPACE`, and optionally `PLATFORM_ROOT` and `LLAMA_CPP_DIR`. `jobs/common.sh` sources it. `.env` in the repository holds `REMOTE_HOST` and `REMOTE_DIR` for `make sync` and `make pull-results` and is excluded from every sync.

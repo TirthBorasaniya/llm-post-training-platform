@@ -57,10 +57,6 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - name: Install kubeconform
-        run: |
-          curl -fsSL -o kubeconform.tgz \
-            https://github.com/yannh/kubeconform/releases/download/v0.8.0/kubeconform-linux-amd64.tar.gz
-          mkdir -p .cache/bin
-          tar -xzf kubeconform.tgz -C .cache/bin kubeconform
+        run: scripts/install_kubeconform.sh
       - name: Lint, render, and validate the chart
         run: scripts/validate_chart.sh

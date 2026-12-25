@@ -1,0 +1,19 @@
+# Upstream files of the schemas in this folder. scripts/update_chart_schemas.py verifies and reduces them.
+version: 1
+sources:
+  # Kubernetes 1.30.0 OpenAPI definitions as JSON Schema, Apache-2.0
+  - folder: k8s
+    url: https://raw.githubusercontent.com/yannh/kubernetes-json-schema
+    commit: d1c4696e4196b30341bd6831f1eaead0585ce936  # pragma: allowlist secret
+    files:
+      v1.30.0-standalone-strict/deployment-apps-v1.json: eec9281764590b81aae81f0571790a1733e886585093e389f6bc03e233809763  # pragma: allowlist secret
+      v1.30.0-standalone-strict/persistentvolumeclaim-v1.json: 237f0dde284c7c5d1eb79ecf90dfea1f786ad7883643351c31cb9a301d0ac7e0  # pragma: allowlist secret
+      v1.30.0-standalone-strict/poddisruptionbudget-policy-v1.json: 9f72ca6ac7baa59ce19de22e9817b0ec91ae3f061343acd212c70c511a40e10b  # pragma: allowlist secret
+      v1.30.0-standalone-strict/service-v1.json: 4de9eaf03191038e5b82edaed358d91abc474dd375c582d216b951c12934fbed  # pragma: allowlist secret
+  # KEDA and Prometheus Operator resource definitions, Apache-2.0; the catalog is MIT
+  - folder: crds
+    url: https://raw.githubusercontent.com/datreeio/CRDs-catalog
+    commit: 949aa8790a8382b195262b7b0655f7c91989fb62  # pragma: allowlist secret
+    files:
+      keda.sh/scaledobject_v1alpha1.json: bb27242b2105ce2aa53ce21d0f32bbb1e6315cb39d65e48b3318478e2ae99f90  # pragma: allowlist secret
+      monitoring.coreos.com/servicemonitor_v1.json: 78062f4c2364bf6056a8df40cfb7039936f836014aff2078c0c598dfce69c51e  # pragma: allowlist secret

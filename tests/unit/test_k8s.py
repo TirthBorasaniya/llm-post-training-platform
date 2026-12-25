@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import shutil
 import subprocess
 from datetime import UTC, datetime
@@ -214,6 +215,43 @@ def test_k8s_scripts_have_valid_syntax(root: Path, name: str) -> None:
         ["bash", "-n", str(root / "scripts" / name)], capture_output=True, text=True
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_every_resource_of_the_chart_has_a_committed_schema(root: Path) -> None:
+    folder = root / "k8s/schemas"
+    sources = yaml.safe_load((folder / "sources.yaml").read_text())["sources"]
+    listed = {f"{source['folder']}/{name}" for source in sources for name in source["files"]}
+    assert listed == {path.relative_to(folder).as_posix() for path in folder.rglob("*.json")}
+    names = {Path(name).name for name in listed}
+    found = set()
+    for path in (root / "charts/llm-serve/templates").glob("*.yaml"):
+        for version, kind in re.findall(
+            r"^apiVersion: (\S+)\nkind: (\S+)", path.read_text(), flags=re.MULTILINE
+        ):
+            group, _, number = version.rpartition("/")
+            short = group.split(".")[0]
+            options = {
+                f"{kind}-{short}-{number}.json".lower()
+                if group
+                else f"{kind}-{number}.json".lower(),
+                f"{kind}_{number}.json".lower(),
+            }
+            assert options & names, f"{path.name}: no schema for {version} {kind}"
+            found.add(kind)
+    assert {"Deployment", "PodDisruptionBudget", "ScaledObject", "ServiceMonitor"} <= found
+
+
+def test_chart_validation_uses_no_network_and_skips_nothing(root: Path, tmp_path: Path) -> None:
+    script = root / "scripts/validate_chart.sh"
+    text = script.read_text()
+    assert "http" not in text and "-ignore-missing-schemas" not in text
+    # without kubeconform the check fails instead of passing with a note
+    copy = tmp_path / "scripts/validate_chart.sh"
+    copy.parent.mkdir()
+    shutil.copy2(script, copy)
+    env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path)}
+    result = subprocess.run([str(copy)], capture_output=True, text=True, env=env)
+    assert result.returncode == 1 and "install_kubeconform.sh" in result.stderr
 
 
 @pytest.mark.parametrize("name", ["k8s_up.sh", "k8s_load.sh", "k8s_down.sh"])

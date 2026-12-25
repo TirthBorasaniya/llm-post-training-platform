@@ -1,5 +1,7 @@
 """Tests for server command builders, readiness polling, and metrics parsing."""
 
+import hashlib
+import io
 import re
 import subprocess
 import sys
@@ -9,7 +11,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from llmplatform.serve.engine_sources import PACKAGES, pinned_version, unpack
+from llmplatform.serve.engine_sources import PACKAGES, fetch, main, pinned_version, unpack
 from llmplatform.serve.engines import (
     DisaggregationSpec,
     ServerSpec,
@@ -223,3 +225,48 @@ def test_unpack_keeps_only_python_source_of_the_package(tmp_path: Path) -> None:
 def test_every_engine_package_is_pinned(root: Path) -> None:
     for name in PACKAGES:
         assert re.fullmatch(r"[0-9]+(\.[0-9]+)+", pinned_version(root, name)), name
+
+
+def test_fetch_downloads_verifies_and_unpacks_every_package(
+    root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The whole command runs from an empty folder, as it does on a CI runner."""
+    archives = {}
+    for name, (_, package) in PACKAGES.items():
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as wheel:
+            wheel.writestr(f"{package}/server.py", f"NAME = {name!r}\n")
+        archives[name] = buffer.getvalue()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        parts = request.url.path.strip("/").split("/")
+        if request.url.host == "files.test":
+            return httpx.Response(200, content=archives[parts[0]])
+        digest = hashlib.sha256(archives[parts[1]]).hexdigest()
+        item = {
+            "filename": f"{parts[1]}.whl",
+            "size": 1,
+            "url": f"https://files.test/{parts[1]}",
+            "digests": {"sha256": digest},
+        }
+        return httpx.Response(200, json={"urls": [{**item, "size": 2, "url": "x"}, item]})
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    monkeypatch.setattr("llmplatform.serve.engine_sources.httpx.Client", lambda **_: client)
+    target = tmp_path / "sources"
+    assert main(["--destination", str(target)]) == 0
+    for name, (_, package) in PACKAGES.items():
+        folder = target / f"{name}-{pinned_version(root, name)}"
+        assert (folder / package / "server.py").read_text() == f"NAME = {name!r}\n"
+    assert "already present" not in capsys.readouterr().out
+    assert not list(target.glob("*.partial"))
+
+
+def test_fetch_rejects_a_changed_archive(root: Path, tmp_path: Path) -> None:
+    item = {"filename": "a.whl", "size": 1, "url": "https://f.test/a", "digests": {"sha256": "0"}}
+    client = httpx.Client(
+        transport=httpx.MockTransport(lambda request: httpx.Response(200, json={"urls": [item]}))
+    )
+    with pytest.raises(ValueError, match="checksum"):
+        fetch(client, root, "vllm", tmp_path)
+    assert not (tmp_path / f"vllm-{pinned_version(root, 'vllm')}").exists()
