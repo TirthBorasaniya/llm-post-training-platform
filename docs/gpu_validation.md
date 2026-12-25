@@ -1,6 +1,6 @@
 # GPU Kubernetes validation
 
-This document describes a procedure to be executed by the repository owner on a rented single-GPU Linux virtual machine. It has not been run as part of writing it. No GPU Kubernetes claim is made anywhere in this repository until the procedure has been executed and its outputs have been committed as a results file labeled with the GPU model and the provider.
+This procedure validates the chart on a single-GPU Linux virtual machine. It has not been run yet, so the repository contains no GPU Kubernetes result. Running it produces a results file labeled with the GPU model and the provider.
 
 The procedure deploys the `llm-serve` chart with the SGLang backend on a single-node k3s cluster, installs the same monitoring and autoscaling stack as the local kind path, and drives it with the same k6 load profile scaled to GPU throughput.
 
@@ -187,7 +187,7 @@ BACKEND=sglang MAX_VUS=64 DURATION_MINUTES=10 MAX_TOKENS=128 scripts/k8s_load.sh
 | `.tmp/k6_job.log` | Full k6 job log |
 | `hardware.txt` | GPU model, driver version, and memory recorded in the first step |
 
-Also record the provider name, instance type, `kubectl version`, `helm version`, and `kubectl get pods -o yaml` for the serving pod (image digests). Copy the files to the laptop with a file transfer tool of your choice and commit the derived results file together with the code that produced it. The results file must state the GPU model and provider, and whether time slicing was used.
+Also record the provider name, instance type, `kubectl version`, `helm version`, and `kubectl get pods -o yaml` for the serving pod (image digests). Copy the files to the development machine and commit the derived results file. The code must be committed before the run, because the results file records its git SHA. The results file must state the GPU model and provider, and whether time slicing was used.
 
 ## 9. Cleanup
 

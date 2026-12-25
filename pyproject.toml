@@ -51,7 +51,7 @@ module-root = "src"
 [tool.ruff]
 line-length = 100
 target-version = "py311"
-extend-exclude = [".planning", ".claude", "charts"]
+extend-exclude = ["charts"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "SIM", "N"]

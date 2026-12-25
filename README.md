@@ -1,6 +1,6 @@
 # LLM Post-Training and Inference Platform
 
-A reproducible platform that takes an open model through alignment, distillation, quantization, and serving, with every stage evaluated. It aligns Qwen 2.5 7B Instruct with QLoRA SFT and DPO and compares ORPO and SimPO under identical settings, distills the aligned 7B model into Qwen 2.5 1.5B Instruct with on-policy reverse-KL distillation against a compute-matched SFT baseline, quantizes both for GPU and CPU serving, and serves them with SGLang and vLLM. The student also serves as a speculative decoding draft for the teacher. Heavy stages run on a SLURM cluster or on a single GPU machine, selected in `configs/compute.yaml`. Every number in the documentation is rendered from a results file written by a committed script.
+A reproducible platform that takes an open model through alignment, distillation, quantization, and serving, with an evaluation for every stage. It aligns Qwen 2.5 7B Instruct with QLoRA SFT and DPO and compares ORPO and SimPO under identical settings, distills the aligned 7B model into Qwen 2.5 1.5B Instruct with on-policy reverse-KL distillation against a compute-matched SFT baseline, quantizes both for GPU and CPU serving, and serves them with SGLang and vLLM. The student also serves as a speculative decoding draft for the teacher. Heavy stages run on a SLURM cluster or on a single GPU machine, selected in `configs/compute.yaml`. Every number in the documentation is rendered from a results file written by a committed script.
 
 ## Headline results
 
@@ -86,7 +86,7 @@ GPUs with FP8 (Ada and Hopper) use the server's online FP8; older GPUs use AWQ 4
 
 ### Speculative decoding
 
-`scripts/export_draft.py` pads each draft's embeddings with zero rows to the target's padded size and verifies that real-token logits are unchanged and that the argmax never lands in a padded row. SGLang runs the teacher with a draft at 3, 5, and 8 verified tokens. Outputs for 50 prompts must equal non-speculative decoding at temperature 0, and any mismatch fails the experiment.
+`scripts/export_draft.py` pads each draft's embeddings with zero rows to the target's padded size and verifies that real-token logits are unchanged and that the argmax never lands in a padded row. SGLang runs the teacher with a draft at 3, 5, and 8 verified tokens. Outputs for 50 prompts are compared with non-speculative decoding at temperature 0. The comparison is stored in the results file, and a mismatch makes the job exit with an error.
 
 ### Prefill and decode disaggregation
 
@@ -102,7 +102,7 @@ Two GPUs on one node run a prefill server, a decode server, and the SGLang route
 
 ## Evaluation
 
-Each experiment is one make target. Tables below are rendered by `make results` from `results/*.json`, and `make results-check` fails when a table differs from its file. Every table states the hardware it was measured on.
+No GPU experiment has been run yet, so the tables below are empty. Each experiment is one make target. Tables below are rendered by `make results` from `results/*.json`, and `make results-check` fails when a table differs from its file. Every table states the hardware it was measured on.
 
 ### Model quality: base, SFT, DPO, ORPO, SimPO, teacher, students, quantized variants
 

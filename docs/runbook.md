@@ -54,4 +54,4 @@ An ordered sequence from a clean checkout to a full set of results. Commands tha
 
 ## 8. Finish
 
-`make pull-results`, `make results`, `make results-check`, then commit the results together with the code and configuration that produced them. `make demo` and the Space instructions in `space/README.md` start the public demo once the GGUF repository is public.
+`make pull-results`, `make results`, `make results-check`, then commit the results files. Commit code and configuration before each run, because every results file records the git SHA. `make demo` and the Space instructions in `space/README.md` start the public demo once the GGUF repository is public.
