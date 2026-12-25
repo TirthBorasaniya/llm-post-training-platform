@@ -200,3 +200,26 @@ def test_results_files_do_not_mark_the_code_as_modified(
 
     monkeypatch.setattr("llmplatform.common.results.subprocess.run", fake_run)
     assert read_code_version(tmp_path) == ("abc1234", "abc1234-dirty" if dirty else None)
+
+
+def test_secret_scan_accepts_checksums_in_results_and_nothing_else(
+    root: Path, tmp_path: Path
+) -> None:
+    """Every results file holds SHA-256 checksums, which look like keys to the scanner."""
+    from detect_secrets import SecretsCollection
+    from detect_secrets.settings import transient_settings
+
+    digest = sha256_text("value")
+    lines = {
+        "config_sha256": digest,
+        "sha256": digest,
+        "api_key": digest,
+        "note_sha256": digest + "0",
+    }
+    path = tmp_path / "result.json"
+    path.write_text(json.dumps(lines, indent=2) + "\n")
+    baseline = json.loads((root / ".secrets.baseline").read_text())
+    found = SecretsCollection()
+    with transient_settings({key: baseline[key] for key in ("plugins_used", "filters_used")}):
+        found.scan_file(str(path))
+    assert {secret.line_number for _, secret in found} == {4, 5}

@@ -125,6 +125,15 @@ Run `make eval CHECKPOINT=<name>`, `make generate CHECKPOINT=<name>`, and `make 
 `make contracts-baselines` scores two baselines on the validation contracts without a GPU. "always_none" answers that every clause is absent. "word_ranker" quotes the sentence whose words are most typical of the clause, or answers "none" below a threshold fitted on training contracts. `make contracts-train STAGE=contracts_sft`, `make contracts-train STAGE=contracts_grpo`, and `make contracts-predict RUN_NAME=<run>` train and score the models, and `make contracts-summary` fills the table.
 
 <!-- results:contracts_validation:start -->
+
+82 contracts and 3362 questions, of which 64.2% have no matching clause. Intervals are 95% and resample companies. Hardware is named in each system's results file.
+
+| System | F1 | Recall, clause present | Accuracy, clause absent | Questions fully right | Code |
+|---|---|---|---|---|---|
+| always_none | 0.000 (0.000 to 0.000) | 0.000 (0.000 to 0.000) | 1.000 (1.000 to 1.000) | 0.642 | `07475e1` |
+| word_ranker | 0.223 (0.201 to 0.248) | 0.160 (0.141 to 0.180) | 0.901 (0.885 to 0.917) | 0.652 | `07475e1` |
+| word_ranker_always_quotes | 0.146 (0.131 to 0.162) | 0.175 (0.155 to 0.199) | 0.000 (0.000 to 0.000) | 0.081 | `07475e1` |
+
 <!-- results:contracts_validation:end -->
 
 The 102 test contracts are the official CUAD test set. They are opened once per released version with `SPLIT=test RELEASE=<name>`.
