@@ -167,3 +167,17 @@ Context: The small model needs a quality and cost reference. The 25,666 window q
 Decision: `gpt-oss-120b` gets the whole contract with all 41 questions in one request, and one training passage of median length as an example per clause. The answer follows a strict schema with a list for every clause. The same text search places its quotes, and the same scorer rates them. Every request is recorded with its tokens and price, and a request that could pass the spending limit of all runs together is not sent.
 Alternatives: The small model's window prompt (rejected: cost), no examples (rejected: the comparison would favor the small model), prompt changes after seeing validation scores (rejected: the reference would be tuned and the small model's prompt not).
 Consequences: With perfect quotes, text search reaches an F1 of 0.984 on validation for whole contracts and 0.987 for windows, so neither format has an advantage above 0.3 points. An answer cut off by the token limit counts as "none" for every clause and is reported.
+
+## D-025: The large model runs within a trial account, so long contracts are split
+Status: accepted (2026-12-25), changes D-024
+Context: The reference run uses a trial credit of 5 USD that ends after 30 days. The provider reserves the input and the largest possible answer of a request against 30,000 tokens per minute, so a larger request never passes, although the model reads 65,000. About a quarter of the contracts exceed that. One million tokens per day spread the two evaluation splits over several days.
+Decision: Provider, key variable, model, prices, limits, and spending limit are configuration. A contract that does not fit is cut into equal parts that share 256 tokens, each part gets all questions, and the scorer merges the spans. A part whose answer is cut off is halved and asked again. Usage is counted over the last 60 seconds and 24 hours from a ledger that survives restarts. Answers are tied to a fingerprint of provider, prompt, and limits, and the test split accepts only the fingerprint of the validation run.
+Alternatives: A smaller output allowance to split fewer contracts (rejected: reasoning and long answers would be cut off), the small model's windows with all questions (rejected: 2.6 times the input tokens), separate prompts for long contracts (rejected: two systems under one name).
+Consequences: Every part repeats 5,000 tokens of questions and examples, which raises the price per contract. No marked passage of the training contracts is lost at a cut. The number of split contracts is reported with the score.
+
+## D-026: GRPO uses micro-batches of two completions
+Status: accepted (2026-12-25)
+Context: Training and generation share one GPU. Eight completions of up to 2,560 tokens need an estimated 12 GiB for the 1.5B model, which leaves too little for the generation engine on a 16 GB GPU.
+Decision: Two completions per micro-batch and 32 accumulation steps. An optimizer step still covers 8 prompts with 8 completions each, and all 64 are generated at once.
+Alternatives: Generation with Transformers (rejected: no shared prefix cache, slower), fewer completions per prompt (rejected: changes the method).
+Consequences: On a tiny model the weights after 8 steps differ by less than 0.1% of their change. Small micro-batches use a large GPU less well.

@@ -344,9 +344,10 @@ def render_contracts(result: dict[str, Any]) -> str:
     for name, entry in systems.items():
         if api := entry.get("api"):
             text += (
-                f" {name} is `{api['model']}` behind a hosted API, asked once per contract with "
-                f"all questions, at ${api['usd_per_contract']:.4f} per contract and list prices "
-                f"of {api['pricing']['retrieved']}."
+                f" {name} is `{api['model']}` behind a hosted API, asked all questions at once, at "
+                f"${api['usd_per_contract']:.4f} per contract and list prices of "
+                f"{api['pricing']['retrieved']}. {api['contracts_split']} of {api['contracts']} "
+                "contracts were split into parts to fit its limits."
             )
     headers = [
         "System",

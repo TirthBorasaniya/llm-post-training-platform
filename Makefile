@@ -204,7 +204,7 @@ contracts-predict:
 	$(RUN) contracts_predict --gpus 1 -- --run $(RUN_NAME) \
 		$(if $(SPLIT),--split $(SPLIT)) $(if $(RELEASE),--release $(RELEASE))
 
-# hosted large model, no GPU, needs GROQ_API_KEY in .env; make contracts-large LIMIT=3 shows the price first
+# hosted large model, no GPU, needs CEREBRAS_API_KEY in .env; make contracts-large LIMIT=3 shows the price first
 contracts-large:
 	uv run python scripts/contracts.py large --env-file .env $(if $(LIMIT),--limit $(LIMIT)) \
 		$(if $(SPLIT),--split $(SPLIT)) $(if $(RELEASE),--release $(RELEASE))

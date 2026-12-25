@@ -1,23 +1,42 @@
 # Large model behind a hosted API: the quality and cost reference for the small extraction model.
+# Another provider needs changes in the provider section only. Answers made with different
+# settings are never mixed: a run refuses to continue a file that other settings started.
 version: 1
 # name of its answers and results
 name: gpt_oss_120b
-model: openai/gpt-oss-120b
-base_url: https://api.groq.com/openai/v1
 temperature: 0.0
-# reasoning and answer together; the longest set of marked passages in one contract is about 8,700
-max_completion_tokens: 32768
 extra_body:
   reasoning_effort: medium
-concurrency: 4
-max_retries: 8
-request_timeout_seconds: 300
-# limit over every request of every run; a request that could pass it is not sent
-max_total_usd: 10.0
-# USD per million tokens
-pricing:
-  input_per_million_usd: 0.33
-  cached_input_per_million_usd: 0.17
-  output_per_million_usd: 0.71
-  source: console.groq.com/docs/model/openai/gpt-oss-120b
-  retrieved: "2026-12-25"
+# reasoning and answer together; a contract is split when a request would leave less than the minimum
+min_completion_tokens: 10000
+max_completion_tokens: 32000
+# text that neighboring parts of a split contract share
+part_overlap_tokens: 256
+# counts tokens before a request is sent
+tokenizer: openai/gpt-oss-120b
+tokenizer_revision: b5c939de8f754692c1647ca79fbf85e8c1e70f8a  # pragma: allowlist secret
+provider:
+  label: cerebras
+  base_url: https://api.cerebras.ai/v1
+  # environment variable that holds the API key
+  key_variable: CEREBRAS_API_KEY
+  model: gpt-oss-120b
+  concurrency: 1
+  max_retries: 8
+  request_timeout_seconds: 300
+  # trial limits, from inference-docs.cerebras.ai/support/rate-limits on 2026-12-25; a request
+  # reserves its input and its largest answer, so tokens_per_minute also bounds one request
+  limits:
+    context_tokens: 65000
+    requests_per_minute: 5
+    tokens_per_minute: 30000
+    tokens_per_day: 1000000
+  # below the trial credit of 5 USD; a request that could pass it is not sent
+  max_total_usd: 4.50
+  # USD per million tokens; this provider charges cached input in full
+  pricing:
+    input_per_million_usd: 0.35
+    cached_input_per_million_usd: 0.35
+    output_per_million_usd: 0.75
+    source: inference-docs.cerebras.ai/models/openai-oss
+    retrieved: "2026-12-25"
