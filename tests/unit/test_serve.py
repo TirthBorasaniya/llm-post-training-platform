@@ -1,12 +1,15 @@
 """Tests for server command builders, readiness polling, and metrics parsing."""
 
+import re
 import subprocess
 import sys
+import zipfile
 from pathlib import Path
 
 import httpx
 import pytest
 
+from llmplatform.serve.engine_sources import PACKAGES, pinned_version, unpack
 from llmplatform.serve.engines import (
     DisaggregationSpec,
     ServerSpec,
@@ -200,3 +203,23 @@ def test_snapshot_reports_absent_metrics_as_none() -> None:
         "http://x/metrics", ("sglang:num_queue_reqs", "sglang:spec_accept_length"), client
     )
     assert values == {"sglang:num_queue_reqs": 4.0, "sglang:spec_accept_length": None}
+
+
+# ============= Engine sources =============
+
+
+def test_unpack_keeps_only_python_source_of_the_package(tmp_path: Path) -> None:
+    archive = tmp_path / "engine-1.0-py3-none-any.whl"
+    with zipfile.ZipFile(archive, "w") as wheel:
+        wheel.writestr("engine/server.py", "PORT = 1\n")
+        wheel.writestr("engine/kernel.so", "binary")
+        wheel.writestr("other/server.py", "")
+        wheel.writestr("engine/../../outside.py", "")
+    assert unpack(archive, "engine", tmp_path / "out") == 1
+    assert (tmp_path / "out/engine/server.py").read_text() == "PORT = 1\n"
+    assert not (tmp_path / "outside.py").exists()
+
+
+def test_every_engine_package_is_pinned(root: Path) -> None:
+    for name in PACKAGES:
+        assert re.fullmatch(r"[0-9]+(\.[0-9]+)+", pinned_version(root, name)), name

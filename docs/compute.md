@@ -29,6 +29,10 @@ A job that asks for more GPUs than the backend allows fails before submission wi
 
 `local/run.sh` runs the job body directly. It restarts after a time-limit stop or a failure, up to `local.max_restarts` times, and each restart resumes from the newest checkpoint. Run it under `tmux` or `nohup` for long jobs. With `local.use_docker: true` it delegates to `local/docker_run.sh`, which mounts the repository and the storage root into the image built from `docker/Dockerfile` and forwards `HF_TOKEN`, `GROQ_API_KEY`, and `HF_NAMESPACE` by name.
 
+## Checking launches without a GPU
+
+`make test-launch` runs every job script on a CPU through both backends and checks the resulting commands against the pinned packages. It downloads about 120 MB of engine source on first use, into `.cache/engine-sources` or the directory named by `ENGINE_SOURCE_DIR`. It does not load a model or start a server, so run a short job of each kind on a new machine before a long one.
+
 ## Secrets and storage
 
 Secrets for job bodies live in `~/.llmplatform.env` on the machine that runs them (mode 600, never synced), with `HF_TOKEN`, `GROQ_API_KEY`, `HF_NAMESPACE`, and optionally `PLATFORM_ROOT` and `LLAMA_CPP_DIR`. `jobs/common.sh` sources it. `.env` in the repository holds `REMOTE_HOST` and `REMOTE_DIR` for `make sync` and `make pull-results` and is excluded from every sync.

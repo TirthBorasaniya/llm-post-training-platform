@@ -1,5 +1,6 @@
-"""Fixtures for tiny-model tests; skipped when no tokenizer can be loaded."""
+"""Fixtures for tiny-model tests; without a tokenizer they are skipped, or fail in CI."""
 
+import os
 from pathlib import Path
 
 import pytest
@@ -14,6 +15,8 @@ def tokenizer():
     try:
         return load_smoke_tokenizer()
     except OSError as exc:
+        if os.environ.get("LAUNCH_CHECKS_REQUIRED"):
+            raise
         pytest.skip(f"tokenizer unavailable: {exc}")
 
 

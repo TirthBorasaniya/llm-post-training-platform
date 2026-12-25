@@ -2,8 +2,9 @@
 compute_environment: LOCAL_MACHINE
 debug: false
 deepspeed_config:
-  gradient_accumulation_steps: 1
-  gradient_clipping: 1.0
+  # filled from the training arguments; the Trainer refuses to start when the two disagree
+  gradient_accumulation_steps: auto
+  gradient_clipping: auto
   offload_optimizer_device: none
   offload_param_device: none
   zero3_init_flag: false

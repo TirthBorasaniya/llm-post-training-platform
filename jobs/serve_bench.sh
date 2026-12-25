@@ -37,7 +37,9 @@ for engine in ${ENGINES//,/ }; do
         case "$model" in
           *_quant) [ -n "$METHOD" ] || die "quantized variants need a GPU"; METHOD_ARG=(--method "$METHOD") ;;
         esac
-        eval "LAUNCH=($(run_in_env core python -m llmplatform.bench.models launch-args "$model" "$engine" "${METHOD_ARG[@]}"))"
+        QUOTED_ARGS="$(run_in_env core python -m llmplatform.bench.models launch-args \
+          "$model" "$engine" ${METHOD_ARG[@]+"${METHOD_ARG[@]}"})"
+        eval "LAUNCH=($QUOTED_ARGS)"
         run_in_env "serve-$engine" python -m llmplatform.serve.launch "${LAUNCH[@]}" \
           --log "logs/bench_${engine}_${model}.log" -- \
           python scripts/bench.py grid --engine "$engine" --model-name "$model" \

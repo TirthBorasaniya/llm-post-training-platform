@@ -25,7 +25,7 @@ for model in ${MODELS//,/ }; do
     case "$name" in *_cache_off) FLAGS+=(--no-prefix-cache) ;; esac
     [ "$engine" = "vllm" ] && FLAGS+=(--env VLLM_SERVER_DEV_MODE=1)
     run_in_env "serve-$engine" python -m llmplatform.serve.launch --engine "$engine" \
-      --model "$MODEL_PATH" --served-model-name "$model" "${FLAGS[@]}" \
+      --model "$MODEL_PATH" --served-model-name "$model" ${FLAGS[@]+"${FLAGS[@]}"} \
       --log "logs/agent_${name}_${model}.log" -- \
       python scripts/bench.py agent --config-name "$name" --model "$model" \
       --served-model-name "$model" --port "$PORT"

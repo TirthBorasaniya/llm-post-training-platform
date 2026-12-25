@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Evaluate one quantized variant: serve it, run its benchmark tasks, and generate judge responses.
 # Usage: jobs/eval_variant.sh --checkpoint NAME [--limit N]
-# GGUF variants need LLAMA_CPP_DIR to point at the built llama.cpp checkout.
+# GGUF variants are served by the llama.cpp build of jobs/gguf.sh (LLAMA_CPP_DIR overrides it).
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 cd "$REPO_DIR"
@@ -12,7 +12,8 @@ shift 2
 LIMIT_ARGS=("$@")
 
 log_hardware
-eval "LAUNCH_ARGS=($(run_in_env eval python -m llmplatform.eval.variants launch-args "$NAME"))"
+QUOTED_ARGS="$(run_in_env eval python -m llmplatform.eval.variants launch-args "$NAME")"
+eval "LAUNCH_ARGS=($QUOTED_ARGS)"
 if [[ " ${LAUNCH_ARGS[*]} " == *" llamacpp "* ]]; then
   SERVER_ENV="core"
 else

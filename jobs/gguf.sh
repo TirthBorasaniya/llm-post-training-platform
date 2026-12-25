@@ -7,8 +7,6 @@ set -euo pipefail
 cd "$REPO_DIR"
 log_hardware
 
-LLAMA_CPP_DIR="${LLAMA_CPP_DIR:-$PLATFORM_ROOT/llama.cpp}"
-export LLAMA_CPP_DIR
 TAG="$(run_in_env quantize python scripts/quantize.py list llama-cpp-tag)"
 
 if [ ! -f "$LLAMA_CPP_DIR/build/bin/llama" ] && [ ! -f "$LLAMA_CPP_DIR/build/bin/llama-quantize" ]; then
@@ -20,6 +18,7 @@ if [ ! -f "$LLAMA_CPP_DIR/build/bin/llama" ] && [ ! -f "$LLAMA_CPP_DIR/build/bin
   cmake --build "$LLAMA_CPP_DIR/build" -j "$(nproc 2>/dev/null || echo 4)"
 fi
 
-while IFS= read -r model; do
+MODELS="$(run_in_env quantize python scripts/quantize.py list gguf-models)"
+for model in $MODELS; do
   run_in_env quantize python scripts/quantize.py gguf --model "$model" --llama-cpp-dir "$LLAMA_CPP_DIR"
-done < <(run_in_env quantize python scripts/quantize.py list gguf-models)
+done

@@ -59,7 +59,15 @@ def cmd_benchmarks(args: argparse.Namespace) -> int:
             "metric": task.metric,
             "num_fewshot": task.num_fewshot,
             "value": run_task(
-                task, config, path, backend, work_dir, revision_of(models, key), args.limit
+                task,
+                config,
+                path,
+                backend,
+                work_dir,
+                revision_of(models, key),
+                args.limit,
+                args.base_url,
+                args.served_model_name or args.checkpoint,
             ),
         }
     root = repo_root()

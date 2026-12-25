@@ -1,0 +1,78 @@
+"""Stand-in for the interpreters and tools of a GPU machine, used to run job scripts on a CPU.
+
+Usage: job_shim.py TOOL ENVIRONMENT ARGUMENTS...
+
+Every call is appended to ``$SHIM_LOG``. Commands that need no model run for real, so the job
+scripts receive real launch arguments. Servers, training, and model loading are recorded only.
+"""
+
+import json
+import os
+import subprocess
+import sys
+
+# ============= Constants =============
+
+HELPER_MODULES = {
+    "llmplatform.common.compute",
+    "llmplatform.common.models",
+    "llmplatform.bench.models",
+    "llmplatform.eval.variants",
+}
+# platform commands that only build and run engine clients, which are replaced separately
+REAL_COMMANDS = {
+    ("scripts/bench.py", "grid"),
+    ("scripts/eval.py", "benchmarks"),
+    ("scripts/quantize.py", "list"),
+}
+
+
+# ============= Behavior =============
+
+
+def record(kind: str, environment: str, command: list[str]) -> None:
+    """Append one call to the log; the write is a single line, so parallel jobs do not mix."""
+    row = {
+        "job": os.environ.get("SHIM_JOB", ""),
+        "kind": kind,
+        "env": environment,
+        "argv": command,
+    }
+    with open(os.environ["SHIM_LOG"], "a", encoding="utf-8") as handle:
+        handle.write(json.dumps(row) + "\n")
+
+
+def run_with_server(arguments: list[str], environment: str) -> int:
+    """Record the server command the launcher would start, then run the client command."""
+    from llmplatform.serve.engines import build_command
+    from llmplatform.serve.launch import build_parser, spec_from_args, substitute
+
+    options = build_parser().parse_args(arguments)
+    spec = spec_from_args(options)
+    record("server", environment, build_command(spec))
+    client = options.command[1:] if options.command[:1] == ["--"] else options.command
+    return subprocess.run(substitute(client, spec), check=False).returncode
+
+
+def main() -> int:
+    tool, environment, *arguments = sys.argv[1:]
+    record(tool, environment, arguments)
+    failing = os.environ.get("SHIM_FAIL")
+    if failing and failing in " ".join(arguments):
+        return 1
+    if tool != "python" or not arguments:
+        return 0
+    if arguments[0] == "-m" and arguments[1] in HELPER_MODULES:
+        os.execv(sys.executable, [sys.executable, *arguments])
+    if arguments[:2] == ["-m", "llmplatform.serve.launch"]:
+        return run_with_server(arguments[2:], environment)
+    if arguments[:3] == ["scripts/quantize.py", "plan", "--method-only"]:
+        print(os.environ["SHIM_QUANTIZATION"])
+        return 0
+    if tuple(arguments[:2]) in REAL_COMMANDS:
+        os.execv(sys.executable, [sys.executable, *arguments])
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

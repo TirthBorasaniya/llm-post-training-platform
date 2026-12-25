@@ -1,9 +1,11 @@
 name: integration
 
-# Tiny-model tests and the CPU smoke pipeline. Manual until the workflow has passed once.
-# The Hub tokenizer is public, so no secret is needed; the GGUF step runs only when a llama.cpp
-# checkout is configured, so it is skipped here.
+# Tiny-model tests and the CPU smoke pipeline. The Hub tokenizer is public, so no secret is
+# needed. The GGUF step needs a llama.cpp checkout, so it is skipped here.
 on:
+  push:
+    branches: [main]
+  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -13,6 +15,8 @@ jobs:
   tiny-models:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    env:
+      LAUNCH_CHECKS_REQUIRED: "1"
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - uses: astral-sh/setup-uv@fac544c07dec837d0ccb6301d7b5580bf5edae39 # v8.2.0

@@ -126,11 +126,19 @@ def test_job_scripts_are_executable_and_source_common(root: Path) -> None:
 # ============= Workflows =============
 
 
-def test_unproven_workflows_run_only_on_manual_dispatch(root: Path) -> None:
+def test_workflows_run_on_every_change(root: Path) -> None:
     for path in sorted((root / ".github/workflows").glob("*.yml")):
         data = yaml.safe_load(path.read_text())
         triggers = data.get(True, data.get("on"))
-        assert set(triggers) == {"workflow_dispatch"}, path.name
+        assert set(triggers) >= {"push", "pull_request"}, path.name
+
+
+def test_ci_requires_every_launch_check(root: Path) -> None:
+    """A missing engine source or harness must fail the launch job, not skip its tests."""
+    jobs = yaml.safe_load((root / ".github/workflows/ci.yml").read_text())["jobs"]
+    assert jobs["launch"]["env"]["LAUNCH_CHECKS_REQUIRED"] == "1"
+    commands = "\n".join(step.get("run", "") for step in jobs["launch"]["steps"])
+    assert "scripts/fetch_engine_sources.py" in commands and "tests/launch" in commands
 
 
 def test_workflows_pin_actions_by_commit(root: Path) -> None:

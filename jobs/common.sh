@@ -22,6 +22,8 @@ fi
 
 eval "$(compute_query shell-env)"
 export PLATFORM_ROOT ENV_ROOT HF_HOME DATA_ROOT CKPT_ROOT MODEL_ROOT
+# the GGUF job builds llama.cpp here, and variant evaluation serves from it
+export LLAMA_CPP_DIR="${LLAMA_CPP_DIR:-$PLATFORM_ROOT/llama.cpp}"
 mkdir -p "$ENV_ROOT" "$HF_HOME" "$DATA_ROOT" "$CKPT_ROOT" "$MODEL_ROOT" "$REPO_DIR/logs"
 
 export TOKENIZERS_PARALLELISM=false

@@ -16,6 +16,7 @@ logger = logging.getLogger(__name__)
 
 RESULT_GLOB = "**/results_*.json"
 VLLM_MAX_MODEL_LEN = 8192
+LOCAL_BACKENDS = ("vllm", "hf")
 
 
 # ============= Commands =============
@@ -58,6 +59,8 @@ def build_command(
     limit : int, optional
         Examples per task, for smoke runs only.
     """
+    if backend not in LOCAL_BACKENDS:
+        raise ValueError(f"backend {backend!r} cannot load a model; expected {LOCAL_BACKENDS}")
     model_args = [f"pretrained={model_path}", f"dtype={config.dtype}"]
     if revision:
         model_args.append(f"revision={revision}")

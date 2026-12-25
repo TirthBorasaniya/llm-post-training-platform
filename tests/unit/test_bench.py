@@ -1,6 +1,7 @@
 """Tests for benchmark parsing, the grid runner, cost model, E4 and E8 summaries, and flags."""
 
 import json
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -35,7 +36,7 @@ from llmplatform.cost.model import (
     cost_summary,
     highest_concurrency_meeting_slo,
 )
-from llmplatform.serve.flags import REQUIRED_FLAGS, missing_flags
+from llmplatform.serve.flags import HELP_COMMANDS, REQUIRED_FLAGS, check_tool, missing_flags
 
 pytestmark = pytest.mark.unit
 
@@ -110,9 +111,11 @@ def test_client_commands() -> None:
     assert sglang[sglang.index("--seed") + 1] == "2"
     assert sglang[sglang.index("--random-range-ratio") + 1] == "1.0"
     assert "--flush-cache" in sglang and sglang[sglang.index("--port") + 1] == "30000"
-    vllm = vllm_client_command(cell, "http://127.0.0.1:8000", "m", "/d", "r.json", config)
+    vllm = vllm_client_command(cell, "http://127.0.0.1:8000", "m", "/tok", "/d", "r.json", config)
     assert vllm[:3] == ["vllm", "bench", "serve"] and "--ignore-eos" in vllm
     assert vllm[vllm.index("--endpoint") + 1] == "/v1/completions"
+    assert vllm[vllm.index("--random-range-ratio") + 1] == "0.0"
+    assert vllm[vllm.index("--tokenizer") + 1] == "/tok"
     assert vllm[vllm.index("--result-filename") + 1] == "r.json"
 
 
@@ -150,21 +153,24 @@ def test_run_cell_parses_both_engines_and_flags_incomplete() -> None:
     runner = FakeRunner()
     cell = Cell("sglang", "m", Workload(input_len=512, output_len=256), 4, 0)
     row = run_cell(
-        cell, "http://127.0.0.1:30000", "m", config, runner=runner, sampler_factory=FixedSampler
+        cell, "http://h:30000", "m", "/tok", config, runner=runner, sampler_factory=FixedSampler
     )
     assert row["output_throughput"] == 2560.0 and row["peak_gpu_memory_mib"] == 2048.0
     assert "incomplete" not in row
     vllm_cell = Cell("vllm", "m", Workload(input_len=512, output_len=256), 4, 0)
     vrow = run_cell(
-        vllm_cell, "http://127.0.0.1:8000", "m", config, runner=runner, sampler_factory=FixedSampler
+        vllm_cell, "http://h:8000", "m", "/tok", config, runner=runner, sampler_factory=FixedSampler
     )
     assert vrow["e2e_p95_ms"] == 3300.0
     short = config.model_copy(update={"grid": config.grid.model_copy(update={"num_prompts": 600})})
-    assert run_cell(cell, "http://h:1", "m", short, runner=runner, sampler_factory=FixedSampler)[
-        "incomplete"
-    ]
+    partial = run_cell(
+        cell, "http://h:1", "m", "/tok", short, runner=runner, sampler_factory=FixedSampler
+    )
+    assert partial["incomplete"]
     with pytest.raises(ValueError):
-        run_cell(Cell("hf", "m", cell.workload, 1, 0), "http://h:1", "m", config, runner=runner)
+        run_cell(
+            Cell("hf", "m", cell.workload, 1, 0), "http://h:1", "m", "/tok", config, runner=runner
+        )
 
 
 def test_grid_resumes_from_written_cells(tmp_path: Path) -> None:
@@ -182,7 +188,7 @@ def test_grid_resumes_from_written_cells(tmp_path: Path) -> None:
     )
     out = tmp_path / "cells.jsonl"
     runner = FakeRunner()
-    args = (small, "sglang", "m", "http://127.0.0.1:30000", "m", out)
+    args = (small, "sglang", "m", "http://127.0.0.1:30000", "m", "/tok", out)
     first = run_grid(*args, runner=runner, sampler_factory=FixedSampler)
     second = run_grid(*args, runner=runner, sampler_factory=FixedSampler)
     assert first == 2 and second == 0 and len(runner.commands) == 2
@@ -363,3 +369,11 @@ def test_gpu_sampler_tracks_the_peak() -> None:
 
         time.sleep(0.05)
     assert sampler.peak_mib == 30.0
+
+
+def test_flag_check_reports_a_missing_tool_as_missing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A tool that is not installed is skipped by the caller, not reported as lacking flags."""
+    command = [sys.executable, "-m", "package_that_is_not_installed.server", "--help"]
+    monkeypatch.setitem(HELP_COMMANDS, "sglang.launch_server", command)
+    with pytest.raises(FileNotFoundError):
+        check_tool("sglang.launch_server")

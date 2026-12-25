@@ -41,10 +41,12 @@ QUERY=(sbatch-args --job "$JOB")
 [ "$SMOKE" -eq 1 ] && QUERY+=(--smoke)
 [ -n "$TIME" ] && QUERY+=(--time "$TIME")
 
+# assigned first, so that a configuration error stops the script before anything is submitted
+OPTION_LINES="$(compute_query "${QUERY[@]}")"
 SBATCH_OPTS=()
 while IFS= read -r line; do
   SBATCH_OPTS+=("$line")
-done < <(compute_query "${QUERY[@]}")
+done <<< "$OPTION_LINES"
 
 GPU_COUNT_QUERY=(gpus --job "$JOB")
 [ -n "$GPUS" ] && GPU_COUNT_QUERY+=(--gpus "$GPUS")

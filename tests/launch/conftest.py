@@ -1,0 +1,264 @@
+"""Run every job script on a CPU, with recorders in place of servers, trainers, and clients."""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import pytest
+import yaml
+
+# ============= Constants =============
+
+HERE = Path(__file__).resolve().parent
+COPIED = ["src", "configs", "jobs", "scripts", "slurm", "local", "envs", "eval", "pyproject.toml"]
+ENVIRONMENTS = [
+    "core",
+    "train",
+    "distill",
+    "distill-vllm",
+    "eval",
+    "eval-vllm",
+    "quantize",
+    "serve-sglang",
+    "serve-vllm",
+]
+WORKERS = 4
+JOB_TIMEOUT_SECONDS = 300
+REQUIRE_VARIABLE = "LAUNCH_CHECKS_REQUIRED"
+
+
+@dataclass(frozen=True)
+class JobCase:
+    """One launch: a job script, its GPU count, and its arguments."""
+
+    name: str
+    job: str
+    gpus: int = 1
+    arguments: tuple[str, ...] = ()
+    backend: str = "local"
+    quantization: str = "fp8"
+    failing: str = ""  # a recorded command containing this text exits with an error
+    partition: str | None = "gpu"
+
+
+@dataclass
+class JobRun:
+    """Outcome of a launch: exit status, output, and every recorded call."""
+
+    status: int
+    output: str
+    calls: list[dict] = field(default_factory=list)
+
+    def commands(self, kind: str) -> list[list[str]]:
+        """Return the argument lists recorded for a tool."""
+        return [call["argv"] for call in self.calls if call["kind"] == kind]
+
+
+JOB_CASES = [
+    *(JobCase(f"train-{s}", "train", 1, ("--stage", s)) for s in ("sft", "dpo", "orpo", "simpo")),
+    JobCase("train-slurm", "train", 1, ("--stage", "sft"), backend="slurm"),
+    JobCase("scaling", "scaling", 2),
+    JobCase("merge", "merge", 1, ("--stage", "sft")),
+    JobCase("eval", "eval", 1, ("--checkpoint", "base_7b")),
+    JobCase("generate", "generate", 1, ("--checkpoint", "base_7b")),
+    JobCase("eval-variant-fp8", "eval_variant", 1, ("--checkpoint", "teacher_fp8")),
+    JobCase("eval-variant-awq", "eval_variant", 1, ("--checkpoint", "distilled_1_5b_awq")),
+    JobCase("eval-variant-gguf", "eval_variant", 1, ("--checkpoint", "teacher_q4km")),
+    JobCase("teacher-gen", "teacher_gen"),
+    JobCase("distill", "distill"),
+    JobCase("distill-two-gpus", "distill", 2),
+    JobCase("sft-baseline", "sft_baseline"),
+    JobCase("quantize", "quantize", quantization="awq"),
+    JobCase("gguf", "gguf", 0),
+    JobCase("serve-bench-sglang", "serve_bench", arguments=("--engines", "sglang,hf")),
+    JobCase("serve-bench-vllm", "serve_bench", arguments=("--engines", "vllm")),
+    JobCase(
+        "serve-bench-slurm",
+        "serve_bench",
+        arguments=("--engines", "vllm", "--models", "teacher_quant"),
+        backend="slurm",
+        quantization="awq",
+    ),
+    JobCase("agent-bench", "agent_bench"),
+    JobCase("speculative", "speculative"),
+    JobCase("disagg", "disagg", 2),
+    JobCase("judge", "judge", 0, ("--candidate", "sft")),
+    JobCase("e3", "e3", 0),
+    JobCase("publish", "publish", 0, ("--repo", "teacher")),
+    JobCase("data", "data", 0),
+    JobCase("env-info", "env_info", 0),
+    JobCase("setup-envs", "setup_envs", 0),
+]
+FAILURE_CASES = [
+    JobCase("quantize-helper-fails", "quantize", quantization="awq", failing="list gpu-models"),
+    JobCase("gguf-helper-fails", "gguf", 0, failing="list gguf-models"),
+    JobCase("submit-without-partition", "train", 1, ("--stage", "sft"), "slurm", partition=None),
+]
+
+
+# ============= Machine =============
+
+
+def write_script(path: Path, body: str) -> None:
+    """Write an executable shell script."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"#!/usr/bin/env bash\n{body}\n", encoding="utf-8")
+    path.chmod(0o755)
+
+
+def build_machine(root: Path, base: Path) -> None:
+    """Create a copy of the repository, its environments, and the tools a GPU machine provides."""
+    repo, platform, tools = base / "repo", base / "platform", base / "tools"
+    for name in COPIED:
+        source = root / name
+        if source.is_dir():
+            shutil.copytree(source, repo / name, ignore=shutil.ignore_patterns("__pycache__"))
+        else:
+            repo.mkdir(parents=True, exist_ok=True)
+            shutil.copy(source, repo / name)
+    (repo / "eval/agent_traces/traces.jsonl").write_text("{}\n")
+
+    shim = f'exec "{sys.executable}" "{HERE / "job_shim.py"}"'
+    for name in ENVIRONMENTS:
+        folder = platform / "envs" / name / "bin"
+        write_script(folder / "python", f'{shim} python {name} "$@"')
+        write_script(folder / "accelerate", f'{shim} accelerate {name} "$@"')
+        (folder / "activate").write_text(f'export PATH="{folder}:$PATH"\n')
+    write_script(platform / "llama.cpp/build/bin/llama", "exit 0")
+
+    # engine clients are found as a command (vllm) or as modules of the running interpreter
+    modules = base / "modules"
+    for name in ("sglang.benchmark.serving", "lm_eval.__main__"):
+        path = modules / (name.replace(".", "/") + ".py")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tool = name.removesuffix(".__main__")
+        path.write_text(f"from client_stub import main\n\nraise SystemExit(main({tool!r}))\n")
+        for parent in path.relative_to(modules).parents:
+            if parent != Path("."):
+                (modules / parent / "__init__.py").touch()
+    shutil.copy(HERE / "client_stub.py", modules / "client_stub.py")
+    write_script(
+        tools / "vllm",
+        f'exec "{sys.executable}" -c "import client_stub; client_stub.main(\'vllm\')" "$@"',
+    )
+    write_script(
+        tools / "nvidia-smi",
+        'case "$*" in\n'
+        "  *memory.used*) echo 1000 ;;\n"
+        '  *--query-gpu*) echo "Test GPU, 1.0, 49152" ;;\n'
+        '  *) printf "GPU 0: Test GPU\\nGPU 1: Test GPU\\n" ;;\n'
+        "esac",
+    )
+    write_script(
+        tools / "sbatch",
+        "# runs the submitted script at once, with the variables passed through --export\n"
+        f'{shim.removeprefix("exec ")} sbatch none "$@"\n'
+        'while [ "$#" -gt 0 ]; do\n'
+        '  case "$1" in\n'
+        '    --export=ALL,*) export "${1#--export=ALL,}" ;;\n'
+        "    --*) ;;\n"
+        "    *) break ;;\n"
+        "  esac\n"
+        "  shift\n"
+        "done\n"
+        'SLURM_SUBMIT_DIR="$PWD" bash "$@" >&2 || exit 1\n'
+        "echo 1",
+    )
+    write_script(tools / "uv", f'{shim} uv none "$@"')
+
+
+def run_case(base: Path, case: JobCase) -> JobRun:
+    """Launch one job through ``scripts/run_job.sh`` and collect what it ran."""
+    repo = base / f"repo-{case.backend}-{case.partition}"
+    log = base / "calls" / f"{case.name}.jsonl"
+    log.parent.mkdir(exist_ok=True)
+    # every case has its own data and checkpoints; environments and tools are shared
+    platform = base / "roots" / case.name
+    platform.mkdir(parents=True)
+    for shared in ("envs", "llama.cpp"):
+        (platform / shared).symlink_to(base / "platform" / shared)
+    env = {
+        "PATH": f"{base / 'tools'}:{os.environ['PATH']}",
+        "HOME": str(base),
+        "TMPDIR": os.environ.get("TMPDIR", "/tmp"),
+        "PYTHONPATH": str(base / "modules"),
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PLATFORM_ROOT": str(platform),
+        "PLATFORM_ENV_FILE": str(base / "no-secrets"),
+        "SHIM_LOG": str(log),
+        "SHIM_JOB": case.name,
+        "SHIM_QUANTIZATION": case.quantization,
+        "SHIM_FAIL": case.failing,
+        **dict.fromkeys(("GROQ_API_KEY", "HF_TOKEN", "HF_NAMESPACE"), "unused"),
+    }
+    command = ["bash", "scripts/run_job.sh", case.job, "--gpus", str(case.gpus)]
+    completed = subprocess.run(
+        [*command, "--", *case.arguments],
+        cwd=repo,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=JOB_TIMEOUT_SECONDS,
+    )
+    calls = [json.loads(line) for line in log.read_text().splitlines()] if log.is_file() else []
+    return JobRun(completed.returncode, completed.stdout + completed.stderr, calls)
+
+
+# ============= Fixtures =============
+
+
+@pytest.fixture(scope="session")
+def job_runs(root: Path, tmp_path_factory: pytest.TempPathFactory) -> dict[str, JobRun]:
+    """Every launch case, run once per session."""
+    base = tmp_path_factory.mktemp("machine")
+    build_machine(root, base)
+    cases = [*JOB_CASES, *FAILURE_CASES]
+    for backend, partition in {(case.backend, case.partition) for case in cases}:
+        repo = base / f"repo-{backend}-{partition}"
+        shutil.copytree(base / "repo", repo)
+        path = repo / "configs/compute.yaml"
+        compute = yaml.safe_load(path.read_text())
+        compute.update(
+            backend=backend, gpu_hourly_usd=1.0, price_source="test", price_date="2026-01-01"
+        )
+        compute["local"]["max_restarts"] = 0
+        compute["slurm"].update(partition=partition, cpu_partition="cpu", max_gpus_per_job=2)
+        path.write_text(yaml.safe_dump(compute))
+    with ThreadPoolExecutor(WORKERS) as pool:
+        runs = pool.map(lambda case: run_case(base, case), cases)
+        return {case.name: run for case, run in zip(cases, runs, strict=True)}
+
+
+@pytest.fixture(scope="session")
+def require() -> Callable[[bool, str], None]:
+    """Skip when an optional input is missing, or fail when CI declares that it must be there."""
+
+    def check(available: bool, reason: str) -> None:
+        if available:
+            return
+        if os.environ.get(REQUIRE_VARIABLE):
+            pytest.fail(reason)
+        pytest.skip(reason)
+
+    return check
+
+
+@pytest.fixture(scope="session")
+def engine_source(root: Path, require: Callable[[bool, str], None]) -> Callable[[str], Path]:
+    """Return a function that locates the unpacked source of a pinned engine package."""
+    from llmplatform.serve.engine_sources import DEFAULT_DESTINATION, PACKAGES, pinned_version
+
+    base = Path(os.environ.get("ENGINE_SOURCE_DIR") or root / DEFAULT_DESTINATION)
+
+    def locate(name: str) -> Path:
+        path = base / f"{name}-{pinned_version(root, name)}" / PACKAGES[name][1]
+        require(path.is_dir(), f"{path} is missing; run scripts/fetch_engine_sources.py")
+        return path
+
+    return locate

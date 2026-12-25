@@ -10,9 +10,10 @@ METHOD="$(run_in_env quantize python scripts/quantize.py plan --method-only)"
 log "quantization method for this GPU: $METHOD"
 case "$METHOD" in
   awq)
-    while IFS= read -r model; do
+    MODELS="$(run_in_env quantize python scripts/quantize.py list gpu-models)"
+    for model in $MODELS; do
       run_in_env quantize python scripts/quantize.py awq --model "$model"
-    done < <(run_in_env quantize python scripts/quantize.py list gpu-models)
+    done
     ;;
   fp8) log "FP8 is served online; no checkpoint is written" ;;
   *) die "no CUDA device visible; run this job on a GPU" ;;

@@ -25,7 +25,10 @@ logger = logging.getLogger(__name__)
 
 # ============= Constants =============
 
-RANGE_RATIO = "1.0"
+# Both values give fixed lengths. SGLang samples from [ratio * length, length] and vLLM from
+# [(1 - ratio) * length, (1 + ratio) * length], rejecting 1.0.
+SGLANG_RANGE_RATIO = "1.0"
+VLLM_RANGE_RATIO = "0.0"
 PERCENTILE_METRICS = "ttft,tpot,itl,e2el"
 METRIC_PERCENTILES = "50,95,99"
 
@@ -96,7 +99,7 @@ def sglang_client_command(
         "--random-output-len",
         str(cell.workload.output_len),
         "--random-range-ratio",
-        RANGE_RATIO,
+        SGLANG_RANGE_RATIO,
         "--num-prompts",
         str(config.grid.num_prompts),
         "--max-concurrency",
@@ -113,11 +116,17 @@ def vllm_client_command(
     cell: Cell,
     base_url: str,
     served_name: str,
+    tokenizer: str,
     result_dir: str,
     result_name: str,
     config: BenchConfig,
 ) -> list[str]:
-    """Return the ``vllm bench serve`` command for a cell."""
+    """
+    Return the ``vllm bench serve`` command for a cell.
+
+    ``tokenizer`` is the model location. The client would otherwise load a tokenizer named after
+    ``served_name``, which is only an alias on the server.
+    """
     parsed = urlparse(base_url)
     return [
         "vllm",
@@ -133,6 +142,8 @@ def vllm_client_command(
         str(parsed.port),
         "--model",
         served_name,
+        "--tokenizer",
+        tokenizer,
         "--dataset-name",
         "random",
         "--random-input-len",
@@ -140,7 +151,7 @@ def vllm_client_command(
         "--random-output-len",
         str(cell.workload.output_len),
         "--random-range-ratio",
-        RANGE_RATIO,
+        VLLM_RANGE_RATIO,
         "--num-prompts",
         str(config.grid.num_prompts),
         "--max-concurrency",
@@ -167,6 +178,7 @@ def run_cell(
     cell: Cell,
     base_url: str,
     served_name: str,
+    tokenizer: str,
     config: BenchConfig,
     gpu_ids: list[int] | None = None,
     runner: Callable[..., Any] = subprocess.run,
@@ -177,6 +189,8 @@ def run_cell(
 
     Parameters
     ----------
+    tokenizer : str
+        Model directory or Hub id whose tokenizer builds the prompts.
     runner : callable
         Replaceable ``subprocess.run`` for tests.
     """
@@ -190,7 +204,9 @@ def run_cell(
             parsed = parse_sglang_result(read_last_json_line(output_file))
         elif cell.engine == "vllm":
             runner(
-                vllm_client_command(cell, base_url, served_name, scratch, "result.json", config),
+                vllm_client_command(
+                    cell, base_url, served_name, tokenizer, scratch, "result.json", config
+                ),
                 check=True,
             )
             parsed = parse_vllm_result(read_json_file(Path(scratch) / "result.json"))
@@ -233,6 +249,7 @@ def run_grid(
     model_name: str,
     base_url: str,
     served_name: str,
+    tokenizer: str,
     output_path: str | Path,
     gpu_ids: list[int] | None = None,
     runner: Callable[..., Any] = subprocess.run,
@@ -255,7 +272,9 @@ def run_grid(
             continue
         logger.info("benchmark cell", extra={"cell": cell.key()})
         row = {
-            **run_cell(cell, base_url, served_name, config, gpu_ids, runner, sampler_factory),
+            **run_cell(
+                cell, base_url, served_name, tokenizer, config, gpu_ids, runner, sampler_factory
+            ),
             **(row_extra or {}),
         }
         with open(output_path, "a", encoding="utf-8") as handle:

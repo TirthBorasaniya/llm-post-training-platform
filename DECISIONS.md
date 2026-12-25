@@ -80,7 +80,7 @@ Consequences: Verification prompts use the single-turn flag of the command-line 
 ## D-012: Engine flags verified against the pinned sources
 Status: accepted (2026-11-04)
 Context: Serving flags change between releases. SGLang's benchmark client moved to `sglang.benchmark.serving`, and vLLM pairs `--enable-prefix-caching` with `--disable-prefix-caching`.
-Decision: The flags used by the command builders were checked against the pinned releases, and `scripts/check_engine_flags.py` rechecks them against installed help output on the serving machine.
+Decision: The flags used by the command builders were checked against the pinned releases, and `scripts/check_engine_flags.py` rechecks them against installed help output on the serving machine. This covers flag names only; D-018 covers values.
 Alternatives: Trusting documentation (rejected: it lags the code).
 Consequences: A flag removed in a later pin is caught by the script before a run.
 
@@ -118,3 +118,17 @@ Context: Publishing is outward-facing and hard to undo.
 Decision: Uploads create private repositories, verify the base model license against the Hub before rendering a card, and read the namespace and token from the environment. Making a repository public is a deliberate configuration change.
 Alternatives: Public by default (rejected: a card or file error becomes public immediately).
 Consequences: The demo needs public repositories, so the switch must be made before it is linked.
+
+## D-018: Launch checks run the job scripts and read the pinned sources
+Status: accepted (2026-12-24)
+Context: Alignment training, the vLLM benchmark, and the evaluation of quantized variants failed at start with the pinned packages, while tests with mocks passed. The packages reject values, not only flag names: vLLM accepts a length ratio of 0 and rejects 1, which SGLang needs for the same fixed lengths, and the Trainer refuses DeepSpeed settings that differ from its own.
+Decision: `tests/launch` runs every script in `jobs/` through both backends in a temporary copy of the repository, with recorders in place of servers, trainers, and benchmark clients. The recorded commands are checked with the pinned code: accelerate's launch parser, the DeepSpeed comparison in Transformers, the length samplers of vLLM and SGLang, and the flags both engines declare. The engines are not installed; `scripts/fetch_engine_sources.py` unpacks their Python source. CI also runs IFEval through a local chat server with the real evaluation harness.
+Alternatives: Mocks only (rejected: they passed while the jobs were broken), installing the engines in CI (rejected: they need a GPU software stack of several gigabytes), a GPU runner (rejected: cost and availability).
+Consequences: A changed pin that breaks a command fails in CI. DeepSpeed, model loading, and the servers themselves still run for the first time on a GPU machine, so a short run of each path there remains necessary.
+
+## D-019: Judge prompts are filtered by the repository's content checks
+Status: accepted (2026-12-24)
+Context: The judge prompts are third-party text committed to the repository. Three of the 300 failed the checks that apply to every tracked file: an em dash, a cloud provider name, and a network address in a quoted log.
+Decision: Prompts that the checks reject are left out before sampling, and the set was drawn again with the same seed. The rules in `src/llmplatform/data/content_rules.py` equal those of the checks, and a test compares them.
+Alternatives: Exempting the file from the checks (rejected: a later change to the file would go unchecked), editing the three rows (rejected: the prompts would no longer match the dataset).
+Consequences: 45 of 1,972 prompts are not eligible, which removes some prompts about web code, networks, and cloud products. The set was drawn before any response was judged, so no result is affected.

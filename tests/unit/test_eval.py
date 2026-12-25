@@ -59,6 +59,8 @@ def test_build_command_per_backend() -> None:
     hf = build_command(ifeval, config, "/m", "hf", "/out")
     assert "--num_fewshot" not in hf and "--limit" not in hf
     assert "gpu_memory_utilization" not in hf[hf.index("--model_args") + 1]
+    with pytest.raises(ValueError, match="chat-api"):
+        build_command(ifeval, config, "/m", "chat-api", "/out")
 
 
 def test_choose_backend_falls_back_to_hf() -> None:

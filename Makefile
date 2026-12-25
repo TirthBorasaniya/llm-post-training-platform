@@ -15,7 +15,7 @@ REFERENCE ?=
 REPO ?= teacher
 KIND ?= cpu
 
-.PHONY: setup lint test check test-slow test-integration clean \
+.PHONY: setup lint test check test-launch test-slow test-integration clean \
 	sync pull-results setup-envs env-info compile-envs \
 	data judge-prompts train scaling merge set-teacher eval generate eval-variant judge judge-local e1-summary \
 	distill teacher-gen sft-baseline e3 quantize gguf cards publish \
@@ -35,6 +35,11 @@ lint:
 
 test:
 	uv run pytest
+
+# runs every job script on a CPU; fetches the engine sources it compares against on first use
+test-launch:
+	uv run python scripts/fetch_engine_sources.py
+	uv run pytest tests/launch
 
 test-slow:
 	uv run pytest -m slow tests/e2e

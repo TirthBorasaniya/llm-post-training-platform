@@ -1,0 +1,114 @@
+"""Every job script starts, and every command it issues is one its target accepts."""
+
+import re
+import runpy
+import sys
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from tests.launch.conftest import JOB_CASES, JobRun
+from tests.launch.engine_source import declared_flags, used_flags
+
+pytestmark = pytest.mark.unit
+
+CASE_NAMES = [case.name for case in JOB_CASES]
+
+
+# ============= Coverage =============
+
+
+def test_every_job_script_has_a_launch_case(root: Path) -> None:
+    scripts = {path.stem for path in (root / "jobs").glob("*.sh")} - {"common", "lib"}
+    assert scripts == {case.job for case in JOB_CASES}
+
+
+@pytest.mark.parametrize("name", CASE_NAMES)
+def test_job_script_runs_to_the_end(name: str, job_runs: dict[str, JobRun]) -> None:
+    assert job_runs[name].status == 0, job_runs[name].output[-3000:]
+
+
+@pytest.mark.parametrize("name", ["quantize-helper-fails", "gguf-helper-fails"])
+def test_job_stops_when_a_helper_fails(name: str, job_runs: dict[str, JobRun]) -> None:
+    assert job_runs[name].status != 0
+
+
+def test_configuration_error_stops_the_submission(job_runs: dict[str, JobRun]) -> None:
+    run = job_runs["submit-without-partition"]
+    assert run.status != 0
+    assert "set slurm.partition" in run.output
+    assert run.commands("sbatch") == []
+
+
+# ============= Platform commands =============
+
+
+def script_calls(run: JobRun) -> list[list[str]]:
+    """Return calls to the repository's Python entry points, including those under accelerate."""
+    found = []
+    for command in [*run.commands("python"), *run.commands("accelerate")]:
+        for index, argument in enumerate(command):
+            if re.fullmatch(r"scripts/\w+\.py", argument):
+                found.append(command[index:])
+                break
+    return found
+
+
+@pytest.mark.parametrize("name", CASE_NAMES)
+def test_script_arguments_are_accepted(
+    name: str, root: Path, job_runs: dict[str, JobRun], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for variable in ("GROQ_API_KEY", "HF_TOKEN", "HF_NAMESPACE"):
+        monkeypatch.setenv(variable, "unused")
+    for command in script_calls(job_runs[name]):
+        module = sys.modules[runpy.run_path(str(root / command[0]))["main"].__module__]
+        reached: list[Any] = []
+
+        def stop_here(*args: Any, _seen: list[Any] = reached, **kwargs: Any) -> int:
+            _seen.append(args)
+            raise SystemExit(0)
+
+        for attribute in dir(module):
+            # the first call after argument parsing: a subcommand, the data run, or the settings
+            if attribute.startswith("cmd_") or attribute in {"run", "get_settings"}:
+                monkeypatch.setattr(module, attribute, stop_here)
+        monkeypatch.setattr(sys, "argv", command)
+        with pytest.raises(SystemExit) as stop:
+            runpy.run_path(str(root / command[0]), run_name="__main__")
+        assert stop.value.code == 0, command
+        assert reached, command
+
+
+# ============= Server commands =============
+
+
+def server_flags(engine: str, source: Callable[[str], Path]) -> set[str]:
+    """Return the flags the pinned server of an engine declares."""
+    if engine == "vllm":
+        base = source("vllm")
+        flags = declared_flags(
+            [base / "engine/arg_utils.py", base / "entrypoints/common/cli_args.py"]
+        )
+        # vLLM pairs every --enable-x option with --disable-x
+        return flags | {flag.replace("--enable-", "--disable-", 1) for flag in flags}
+    base = source("sglang") / "srt"
+    return declared_flags([base / "server_args.py", *(base / "arg_groups").rglob("*.py")])
+
+
+@pytest.mark.parametrize("engine", ["sglang", "vllm"])
+def test_server_commands_use_declared_flags(
+    engine: str, job_runs: dict[str, JobRun], engine_source: Callable[[str], Path]
+) -> None:
+    marker = {"sglang": "sglang.launch_server", "vllm": "vllm"}[engine]
+    commands = [
+        command
+        for run in job_runs.values()
+        for command in run.commands("server")
+        if marker in command[:3]
+    ]
+    assert commands
+    declared = server_flags(engine, engine_source)
+    for command in commands:
+        assert used_flags(command) <= declared, command

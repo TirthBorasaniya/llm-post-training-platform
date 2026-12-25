@@ -45,14 +45,17 @@ def cmd_grid(args: argparse.Namespace) -> int:
     """Run the SGLang or vLLM benchmark grid against a running server."""
     from llmplatform.bench.grid import run_grid
 
-    _, data_root = _roots()
+    ckpt_root, data_root = _roots()
+    config = load_bench()
+    entry = next(item for item in config.models if item.name == args.model_name)
     gpu_ids = [int(item) for item in args.gpu_ids.split(",")] if args.gpu_ids else None
     ran = run_grid(
-        load_bench(),
+        config,
         args.engine,
         args.model_name,
         args.base_url,
         args.served_model_name or args.model_name,
+        resolve_model(load_models(), entry.model, ckpt_root),
         data_root / "bench" / CELLS_FILE,
         gpu_ids,
         row_extra=_hardware_extra(),

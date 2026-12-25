@@ -1,5 +1,6 @@
 """Flags the platform passes to each engine, checked against the engine's own help text."""
 
+import importlib.util
 import subprocess
 import sys
 
@@ -96,8 +97,13 @@ def missing_flags(help_text: str, flags: list[str]) -> list[str]:
 
 
 def check_tool(tool: str) -> list[str]:
-    """Run a tool's help command and return the required flags it does not list."""
-    completed = subprocess.run(
-        HELP_COMMANDS[tool], capture_output=True, text=True, check=False, timeout=300
-    )
+    """
+    Run a tool's help command and return the required flags it does not list.
+
+    Raises ``FileNotFoundError`` when the tool is not installed in this environment.
+    """
+    command = HELP_COMMANDS[tool]
+    if command[1] == "-m" and importlib.util.find_spec(command[2].split(".")[0]) is None:
+        raise FileNotFoundError(f"module {command[2]} is not installed")
+    completed = subprocess.run(command, capture_output=True, text=True, check=False, timeout=300)
     return missing_flags(completed.stdout + completed.stderr, REQUIRED_FLAGS[tool])
