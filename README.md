@@ -37,6 +37,7 @@ flowchart LR
 | Quantization | `src/llmplatform/quantize`, `cards`, `publish` | FP8 or AWQ, GGUF, model cards, Hub upload |
 | Serving | `src/llmplatform/serve`, `bench`, `cost` | Server launchers, benchmark grid, agent traces, cost model |
 | Acceleration | `src/llmplatform/speculative`, `disagg` | Draft export, speculative runs, prefill and decode disaggregation |
+| Contract extraction | `src/llmplatform/contracts`, `configs/contracts` | CUAD split, windows, reward, scoring, baselines |
 | Deployment | `charts/llm-serve`, `k8s`, `k6` | Helm chart, kind assets, load profile |
 | Demo | `space/` | Gradio comparison of the distilled and base students |
 
@@ -92,6 +93,14 @@ GPUs with FP8 (Ada and Hopper) use the server's online FP8; older GPUs use AWQ 4
 
 Two GPUs on one node run a prefill server, a decode server, and the SGLang router in prefill-decode mode, with NIXL as the transfer engine. The baseline is two colocated replicas behind the same router. Mixed traffic of long prompts and chat requests arrives at fixed rates.
 
+### Contract clause extraction
+
+The task is to quote a given type of clause from a contract word for word, or to answer that it is absent. Every answer is checked by code. The data is CUAD v1: 510 contracts with 41 clause types. `eval/cuad_split.json` fixes the split, and no company appears in two parts of it. Contracts are cut into windows of 2,048 tokens, and each question is asked about each window.
+
+`make contracts-data` builds the training files. For each clause type, SFT uses every window that holds the clause and twice as many that do not. GRPO then rewards the character overlap between quote and marked text, with half of the prompts holding the clause. Reward rescaling is off, because it would cancel the weight on present clauses. A fixed set of validation windows is checked every 50 steps, and the run stops and returns to the last good checkpoint when recall on present clauses stays more than 3 points below its start.
+
+Training balances present and absent cases; scoring never does. A score covers all 41 questions for every contract of the split, and the scorer refuses a partial set. Recall on present clauses and accuracy on absent ones are always reported apart, because answering "none" everywhere is right for about two thirds of the questions and finds nothing.
+
 ### Kubernetes
 
 `charts/llm-serve` deploys a llama.cpp GGUF on CPU or SGLang on one GPU with startup, readiness, and liveness probes, a checksum-verified model download, a disruption budget, a ServiceMonitor, and a KEDA trigger on queue depth (threshold 2, one to three replicas, 120 s cooldown). `make k8s-up` builds a kind cluster with pinned monitoring and KEDA charts. `docs/gpu_validation.md` describes the single-GPU procedure.
@@ -102,7 +111,7 @@ Two GPUs on one node run a prefill server, a decode server, and the SGLang route
 
 ## Evaluation
 
-No GPU experiment has been run yet, so the tables below are empty. Each experiment is one make target. Tables below are rendered by `make results` from `results/*.json`, and `make results-check` fails when a table differs from its file. Every table states the hardware it was measured on.
+Each experiment is one make target. A table stays empty until its experiment has been run. Tables are rendered by `make results` from `results/*.json`, and `make results-check` fails when a table differs from its file. Every table states the hardware it was measured on.
 
 ### Model quality: base, SFT, DPO, ORPO, SimPO, teacher, students, quantized variants
 
@@ -110,6 +119,23 @@ Run `make eval CHECKPOINT=<name>`, `make generate CHECKPOINT=<name>`, and `make 
 
 <!-- results:e1:start -->
 <!-- results:e1:end -->
+
+### Contract clause extraction on CUAD
+
+`make contracts-baselines` scores two baselines on the validation contracts without a GPU. "always_none" answers that every clause is absent. "word_ranker" quotes the sentence whose words are most typical of the clause, or answers "none" below a threshold fitted on training contracts. `make contracts-train STAGE=contracts_sft`, `make contracts-train STAGE=contracts_grpo`, and `make contracts-predict RUN_NAME=<run>` train and score the models, and `make contracts-summary` fills the table.
+
+<!-- results:contracts_validation:start -->
+<!-- results:contracts_validation:end -->
+
+The 102 test contracts are the official CUAD test set. They are opened once per released version with `SPLIT=test RELEASE=<name>`.
+
+<!-- results:contracts_test:start -->
+<!-- results:contracts_test:end -->
+
+`make contracts-check` runs every path for 60 steps and projects the length of the full runs.
+
+<!-- results:contracts_speed:start -->
+<!-- results:contracts_speed:end -->
 
 ### Data-parallel scaling
 
@@ -169,11 +195,12 @@ Run `make eval CHECKPOINT=<name>`, `make generate CHECKPOINT=<name>`, and `make 
 
 ## Design decisions
 
-Decisions and the alternatives considered are recorded in [DECISIONS.md](DECISIONS.md): the compute abstraction, why ZeRO-2 and not ZeRO-3, objective-identical preference runs, position-swapped judging, the vocabulary alignment of the teacher, the compute-matched baseline rule, time-based checkpoints, FP8 versus AWQ, the SLO definition for disaggregation, and the results policy.
+Decisions and the alternatives considered are recorded in [DECISIONS.md](DECISIONS.md): the compute abstraction, why ZeRO-2 and not ZeRO-3, objective-identical preference runs, position-swapped judging, the vocabulary alignment of the teacher, the compute-matched baseline rule, time-based checkpoints, FP8 versus AWQ, the CUAD split and its scoring rule, the SLO definition for disaggregation, and the results policy.
 
 ## Limitations
 
 - The judge is a language model. Its preferences estimate quality on 300 prompts, with a bootstrap interval that reflects prompt sampling only, and win rates depend on the judge model and prompt template.
+- CUAD has been public since 2021, so a pretrained model may have seen its contracts. A window question is asked without the rest of the contract, and the 8 of 13,823 marked spans that fit whole into no window count as missed.
 - Quantized variants are evaluated on IFEval and the judge prompts only, not on the full benchmark suite.
 - The throughput grid uses random-token prompts, which exercise the engines but not realistic output distributions. Speculative decoding therefore uses real chat prompts instead.
 - The Hugging Face baseline measures static batches; concurrency equals batch size and all sequences of a batch share a time to first token.
@@ -187,10 +214,10 @@ Decisions and the alternatives considered are recorded in [DECISIONS.md](DECISIO
 ## Repository layout
 
 ```
-configs/      compute, data, models, train, distill, eval, serve, quantize, publish, cost
+configs/      compute, data, models, train, distill, contracts, eval, serve, quantize, publish, cost
 src/llmplatform/
   common/ data/ train/ eval/ judge/ distill/ quantize/ cards/ publish/
-  serve/ bench/ speculative/ disagg/ cost/ smoke/
+  contracts/ serve/ bench/ speculative/ disagg/ cost/ smoke/
 jobs/         backend-independent job bodies
 slurm/        sbatch submission wrapper
 local/        single-machine runner and container runner
@@ -200,7 +227,7 @@ charts/llm-serve/   Helm chart
 k8s/ k6/      kind, monitoring, KEDA values, dashboard, load profile
 space/        Gradio demo
 scripts/      thin command-line entry points
-eval/         judge prompts and agent trace inputs
+eval/         judge prompts, the CUAD split, and agent trace inputs
 docs/         DATA.md, architecture.md, runbook.md, compute.md, gpu_validation.md
 results/      JSON artifacts written by the scripts
 tests/        unit and tiny-model tests

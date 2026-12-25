@@ -313,6 +313,63 @@ def render_data(result: dict[str, Any]) -> str:
     return f"{caption(result)}\n\n{table(['Set', 'Hub id', 'Rows before', 'Rows after'], rows)}"
 
 
+def _with_interval(rate: dict[str, Any]) -> str:
+    """Format a rate with its interval."""
+    if rate["value"] is None:
+        return "n/a"
+    return f"{num(rate['value'])} ({num(rate['low'])} to {num(rate['high'])})"
+
+
+def render_contracts(result: dict[str, Any]) -> str:
+    """Clause extraction table, with present and absent questions apart."""
+    systems = result["metrics"]["systems"]
+    rows = [
+        [
+            name,
+            _with_interval(entry["overall"]["f1"]),
+            _with_interval(entry["overall"]["present_recall"]),
+            _with_interval(entry["overall"]["absent_accuracy"]),
+            num(entry["overall"]["question_accuracy"]["value"]),
+            f"`{entry['git_sha']}`",
+        ]
+        for name, entry in systems.items()
+    ]
+    first = next(iter(systems.values()))
+    size = first["overall"]
+    text = (
+        f"{first['contracts']} contracts and {size['questions']} questions, of which "
+        f"{size['absent_share']:.1%} have no matching clause. Intervals are 95% and resample "
+        "companies. Hardware is named in each system's results file."
+    )
+    headers = [
+        "System",
+        "F1",
+        "Recall, clause present",
+        "Accuracy, clause absent",
+        "Questions fully right",
+        "Code",
+    ]
+    return f"{text}\n\n{table(headers, rows)}"
+
+
+def render_contracts_speed(result: dict[str, Any]) -> str:
+    """Training speed and projected hours of the clause extraction runs."""
+    metrics = result["metrics"]
+    rows = [
+        [
+            name,
+            num(run["tokens_per_second"], 0),
+            num(run["peak_memory_gib_per_gpu"], 1),
+            num(run["full_run_steps"]),
+            num(run["projected_hours"], 1),
+        ]
+        for name, run in metrics["training"].items()
+    ]
+    headers = ["Run", "Tokens/s", "Peak GiB per GPU", "Steps in full", "Projected hours"]
+    answers = f"Serving answered {num(metrics['answers_per_second'], 0)} questions per second."
+    return f"{caption(result)}\n\n{table(headers, rows)}\n\n{answers}"
+
+
 def render_headline(results_root: Path) -> str:
     """Compact list of the main numbers from whichever results exist."""
     lines = []
@@ -371,6 +428,9 @@ BLOCKS: dict[str, Block] = {
     "e6": Block("e6_speculative.json", render_e6),
     "e7": Block("e7_disaggregation.json", render_e7),
     "e8": Block("e8_agent_workloads.json", render_e8),
+    "contracts_validation": Block("contracts_validation.json", render_contracts),
+    "contracts_test": Block("contracts_test.json", render_contracts),
+    "contracts_speed": Block("contracts_speed.json", render_contracts_speed),
     "data_manifest": Block("data_manifest.json", render_data),
 }
 HEADLINE = "headline"

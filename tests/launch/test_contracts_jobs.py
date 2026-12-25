@@ -1,0 +1,93 @@
+"""The clause extraction jobs pass the settings that the training and scoring code expects."""
+
+import re
+from dataclasses import fields
+from pathlib import Path
+
+import pytest
+
+from llmplatform.train.config import load_train_config
+from llmplatform.train.stages import build_stage_args, trainer_classes
+from tests.launch.conftest import JobRun
+
+pytestmark = pytest.mark.unit
+
+
+def fits(run: JobRun) -> list[tuple[str, list[str]]]:
+    """Return the environment and arguments of every training call."""
+    return [
+        (call["env"], call["argv"][call["argv"].index("fit") :])
+        for call in run.calls
+        if "fit" in call["argv"]
+    ]
+
+
+def config_of(root: Path, arguments: list[str]):
+    overrides = [arguments[i + 1] for i, item in enumerate(arguments) if item == "--set"]
+    return load_train_config(root / arguments[arguments.index("--config") + 1], overrides)
+
+
+def test_check_job_runs_every_path_with_valid_settings(
+    root: Path, job_runs: dict[str, JobRun]
+) -> None:
+    calls = fits(job_runs["contracts-check"])
+    assert [env for env, _ in calls] == ["train", "train", "grpo"]
+    configs = [config_of(root, arguments) for _, arguments in calls]
+    assert [config.data.format for config in configs[:2]] == ["completion", "answers"]
+    assert {config.optim.max_steps for config in configs} == {60}
+    assert configs[2].model.init == "base_1_5b"
+
+
+def test_seed_runs_get_their_own_directory(root: Path, job_runs: dict[str, JobRun]) -> None:
+    run = job_runs["contracts-sft-seed"]
+    ((_, arguments),) = fits(run)
+    assert config_of(root, arguments).seed == 43
+    outputs = [
+        call["argv"][call["argv"].index("--output-dir") + 1]
+        for call in run.calls
+        if "--output-dir" in call["argv"]
+    ]
+    assert len(outputs) == 2 and all(path.endswith("/contracts_sft_s43") for path in outputs)
+
+
+def test_answers_come_from_the_served_model(job_runs: dict[str, JobRun]) -> None:
+    for name, model in (
+        ("contracts-predict", "contracts_sft"),
+        ("contracts-predict-test", "base_1_5b"),
+    ):
+        run = job_runs[name]
+        (server,) = run.commands("server")
+        assert server[server.index("--served-model-name") + 1] == model
+        predict, score = (
+            argv for argv in run.commands("python") if argv[0] == "scripts/contracts.py"
+        )
+        assert predict[predict.index("--name") + 1] == score[score.index("--name") + 1] == model
+        assert predict[predict.index("--base-url") + 1] == "http://127.0.0.1:8000/v1"
+        assert ("--release" in predict) == ("--release" in score) == (name.endswith("test"))
+
+
+@pytest.mark.parametrize("use_vllm", [True, False])
+def test_grpo_arguments_exist_in_the_pinned_trainer(root: Path, use_vllm: bool) -> None:
+    config = load_train_config(
+        root / "configs/train/contracts_grpo.yaml", [f"grpo.use_vllm={str(use_vllm).lower()}"]
+    )
+    args = build_stage_args(config, Path("/out"), o_report=False)
+    names = {field.name for field in fields(trainer_classes("grpo")[0])}
+    assert set(args) <= names
+    assert args["scale_rewards"] == "none" and args["repetition_penalty"] == 1.0
+    assert ("vllm_mode" in args) is use_vllm
+    batch = config.optim.per_device_train_batch_size * config.optim.gradient_accumulation_steps
+    assert config.grpo is not None and batch % config.grpo.num_generations == 0
+
+
+def test_grpo_environment_has_a_vllm_that_the_pinned_trainer_supports(root: Path) -> None:
+    import trl
+    from packaging.version import Version
+
+    source = (Path(trl.__file__).parent / "import_utils.py").read_text()
+    limits = re.search(
+        r'Version\("([\d.]+)"\) <= _vllm_base_version < Version\("([\d.]+)"\)', source
+    )
+    pinned = re.search(r"^vllm==(\S+)$", (root / "envs/grpo.txt").read_text(), flags=re.MULTILINE)
+    assert limits is not None and pinned is not None
+    assert Version(limits.group(1)) <= Version(pinned.group(1)) < Version(limits.group(2))

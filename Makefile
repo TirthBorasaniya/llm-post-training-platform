@@ -14,6 +14,10 @@ CANDIDATE ?=
 REFERENCE ?=
 REPO ?= teacher
 KIND ?= cpu
+RUN_NAME ?=
+SEED ?=
+SPLIT ?=
+RELEASE ?=
 
 .PHONY: setup lint test check test-launch test-slow test-integration clean \
 	sync pull-results setup-envs env-info compile-envs \
@@ -21,7 +25,8 @@ KIND ?= cpu
 	distill teacher-gen sft-baseline e3 quantize gguf cards publish \
 	serve-bench benchmark agent-traces agent-bench speculative disagg \
 	chart-check up down logs loadtest k8s-up k8s-load k8s-report k8s-down \
-	demo smoke results results-check
+	contracts-data contracts-baselines contracts-check contracts-train contracts-predict \
+	contracts-summary demo smoke results results-check
 
 # ============= Development =============
 
@@ -174,6 +179,32 @@ speculative:
 
 disagg:
 	$(RUN) disagg --gpus 2
+
+# ============= Contract clause extraction =============
+
+contracts-data:
+	$(RUN) contracts_data
+
+# scores "always none" and a word ranker on the validation contracts; no GPU
+contracts-baselines:
+	uv run python scripts/contracts.py baselines
+	uv run python scripts/contracts.py summary
+
+contracts-check:
+	$(RUN) contracts_check --gpus 1
+
+# make contracts-train STAGE=contracts_sft [RUN_NAME=contracts_sft_s43 SEED=43 CHAIN=K]
+contracts-train:
+	$(RUN) contracts_train --gpus $(GPUS) --chain $(CHAIN) -- --stage $(STAGE) \
+		$(if $(RUN_NAME),--run $(RUN_NAME)) $(if $(SEED),--set seed=$(SEED))
+
+# make contracts-predict RUN_NAME=contracts_sft [SPLIT=test RELEASE=v1]
+contracts-predict:
+	$(RUN) contracts_predict --gpus 1 -- --run $(RUN_NAME) \
+		$(if $(SPLIT),--split $(SPLIT)) $(if $(RELEASE),--release $(RELEASE))
+
+contracts-summary:
+	uv run python scripts/contracts.py summary $(if $(SPLIT),--split $(SPLIT))
 
 # ============= Kubernetes =============
 

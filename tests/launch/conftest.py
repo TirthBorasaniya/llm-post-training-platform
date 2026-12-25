@@ -24,6 +24,7 @@ ENVIRONMENTS = [
     "distill-vllm",
     "eval",
     "eval-vllm",
+    "grpo",
     "quantize",
     "serve-sglang",
     "serve-vllm",
@@ -94,6 +95,25 @@ JOB_CASES = [
     JobCase("data", "data", 0),
     JobCase("env-info", "env_info", 0),
     JobCase("setup-envs", "setup_envs", 0),
+    JobCase("contracts-data", "contracts_data", 0),
+    JobCase("contracts-check", "contracts_check"),
+    JobCase("contracts-sft", "contracts_train", 1, ("--stage", "contracts_sft")),
+    JobCase(
+        "contracts-sft-seed",
+        "contracts_train",
+        2,
+        ("--stage", "contracts_sft", "--run", "contracts_sft_s43", "--set", "seed=43"),
+        backend="slurm",
+    ),
+    JobCase("contracts-grpo", "contracts_train", 1, ("--stage", "contracts_grpo")),
+    JobCase("contracts-predict", "contracts_predict", 1, ("--run", "contracts_sft")),
+    JobCase(
+        "contracts-predict-test",
+        "contracts_predict",
+        1,
+        ("--run", "base_1_5b", "--split", "test", "--release", "v1"),
+        backend="slurm",
+    ),
 ]
 FAILURE_CASES = [
     JobCase("quantize-helper-fails", "quantize", quantization="awq", failing="list gpu-models"),
@@ -183,6 +203,8 @@ def run_case(base: Path, case: JobCase) -> JobRun:
     platform.mkdir(parents=True)
     for shared in ("envs", "llama.cpp"):
         (platform / shared).symlink_to(base / "platform" / shared)
+    (platform / "data/contracts").mkdir(parents=True)
+    (platform / "data/contracts/manifest.json").write_text("{}")
     env = {
         "PATH": f"{base / 'tools'}:{os.environ['PATH']}",
         "HOME": str(base),

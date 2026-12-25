@@ -65,3 +65,7 @@ jobs:
   speculative: { gpus: 1 }
   disagg: { gpus: 2 }
   smoke: { gpus: 1 }
+  contracts_data: { gpus: 0 }
+  contracts_check: { gpus: 1 }
+  contracts_train: { gpus: 1 }
+  contracts_predict: { gpus: 1 }

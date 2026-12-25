@@ -47,11 +47,23 @@ An ordered sequence from a clean checkout to a full set of results. Commands tha
 2. `scripts/run_job.sh disagg --gpus 2` on a node with two GPUs (`make disagg`).
 3. `scripts/check_engine_flags.py` inside each serving environment confirms the flags against the installed versions.
 
-## 7. Kubernetes
+## 7. Contract clause extraction
+
+Every step needs one GPU except the first two. 48 GB is enough for all of them, and 24 GB for all but GRPO.
+
+1. `make contracts-baselines` on the development machine scores the baselines and writes the validation table.
+2. `make contracts-data` downloads CUAD (18 MB) and writes the training files (about 270 MB).
+3. `make contracts-check` runs every path for 60 steps and writes `results/contracts_speed.json` with the projected hours. Read it before starting a full run.
+4. `make contracts-predict RUN_NAME=base_1_5b` scores the untrained model.
+5. `make contracts-train STAGE=contracts_sft`, then `make contracts-predict RUN_NAME=contracts_sft`. For the shared-window format run `scripts/run_job.sh contracts_train -- --stage contracts_sft --run contracts_sft_shared --set data.file=contracts/contracts_sft_shared.jsonl --set data.format=answers --set lengths.max_length=4096`. Repeat the better one with `RUN_NAME=contracts_sft_s43 SEED=43` and `RUN_NAME=contracts_sft_s44 SEED=44`.
+6. `make contracts-train STAGE=contracts_grpo`, then `make contracts-predict RUN_NAME=contracts_grpo`. If the job reports that the starting model is better, the SFT model is the result.
+7. `make contracts-summary` and `make results`. The test split comes last and once per release: `make contracts-predict RUN_NAME=<run> SPLIT=test RELEASE=<name>`.
+
+## 8. Kubernetes
 
 1. CPU on kind: set `MODEL_REPO`, `MODEL_FILE`, `MODEL_SHA256` (from `results/quantization.json`), then `make k8s-up`, `make k8s-load`, `make k8s-report KIND=cpu`, `make k8s-down`. Nothing else may be running in Docker.
 2. GPU: follow `docs/gpu_validation.md`, then `make k8s-report KIND=gpu` with the provider, GPU model, and price options.
 
-## 8. Finish
+## 9. Finish
 
 `make pull-results`, `make results`, `make results-check`, then commit the results files. Commit code and configuration before each run, because every results file records the git SHA. `make demo` and the Space instructions in `space/README.md` start the public demo once the GGUF repository is public.
