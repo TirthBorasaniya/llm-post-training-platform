@@ -8,7 +8,7 @@ import pytest
 import yaml
 
 from llmplatform.common.config import apply_overrides
-from llmplatform.common.models import load_models
+from llmplatform.common.models import fetch_model, load_models
 from llmplatform.train.config import STAGES, load_train_config, resolve_stage_paths
 from llmplatform.train.scaling import (
     ScalingPoint,
@@ -189,6 +189,24 @@ def test_grpo_can_start_from_either_example_format(root: Path, tmp_path: Path, s
     config = load_train_config(config_path(root, "contracts_grpo"), [f"model.init={start}"])
     paths = resolve_stage_paths(config, load_models(), tmp_path, tmp_path)
     assert paths.model_path == str(tmp_path / start / "merged")
+
+
+def test_hub_models_are_fetched_at_the_pinned_revision(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = []
+
+    def download(name: str, revision: str) -> str:
+        calls.append((name, revision))
+        return "/cache/model"
+
+    monkeypatch.setattr("huggingface_hub.snapshot_download", download)
+    models = load_models()
+    assert fetch_model(models, "student_base", tmp_path) == "/cache/model"
+    assert calls == [("Qwen/Qwen2.5-1.5B-Instruct", models.models["base_1_5b"].revision)]
+    # a trained model is a directory already
+    assert fetch_model(models, "contracts_sft", tmp_path) == str(tmp_path / "contracts_sft/merged")
+    assert len(calls) == 1
 
 
 def test_read_step_metrics_keeps_last_duplicate(tmp_path: Path) -> None:

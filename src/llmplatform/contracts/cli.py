@@ -380,6 +380,25 @@ def cmd_speed(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_plan(args: argparse.Namespace) -> int:
+    """Read the result of the check job: jobs per run, and whether to go on."""
+    from llmplatform.contracts.speed import run_plan
+
+    path = results_dir(repo_root()) / "contracts_speed.json"
+    if not path.is_file():
+        raise SystemExit(f"{path} does not exist; the check job writes it at its end")
+    result = read_json(path)
+    hardware = result["environment"]["hardware"]
+    print(f"{hardware['gpu_model']}, code {result['git_sha']}, {result['timestamp_utc']}")
+    text, stop = run_plan(
+        result["metrics"]["training"],
+        hardware["gpu_memory_gb"],
+        load_compute().slurm.time_limit,
+    )
+    print(text)
+    return int(stop)
+
+
 def cmd_summary(args: argparse.Namespace) -> int:
     """Combine the results of every system on a split into the file the README shows."""
     root = repo_root()
@@ -446,6 +465,8 @@ def main(argv: list[str] | None = None) -> int:
     baselines.set_defaults(func=cmd_baselines)
     speed = sub.add_parser("speed", help="summarize the short runs of the check job")
     speed.set_defaults(func=cmd_speed)
+    plan = sub.add_parser("plan", help="read the check job's result: go on or stop, and jobs")
+    plan.set_defaults(func=cmd_plan)
     summary = sub.add_parser("summary", help="combine the results of a split")
     summary.set_defaults(func=cmd_summary)
     for command in (data, predict, large):

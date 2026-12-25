@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Run every clause extraction path for a few steps and project the time of the full runs.
 # Usage: jobs/contracts_check.sh
-# Run this first on a new machine. It writes results/contracts_speed.json and no model to keep.
+# Run this first on a new machine. It writes results/contracts_speed.json and no model to keep;
+# "python scripts/contracts.py plan" reads the result.
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 cd "$REPO_DIR"
@@ -14,6 +15,7 @@ SHORT=(--set "optim.max_steps=$STEPS" --set checkpointing.save_steps=25 --set tr
 [ -f "$DATA_ROOT/contracts/manifest.json" ] || die "run the contracts_data job first"
 
 log_hardware
+require_price
 bash jobs/contracts_train.sh --stage contracts_sft --run check/contracts_sft "${SHORT[@]}"
 bash jobs/contracts_train.sh --stage contracts_sft --run check/contracts_sft_shared \
   "${SHARED[@]}" "${SHORT[@]}"

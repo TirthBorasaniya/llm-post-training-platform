@@ -6,6 +6,7 @@ import random
 import re
 import zipfile
 from collections import Counter
+from collections.abc import Sequence
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -692,20 +693,70 @@ def test_probe_rates_do_not_depend_on_the_mix() -> None:
 # ============= Speed =============
 
 
-def test_speed_report_projects_the_full_runs(tmp_path: Path) -> None:
-    from llmplatform.contracts.speed import RUNS, speed_report
+def write_check(folder: Path, losses: Sequence[float], norms: Sequence[float]) -> None:
+    """Write the step metrics and trainer states that the short runs of the check job leave."""
+    from llmplatform.contracts.speed import RUNS
 
     for name in RUNS:
-        (tmp_path / name).mkdir()
-        rows = [
+        state = folder / name / "checkpoint-60/trainer_state.json"
+        state.parent.mkdir(parents=True)
+        steps = [
             {"step": s, "time_s": 2.0 * s, "tokens_seen": 1000 * s, "peak_mem_gib": 9.0}
             for s in range(1, 61)
         ]
-        (tmp_path / name / "step_metrics.jsonl").write_text("\n".join(map(json.dumps, rows)))
+        (folder / name / "step_metrics.jsonl").write_text("\n".join(map(json.dumps, steps)))
+        history = [
+            {"loss": loss, "grad_norm": norm} for loss, norm in zip(losses, norms, strict=True)
+        ]
+        state.write_text(json.dumps({"log_history": [*history, {"train_runtime": 1.0}]}))
+
+
+def check_report(folder: Path) -> dict[str, Any]:
+    from llmplatform.contracts.speed import RUNS, speed_report
+
     files = {file: {"rows": 1600} for _, file in RUNS.values()}
-    report = speed_report(tmp_path, {"files": files}, {"new_answers": 500, "seconds": 10.0}, 1)
+    return speed_report(folder, {"files": files}, {"new_answers": 500, "seconds": 10.0}, 1)
+
+
+def test_speed_report_projects_the_full_runs(tmp_path: Path) -> None:
+    write_check(tmp_path, [2.0, 1.0], [1.0, 0.5])
+    report = check_report(tmp_path)
     sft, grpo = report["training"]["contracts_sft"], report["training"]["contracts_grpo"]
     assert sft["tokens_per_second"] == pytest.approx(500.0) and sft["full_run_steps"] == 200
     assert sft["projected_hours"] == pytest.approx(200 * 2.0 / 3600)
     assert grpo["full_run_steps"] == 200  # 1,600 prompts with 8 completions, 64 per step
     assert report["answers_per_second"] == 50.0
+    assert (sft["first_loss"], sft["last_loss"], sft["finite"]) == (2.0, 1.0, True)
+
+
+def test_a_check_with_broken_gradients_is_not_finite(tmp_path: Path) -> None:
+    """The trainer hides a loss that is not a number, so the gradient norm counts too."""
+    write_check(tmp_path, [2.0, 2.0], [1.0, float("nan")])
+    report = check_report(tmp_path)
+    assert report["training"]["contracts_sft"]["finite"] is False
+    # results files hold valid JSON, which has no NaN
+    json.dumps(report, allow_nan=False)
+
+
+def test_run_plan_gives_jobs_and_a_verdict(tmp_path: Path) -> None:
+    from llmplatform.contracts.speed import run_plan
+
+    write_check(tmp_path, [2.0, 1.0], [1.0, 0.5])
+    training = check_report(tmp_path)["training"]
+    text, stop = run_plan(training, 80.0, "07:55:00")
+    assert not stop and "go on" in text
+    slow = {name: {**run, "projected_hours": 7.0} for name, run in training.items()}
+    text, _ = run_plan(slow, 80.0, "07:55:00")
+    # 7 hours and a quarter more do not fit one job of 7 h 55 min
+    assert re.search(r"contracts_sft +.* 7\.0 +2\b", text)
+    broken = {
+        "memory": {**training["contracts_sft"], "peak_memory_gib_per_gpu": 75.0},
+        "not a number": {**training["contracts_sft"], "finite": False},
+        "did not fall": {**training["contracts_sft"], "last_loss": 2.5},
+    }
+    for reason, run in broken.items():
+        text, stop = run_plan({**training, "contracts_sft": run}, 80.0, "07:55:00")
+        assert stop and reason in text and "stop" in text
+    hours = {name: {**run, "projected_hours": 30.0} for name, run in training.items()}
+    text, stop = run_plan(hours, 80.0, "07:55:00")
+    assert stop and "GPU hours" in text

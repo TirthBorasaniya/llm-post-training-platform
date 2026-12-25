@@ -95,19 +95,37 @@ def revision_of(config: ModelsConfig, name: str) -> str | None:
     return config.models[config.roles.get(name, name)].revision
 
 
+def fetch_model(config: ModelsConfig, name: str, ckpt_root: str | Path) -> str:
+    """
+    Return the directory of a model, downloading a hub model at its pinned revision first.
+
+    A server that gets the Hub id alone would load whatever the default branch holds. A model that
+    is already in the cache needs no network.
+    """
+    location, revision = resolve_model(config, name, ckpt_root), revision_of(config, name)
+    if revision is None:
+        return location
+    from huggingface_hub import snapshot_download
+
+    return str(snapshot_download(location, revision=revision))
+
+
 # ============= CLI =============
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Print the location of a registry model for shell scripts: ``resolve NAME``."""
+    """Print the location of a registry model for shell scripts."""
     parser = argparse.ArgumentParser(description="Query the model registry.")
     sub = parser.add_subparsers(dest="command", required=True)
     resolve = sub.add_parser("resolve", help="print the path or Hub id of a model")
-    resolve.add_argument("name")
+    fetch = sub.add_parser("fetch", help="download a Hub model and print its directory")
+    for command in (resolve, fetch):
+        command.add_argument("name")
     args = parser.parse_args(argv)
     work = Path(os.environ.get("PLATFORM_ROOT", "~/llmplatform")).expanduser()
     ckpt_root = os.environ.get("CKPT_ROOT", str(work / "checkpoints"))
-    print(resolve_model(load_models(), args.name, ckpt_root))
+    locate = fetch_model if args.command == "fetch" else resolve_model
+    print(locate(load_models(), args.name, ckpt_root))
     return 0
 
 

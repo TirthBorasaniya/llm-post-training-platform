@@ -6,7 +6,7 @@ An ordered sequence from a clean checkout to a full set of results. Commands tha
 
 1. `make setup`, `make check`, and `make smoke` confirm that the code works on tiny models.
 2. Create `.env` from `.env.example` with `REMOTE_HOST` and `REMOTE_DIR` (slurm backend), and `HF_TOKEN`, `GROQ_API_KEY`, and `HF_NAMESPACE` for upload and judge stages.
-3. Edit `configs/compute.yaml`: `backend`, `provider_label`, `gpu_hourly_usd` with `price_source` and `price_date`, and for slurm the partition, GPU type, time limit, and `max_gpus_per_job`.
+3. Copy `configs/compute.local.example.yaml` to `configs/compute.local.yaml` and fill in: `backend`, `provider_label`, `gpu_hourly_usd` with `price_source` and `price_date`, and for slurm the partition, GPU type, time limit, and `max_gpus_per_job`.
 4. `make judge-prompts` writes `eval/judge_prompts.jsonl`; commit it.
 5. Put the real system prompts and tool schemas of the agents in `eval/agent_traces/source/` (see its README), then `make agent-traces` and commit `eval/agent_traces/traces.jsonl`.
 
@@ -52,8 +52,8 @@ An ordered sequence from a clean checkout to a full set of results. Commands tha
 Every step needs one GPU except the first two and the large model. The settings aim at 16 GB of memory on a GPU with bf16 support, and `make contracts-check` measures the peak of each training run. A run continues from its newest checkpoint after a session or job limit, with the same command and the same `PLATFORM_ROOT`.
 
 1. `make contracts-baselines` on the development machine scores the baselines and writes the validation table.
-2. `make contracts-data` downloads CUAD (18 MB) and writes the training files (about 270 MB).
-3. `make contracts-check` runs every path for 60 steps and writes `results/contracts_speed.json` with the projected hours. Read it before starting a full run.
+2. `make contracts-data` downloads CUAD (18 MB) and the base model (3.1 GB) and writes the training files (about 270 MB).
+3. `make contracts-check` runs every path for 60 steps and writes `results/contracts_speed.json`. `PYTHONPATH=src python scripts/contracts.py plan` reads it: speed, memory, loss, hours, the `CHAIN` each run needs, and "go on" or the reason to stop. To repeat the check, first move `checkpoints/check` under the storage root away.
 4. `make contracts-predict RUN_NAME=base_1_5b` scores the untrained model.
 5. `make contracts-train STAGE=contracts_sft`, then `make contracts-predict RUN_NAME=contracts_sft`. For the shared-window format run `scripts/run_job.sh contracts_train -- --stage contracts_sft --run contracts_sft_shared --set data.file=contracts/contracts_sft_shared.jsonl --set data.format=answers --set lengths.max_length=4096`. Repeat the better one with `RUN_NAME=contracts_sft_s43 SEED=43` and `RUN_NAME=contracts_sft_s44 SEED=44`.
 6. `make contracts-train STAGE=contracts_grpo`, then `make contracts-predict RUN_NAME=contracts_grpo`. If the job reports that the starting model is better, the SFT model is the result. To start from the shared-window model, run `scripts/run_job.sh contracts_train -- --stage contracts_grpo --set model.init=contracts_sft_shared`.

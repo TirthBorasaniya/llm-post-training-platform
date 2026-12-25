@@ -21,10 +21,11 @@ done
 [ -n "$RUN" ] || die "usage: jobs/contracts_predict.sh --run NAME [--split SPLIT] [--release NAME]"
 MODEL="$CKPT_ROOT/$RUN/merged"
 if [ ! -d "$MODEL" ]; then
-  MODEL="$(run_in_env core python -m llmplatform.common.models resolve "$RUN")"
+  MODEL="$(run_in_env serve-vllm python -m llmplatform.common.models fetch "$RUN")"
 fi
 
 log_hardware
+require_price
 run_in_env serve-vllm python -m llmplatform.serve.launch --engine vllm --model "$MODEL" \
   --served-model-name "$RUN" --max-model-len 4096 --mem-fraction 0.85 \
   --log "logs/contracts_${RUN}_${SPLIT}.log" -- \

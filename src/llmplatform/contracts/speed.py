@@ -5,6 +5,8 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from llmplatform.common.checkpoints import STATE_FILENAME, latest_checkpoint
+from llmplatform.common.io import read_json
 from llmplatform.common.paths import repo_root
 from llmplatform.train.config import TrainConfig, load_train_config
 from llmplatform.train.scaling import DISCARD_STEPS, compute_point, read_step_metrics
@@ -18,6 +20,12 @@ RUNS = {
     "contracts_grpo": ("contracts_grpo", "contracts_grpo.jsonl"),
 }
 SECONDS_PER_HOUR = 3600.0
+# a full run is given this much more time than its projection
+TIME_MARGIN = 1.25
+LARGEST_MEMORY_SHARE = 0.9
+# GRPO runs planned per SFT format, and the total above which the plan has to change
+GRPO_SEEDS = 3
+LARGEST_TOTAL_HOURS = 40.0
 
 
 # ============= Projection =============
@@ -29,6 +37,26 @@ def optimizer_steps(config: TrainConfig, rows: int, gpus: int) -> int:
     batch = optim.per_device_train_batch_size * optim.gradient_accumulation_steps * gpus
     samples = rows * (config.grpo.num_generations if config.grpo is not None else 1)
     return math.ceil(math.ceil(samples / batch) * optim.num_train_epochs)
+
+
+def training_health(output: Path) -> dict[str, Any]:
+    """
+    Return the first and last logged loss and whether all values were finite.
+
+    The trainer replaces a loss that is not a number in its log, so the gradient norm is read too.
+    """
+    checkpoint = latest_checkpoint(output)
+    if checkpoint is None:
+        raise ValueError(f"{output} has no checkpoint")
+    history = read_json(checkpoint / STATE_FILENAME)["log_history"]
+    losses = [float(row["loss"]) for row in history if "loss" in row]
+    norms = [float(row["grad_norm"]) for row in history if row.get("grad_norm") is not None]
+    finite = bool(losses) and all(map(math.isfinite, [*losses, *norms]))
+    return {
+        "first_loss": losses[0] if finite else None,
+        "last_loss": losses[-1] if finite else None,
+        "finite": finite,
+    }
 
 
 def speed_report(
@@ -53,9 +81,59 @@ def speed_report(
             "peak_memory_gib_per_gpu": point.peak_memory_gib_per_gpu,
             "full_run_steps": steps,
             "projected_hours": steps * seconds / SECONDS_PER_HOUR,
+            **training_health(check_dir / name),
         }
     return {
         "gpus": gpus,
         "training": runs,
         "answers_per_second": timing["new_answers"] / timing["seconds"],
     }
+
+
+# ============= Plan =============
+
+
+def limit_hours(time_limit: str) -> float:
+    """Return a scheduler time limit, HH:MM:SS or D-HH:MM:SS, in hours."""
+    days, _, clock = time_limit.rpartition("-")
+    hours, minutes, seconds = map(int, clock.split(":"))
+    return int(days or 0) * 24 + hours + minutes / 60 + seconds / SECONDS_PER_HOUR
+
+
+def run_plan(
+    training: Mapping[str, Mapping[str, Any]], gpu_memory_gb: float | None, time_limit: str
+) -> tuple[str, bool]:
+    """
+    Turn a check result into jobs per run and a verdict.
+
+    Returns
+    -------
+    text : str
+        A line per run with speed, memory, hours, and jobs to chain, then the verdict.
+    stop : bool
+        Whether something has to be fixed before a full run.
+    """
+    lines = [f"{'run':22} {'tokens/s':>9} {'peak GiB':>9} {'loss':>16} {'hours':>6}  jobs"]
+    reasons = []
+    for name, run in training.items():
+        hours, peak = run["projected_hours"], run["peak_memory_gib_per_gpu"]
+        jobs = math.ceil(hours * TIME_MARGIN / limit_hours(time_limit))
+        loss = f"{run['first_loss']:.3f} to {run['last_loss']:.3f}" if run["finite"] else "broken"
+        lines.append(
+            f"{name:22} {run['tokens_per_second']:9.0f} {peak:9.1f} {loss:>16} {hours:6.1f}  {jobs}"
+        )
+        if not run["finite"]:
+            reasons.append(f"{name}: a loss or gradient is not a number")
+        elif "grpo" not in name and run["last_loss"] >= run["first_loss"]:
+            reasons.append(f"{name}: the loss did not fall")
+        if gpu_memory_gb and peak > LARGEST_MEMORY_SHARE * gpu_memory_gb:
+            reasons.append(f"{name}: {peak:.0f} GiB is too close to the memory of the GPU")
+    total = sum(
+        run["projected_hours"] * (GRPO_SEEDS if "grpo" in name else 1)
+        for name, run in training.items()
+    )
+    lines.append(f"both SFT formats and {GRPO_SEEDS} GRPO seeds: {total:.1f} GPU hours")
+    if total > LARGEST_TOTAL_HOURS:
+        reasons.append(f"{total:.0f} GPU hours is over the {LARGEST_TOTAL_HOURS:.0f} planned")
+    lines += [f"stop: {reason}" for reason in reasons] or ["go on"]
+    return "\n".join(lines), bool(reasons)
