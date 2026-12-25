@@ -22,3 +22,5 @@ __pycache__/
 # produced on the remote machine and fetched with make pull-results
 logs/
 results/smoke/
+# settings of one machine
+configs/compute.local.yaml

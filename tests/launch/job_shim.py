@@ -62,6 +62,9 @@ def main() -> int:
         return 1
     if tool != "python" or not arguments:
         return 0
+    if arguments[:3] == ["-m", "llmplatform.common.models", "fetch"]:
+        print(f"/hub/{arguments[3]}")
+        return 0
     if arguments[0] == "-m" and arguments[1] in HELPER_MODULES:
         os.execv(sys.executable, [sys.executable, *arguments])
     if arguments[:2] == ["-m", "llmplatform.serve.launch"]:

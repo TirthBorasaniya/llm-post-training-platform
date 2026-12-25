@@ -181,3 +181,10 @@ Context: Training and generation share one GPU. Eight completions of up to 2,560
 Decision: Two completions per micro-batch and 32 accumulation steps. An optimizer step still covers 8 prompts with 8 completions each, and all 64 are generated at once.
 Alternatives: Generation with Transformers (rejected: no shared prefix cache, slower), fewer completions per prompt (rejected: changes the method).
 Consequences: On a tiny model the weights after 8 steps differ by less than 0.1% of their change. Small micro-batches use a large GPU less well.
+
+## D-027: Machine settings live in an ignored file, and the scheduler picks the GPU type
+Status: accepted (2026-12-25)
+Context: Partition names, paths, and accounts belong to one cluster and not to this repository. A cluster offers several GPU types with different queues, and some of them cannot run the pinned packages, which need CUDA 13 and bf16.
+Decision: `configs/compute.local.yaml` is laid over the committed defaults and ignored by git. It lists GPU types in order of preference. Before submitting, the scheduler is asked when the job would start on each, and the next type is used when the first would start more than an hour from now. A chain stays on one type. Types that cannot run the packages are refused when the config is read. Prices are kept per GPU type.
+Alternatives: Environment variables (rejected: they are lost between sessions and nothing checks them), a request for any GPU (rejected: it can land on an unsupported one), submitting to every type and canceling the losers (rejected: it uses up the job limit and can start two runs on one checkpoint directory).
+Consequences: The estimate of the scheduler is rough. Quality results may come from different GPU types, all with bf16. Speed and cost are compared on one type only, and every results file names its GPU.

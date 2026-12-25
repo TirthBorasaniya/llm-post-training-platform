@@ -1,29 +1,35 @@
 # Compute backends
 
-All heavy stages run through `scripts/run_job.sh JOB [--gpus N] [--chain K] [--time HH:MM:SS] [--smoke] [-- job arguments]`. The script reads `configs/compute.yaml` and hands the job to the configured backend. Job bodies are in `jobs/` and are the same for both backends.
+All heavy stages run through `scripts/run_job.sh JOB [--gpus N] [--chain K] [--time HH:MM:SS] [--smoke] [-- job arguments]`. The script reads the compute config and hands the job to the configured backend. Job bodies are in `jobs/` and are the same for both backends.
 
 ## Configuration
+
+`configs/compute.yaml` holds the defaults. Partitions, paths, and accounts of a machine go into `configs/compute.local.yaml`, which is laid over the defaults and ignored by git and by `make sync`. `configs/compute.local.example.yaml` is its template. `LLMPLATFORM_COMPUTE_CONFIG` names a complete file instead of both.
 
 | Key | Meaning |
 |---|---|
 | `backend` | `slurm` or `local` |
 | `provider_label` | Free-text description stored in every results file |
 | `gpu_hourly_usd`, `price_source`, `price_date` | Price per GPU hour used for cost, with its source and date; a results file for a GPU run cannot be written while the price is unset |
+| `gpu_prices.<type>` | The same per GPU type, for machines with several; the type is looked up in the detected GPU name |
 | `gpu_model` | Optional override when `nvidia-smi` is not visible to the job |
-| `work_root` | Storage for environments, caches, datasets, and checkpoints; `PLATFORM_ROOT` overrides it |
-| `slurm.partition`, `cpu_partition`, `smoke_partition` | Partitions for GPU, CPU-only, and smoke jobs |
-| `slurm.gpu_type`, `max_gpus_per_job`, `time_limit`, `smoke_time_limit` | Generic resource request and per-job GPU ceiling |
+| `work_root` | Storage for environments, caches, datasets, and checkpoints; variables such as `$USER` are expanded, and `PLATFORM_ROOT` overrides it |
+| `slurm.partition`, `cpu_partition`, `smoke_partition` | Partitions for GPU, CPU-only, and short GPU jobs |
+| `slurm.gpu_types`, `fallback_after_minutes` | GPU types in order of preference, and the wait after which the next one is taken |
+| `slurm.max_gpus_per_job`, `time_limit`, `smoke_time_limit` | Per-job GPU ceiling and time limits |
 | `slurm.cpus_per_gpu`, `mem_per_gpu_gb`, `account`, `qos`, `extra_args` | Further `sbatch` options |
 | `slurm.max_chain` | Longest `--chain` accepted |
 | `local.max_gpus`, `time_limit_hours`, `max_restarts` | Single-machine limits and restart policy |
 | `local.use_docker`, `docker_image`, `docker_extra_args` | Run job bodies inside the container |
-| `jobs.<name>.gpus` | Default GPU count of each job body |
+| `jobs.<name>.gpus`, `short` | Default GPU count of each job body, and whether it fits the short partition |
 
 A job that asks for more GPUs than the backend allows fails before submission with a message naming the limit. Multi-GPU jobs need a partition or machine that provides them; the scaling experiment skips GPU counts above `max_gpus_per_job`.
 
 ## Slurm
 
-`slurm/submit.sh` turns the configuration into `sbatch` options and submits `slurm/run_job.sbatch`, which runs the matching body in `jobs/`. With `--chain K` it submits K jobs with `--dependency=afterany`. Finished runs write a completion marker, so later jobs in a chain exit at once, and unfinished runs resume from the newest complete checkpoint. `--dry-run` prints the commands without submitting.
+`slurm/submit.sh` turns the configuration into `sbatch` options and submits `slurm/run_job.sbatch`, which runs the matching body in `jobs/`. It asks the scheduler with `sbatch --test-only` when the job would start on each GPU type and requests the first type that starts within `fallback_after_minutes`, or else the one that starts first. `--gpu-type TYPE` skips the question. Types that the pinned packages do not support are refused in the config. With `--chain K` it submits K jobs on one GPU type with `--dependency=afterany`. Finished runs write a completion marker, so later jobs in a chain exit at once, and unfinished runs resume from the newest complete checkpoint. `--dependency JOBID` starts the first job only after that job succeeded. `--dry-run` prints the commands without submitting.
+
+A new clone on a login node needs the packages that read the config: `uv venv --python 3.11 .venv && uv pip install --python .venv/bin/python -r envs/core.txt`. Everything heavy runs as a job: `setup_envs`, `contracts_data` (downloads), and `env_info --gpus 1`, which tests the driver and every installed GPU environment in a few minutes. Environments, model files, and package caches stay under `work_root`.
 
 ## Local
 

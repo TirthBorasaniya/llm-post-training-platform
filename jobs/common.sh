@@ -26,6 +26,10 @@ export PLATFORM_ROOT ENV_ROOT HF_HOME DATA_ROOT CKPT_ROOT MODEL_ROOT
 export LLAMA_CPP_DIR="${LLAMA_CPP_DIR:-$PLATFORM_ROOT/llama.cpp}"
 mkdir -p "$ENV_ROOT" "$HF_HOME" "$DATA_ROOT" "$CKPT_ROOT" "$MODEL_ROOT" "$REPO_DIR/logs"
 
+# package and compile caches grow to tens of GB, more than a home directory quota allows
+export XDG_CACHE_HOME="${XDG_CACHE_HOME:-$PLATFORM_ROOT/cache}"
+export UV_PYTHON_INSTALL_DIR="${UV_PYTHON_INSTALL_DIR:-$PLATFORM_ROOT/python}"
+
 export TOKENIZERS_PARALLELISM=false
 export MLFLOW_TRACKING_URI="${MLFLOW_TRACKING_URI:-file:$REPO_DIR/mlruns}"
 export NUM_GPUS="${LLMPLATFORM_GPUS:-1}"
@@ -68,6 +72,11 @@ require_secret() {
   for name in "$@"; do
     [ -n "${!name:-}" ] || die "$name is not set; add it to $PLATFORM_ENV_FILE"
   done
+}
+
+# fail at the start, not after hours, when the results of this GPU could not be written
+require_price() {
+  compute_query check-price
 }
 
 # record node, GPU, driver, and CUDA details at the top of the job log

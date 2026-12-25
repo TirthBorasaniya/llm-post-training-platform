@@ -94,6 +94,7 @@ JOB_CASES = [
     JobCase("publish", "publish", 0, ("--repo", "teacher")),
     JobCase("data", "data", 0),
     JobCase("env-info", "env_info", 0),
+    JobCase("env-info-gpu", "env_info", 1),
     JobCase("setup-envs", "setup_envs", 0),
     JobCase("contracts-data", "contracts_data", 0),
     JobCase("contracts-check", "contracts_check"),

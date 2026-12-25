@@ -29,6 +29,7 @@ node_modules/
 /checkpoints/
 /outputs/
 /results/smoke/
+/configs/compute.local.yaml
 *.gguf
 *.safetensors
 *.pt

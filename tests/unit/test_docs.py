@@ -22,6 +22,7 @@ README_SECTIONS = [
     "## Repository layout",
 ]
 GENERATED_PATHS = {
+    "configs/compute.local.yaml",
     "eval/judge_prompts.jsonl",
     "eval/agent_traces/traces.jsonl",
 }
