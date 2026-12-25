@@ -233,10 +233,10 @@ def test_run_judgment_end_to_end(tmp_path: Path) -> None:
     assert metrics["candidate_length"]["mean_words"] == 3
     assert metrics["reference_length"]["mean_tokens"] == 1
     assert metrics["judge_usage"]["calls"] == 8
-    # eight calls of 10 prompt and 5 completion tokens at 0.15 and 0.60 USD per million
-    assert metrics["judge_cost_usd"] == pytest.approx((80 * 0.15 + 40 * 0.60) / 1e6)
-    assert metrics["pricing_source"] == "console.groq.com/docs/models"
-    assert metrics["pricing_retrieved"] == "2026-10-15"
+    # eight calls of 10 prompt and 5 completion tokens at 0.33 and 0.71 USD per million
+    assert metrics["judge_cost_usd"] == pytest.approx((80 * 0.33 + 40 * 0.71) / 1e6)
+    assert metrics["pricing_source"] == "console.groq.com/docs/model/openai/gpt-oss-120b"
+    assert metrics["pricing_retrieved"] == "2026-12-25"
     limited = run_judgment(
         client,
         load_judge_config(),
@@ -251,10 +251,11 @@ def test_run_judgment_end_to_end(tmp_path: Path) -> None:
 
 def test_configured_prices_are_the_documented_ones() -> None:
     pricing = load_judge_config().pricing
-    assert (pricing.input_per_million_usd, pricing.output_per_million_usd) == (0.15, 0.60)
-    assert pricing.source == "console.groq.com/docs/models" and pricing.retrieved == "2026-10-15"
+    assert (pricing.input_per_million_usd, pricing.output_per_million_usd) == (0.33, 0.71)
+    assert pricing.source == "console.groq.com/docs/model/openai/gpt-oss-120b"
+    assert pricing.retrieved == "2026-12-25"
     totals = {"prompt_tokens": 1_000_000, "completion_tokens": 500_000}
-    assert estimated_cost(load_judge_config(), totals) == pytest.approx(0.45)
+    assert estimated_cost(load_judge_config(), totals) == pytest.approx(0.685)
 
 
 def test_cost_is_omitted_without_prices() -> None:
