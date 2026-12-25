@@ -85,7 +85,7 @@ def prompt_record(row: dict[str, Any], row_id: str) -> dict[str, Any] | None:
 
 
 def record_text(record: dict[str, Any]) -> str:
-    """Return the text used for decontamination: the final user turn of the prompt or dialogue."""
+    """Return the text compared in filters: a prompt's last user turn, or a dialogue's first."""
     if "prompt" in record:
         return last_user_text(record["prompt"])
     users = [item["content"] for item in record["messages"] if item["role"] == "user"]

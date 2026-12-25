@@ -18,6 +18,7 @@ from llmplatform.common.paths import repo_root, results_dir
 from llmplatform.common.results import build_results, write_results
 from llmplatform.data import sources
 from llmplatform.data.config import DataConfig, DatasetSpec, load_data_config
+from llmplatform.data.content_rules import is_committable
 from llmplatform.data.dedup import (
     FilterStats,
     NearDuplicateConfig,
@@ -167,30 +168,41 @@ def select_judge_prompts(
     """
     Choose judge prompts from a held-out preference split.
 
-    Eligible rows are single-turn prompts within the token limit and unique by text. The
-    sample is drawn with a seeded generator, so reruns select the same prompts.
+    Eligible rows are single-turn prompts within the token limit, unique by text, and free of
+    text the repository checks reject. The sample is drawn with a seeded generator, so reruns
+    select the same prompts.
 
     Returns
     -------
     prompts : list[dict]
         Records with ``id``, ``prompt_id``, and ``prompt`` (plain text).
     counts : dict[str, int]
-        ``rows``, ``eligible``, and ``selected``.
+        ``rows``, ``excluded_content``, ``eligible``, and ``selected``.
     """
     row_list = list(rows)
     seen: set[str] = set()
+    excluded = 0
     eligible: list[dict[str, Any]] = []
     for row in row_list:
         text = last_user_text(row.get("prompt", "")).strip()
         if not text or text in seen or count_tokens(text) > max_prompt_tokens:
             continue
         seen.add(text)
+        if not is_committable(text):
+            excluded += 1
+            continue
         eligible.append({"prompt_id": str(row.get("prompt_id", "")), "prompt": text})
     if len(eligible) < n_prompts:
         raise ValueError(f"only {len(eligible)} eligible prompts, need {n_prompts}")
     chosen = random.Random(seed).sample(eligible, n_prompts)
     prompts = [{"id": f"judge-{i:03d}", **item} for i, item in enumerate(chosen)]
-    return prompts, {"rows": len(row_list), "eligible": len(eligible), "selected": n_prompts}
+    counts = {
+        "rows": len(row_list),
+        "excluded_content": excluded,
+        "eligible": len(eligible),
+        "selected": n_prompts,
+    }
+    return prompts, counts
 
 
 # ============= Pipeline =============

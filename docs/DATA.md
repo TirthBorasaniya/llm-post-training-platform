@@ -18,7 +18,9 @@ The preference pairs come from the public UltraFeedback binarization, not from p
 1. Conversion: dialogues must alternate user and assistant turns, end with the assistant, and contain no blank turn. Preference pairs must share an identical prompt and differ in their final completion.
 2. Length: the full record (prompt and completions) must fit within `max_tokens` of its dataset entry.
 3. Decontamination against every evaluation text: the 300 judge prompts and the question fields of the benchmark sources below. A row is dropped on a normalized exact match or on a MinHash near-duplicate match (128 permutations, 4 rows per band, 5-word shingles, estimated Jaccard similarity of at least 0.8).
-4. Uniqueness of the final user prompt after normalization.
+4. Uniqueness of the prompt after normalization. For a dialogue with several turns this is the first user message, which is also the text compared in step 3.
+
+The judge prompts are committed, so they must also pass the repository's content checks. Prompts with an em dash, an emoji, a network or email address, a home directory path, or the name of a cloud provider are left out before sampling (`src/llmplatform/data/content_rules.py`). This removes 45 of the 1,972 otherwise eligible prompts.
 
 ## Benchmark sources used for decontamination
 

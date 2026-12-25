@@ -4,7 +4,9 @@ from pathlib import Path
 
 import pytest
 
+from llmplatform.common.io import read_jsonl
 from llmplatform.common.models import load_models, resolve_model, revision_of
+from llmplatform.data import content_rules
 from llmplatform.data.config import load_data_config
 from llmplatform.data.dedup import (
     NearDuplicateConfig,
@@ -23,6 +25,7 @@ from llmplatform.data.formats import (
     sft_record,
 )
 from llmplatform.data.prepare import build_reference_index, select_judge_prompts, select_records
+from tests.unit import test_repo_hygiene as hygiene
 
 pytestmark = pytest.mark.unit
 
@@ -158,7 +161,7 @@ def test_judge_prompt_selection_is_seeded_and_filtered() -> None:
     first, counts = select_judge_prompts(rows, 10, 10, 7, words)
     second, _ = select_judge_prompts(rows, 10, 10, 7, words)
     assert first == second
-    assert counts == {"rows": 32, "eligible": 30, "selected": 10}
+    assert counts == {"rows": 32, "excluded_content": 0, "eligible": 30, "selected": 10}
     assert all(item["prompt_id"] not in {"long", "dup"} for item in first)
     third, _ = select_judge_prompts(rows, 10, 10, 8, words)
     assert third != first
@@ -228,3 +231,34 @@ def test_models_cli_resolves_for_shell(
     monkeypatch.setenv("CKPT_ROOT", "/ckpt")
     assert main(["resolve", "teacher"]) == 0
     assert capsys.readouterr().out.strip() == "/ckpt/teacher/merged"
+
+
+# ============= Judge prompt content =============
+
+
+def test_judge_prompts_leave_out_text_the_repository_rejects() -> None:
+    rejected = [
+        "Summarize this review " + hygiene.EM_DASH + " in one line.",
+        "Explain this emoji: " + chr(0x1F600),
+        "Why does host " + ".".join(["10"] * 4) + " drop packets?",
+        "Reply to someone" + "@example.org politely.",
+        "Write a review for ama" + "zon.",
+        "Explain this code:\n" + "@app.route('/')",  # stored on one line, it reads as an email
+    ]
+    accepted = [f"Explain topic number {i}." for i in range(5)]
+    rows = [{"prompt": text, "prompt_id": text[:5]} for text in [*rejected, *accepted]]
+    prompts, counts = select_judge_prompts(rows, 5, 100, 0, words)
+    assert {row["prompt"] for row in prompts} == set(accepted)
+    assert counts == {"rows": 11, "excluded_content": 6, "eligible": 5, "selected": 5}
+
+
+def test_content_rules_equal_the_repository_checks() -> None:
+    assert content_rules.PROVIDER_PATTERNS == hygiene.PROVIDER_PATTERNS
+    assert content_rules.EM_DASH == hygiene.EM_DASH
+    assert content_rules.EMOJI_PATTERN.pattern == hygiene.EMOJI_PATTERN.pattern
+
+
+def test_committed_judge_prompts_follow_the_content_rules(root: Path) -> None:
+    rows = read_jsonl(root / load_data_config().judge.output)
+    assert len(rows) == 300 and len({row["prompt"] for row in rows}) == 300
+    assert [row["id"] for row in rows if not content_rules.is_committable(row["prompt"])] == []
