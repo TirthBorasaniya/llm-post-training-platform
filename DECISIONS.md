@@ -132,3 +132,24 @@ Context: The judge prompts are third-party text committed to the repository. Thr
 Decision: Prompts that the checks reject are left out before sampling, and the set was drawn again with the same seed. The rules in `src/llmplatform/data/content_rules.py` equal those of the checks, and a test compares them.
 Alternatives: Exempting the file from the checks (rejected: a later change to the file would go unchecked), editing the three rows (rejected: the prompts would no longer match the dataset).
 Consequences: 45 of 1,972 prompts are not eligible, which removes some prompts about web code, networks, and cloud products. The set was drawn before any response was judged, so no result is affected.
+
+## D-020: The CUAD split keeps the official test set and separates companies
+Status: accepted (2026-12-24)
+Context: The official CUAD split places contracts of 11 companies in both halves, and one test contract is an 80% copy of a training contract. A model could recognize a company's wording instead of the clause.
+Decision: The 102 official test contracts stay. The 17 training contracts from those companies are excluded. The other 391 are grouped by company and near-copy, and whole groups are drawn into 82 validation contracts with a fixed seed. The file carries a checksum per contract and is committed.
+Alternatives: The official split unchanged (rejected: it leaks), a new random split (rejected: results could not be compared with published ones on the same test contracts), cross-validation (rejected: five times the training cost).
+Consequences: Some clause types have few cases, and "Price Restrictions" has none in the test set. Types with fewer than 20 present cases are pooled in reports.
+
+## D-021: Extraction scores use the natural rate of absent clauses
+Status: accepted (2026-12-24)
+Context: 68% of the questions have no matching clause. A system that always answers "none" gets those right and is useless, and a score on a balanced sample says nothing about real contracts.
+Decision: Balancing exists only in the training files. The scorer requires an answer to every question of every contract in a split and raises an error otherwise. F1, recall on present clauses, and accuracy on absent clauses are reported together, with intervals that resample companies.
+Alternatives: Accuracy over all questions as the main figure (rejected: "always none" scores the absent share, about two thirds), balanced evaluation sets (rejected: precision would be overstated).
+Consequences: Scoring a model needs all windows of all contracts, about 22,000 answers for validation.
+
+## D-022: GRPO rewards are not rescaled, and a probe guards against collapse
+Status: accepted (2026-12-24)
+Context: The trainer divides each prompt's rewards by their spread by default, which cancels a weight on present clauses. When all samples of a prompt score the same there is no gradient, so a model that always answers "none" cannot recover. A correct quote earns about 0.7 in overlap, so at equal weights "none" pays until the model is 59% sure that a clause is present.
+Decision: Rescaling is off, present clauses weigh 1.4, and half of the prompts have the clause. 600 present and 200 absent validation windows are checked every 50 steps. Two checks in a row with present recall more than 3 points below the start end the run, and the last good checkpoint is kept.
+Alternatives: Per-prompt rescaling (rejected: it removes the weight), a penalty for "none" (rejected: it also punishes correct "none" answers), a smaller probe (rejected: with 150 present windows about a fifth of healthy runs would be stopped by chance, with 600 under 1%).
+Consequences: Each check reads 800 windows, an estimated minute on one GPU. A run without any good checkpoint delivers nothing, and the SFT model remains the result.

@@ -69,6 +69,25 @@ def test_overrides_apply_and_validate(root: Path) -> None:
         load_train_config(config_path(root, "dpo"), ["optim.max_steps=0"])
 
 
+def test_grpo_section_belongs_to_the_grpo_stage(root: Path, tmp_path: Path) -> None:
+    data = yaml.safe_load(config_path(root, "contracts_grpo").read_text())
+    assert load_train_config(config_path(root, "contracts_grpo")).grpo is not None
+    bad = tmp_path / "bad.yaml"
+    bad.write_text(yaml.safe_dump({**data, "stage": "sft"}))
+    with pytest.raises(ValueError, match="grpo section"):
+        load_train_config(bad)
+    with pytest.raises(ValueError, match="multiple of save_steps"):
+        load_train_config(config_path(root, "contracts_grpo"), ["checkpointing.save_steps=40"])
+
+
+def test_contract_sft_trains_on_answers_only(root: Path) -> None:
+    path = config_path(root, "contracts_sft")
+    single = build_stage_args(load_train_config(path), Path("/o"))
+    shared = build_stage_args(load_train_config(path, ["data.format=answers"]), Path("/o"))
+    assert single["assistant_only_loss"] is False and shared["assistant_only_loss"] is True
+    assert single["max_length"] == 3072
+
+
 def test_unknown_key_rejected(root: Path, tmp_path: Path) -> None:
     data = yaml.safe_load(config_path(root, "sft").read_text())
     data["lora"]["unexpected"] = 1

@@ -29,10 +29,16 @@ class ModelSection(_Section):
 
 
 class DataSection(_Section):
-    """Prepared dataset file name under the data root."""
+    """
+    Prepared dataset file under the data root and its format.
+
+    ``messages`` trains on whole dialogues, ``answers`` on the assistant turns of a dialogue, and
+    ``completion`` on the completion of a prompt.
+    """
 
     file: str
     max_rows: int | None = None
+    format: Literal["messages", "answers", "completion"] = "messages"
 
 
 class LoraSection(_Section):
@@ -81,6 +87,29 @@ class ObjectiveSection(_Section):
     simpo_gamma: float
 
 
+class ProbeSection(_Section):
+    """Fixed validation windows checked during GRPO, and when a drop ends the run."""
+
+    file: str
+    every_steps: int
+    max_recall_drop: float
+    patience: int
+    batch_size: int
+
+
+class GrpoSection(_Section):
+    """Sampling, reward, and generation settings of GRPO."""
+
+    num_generations: int
+    max_completion_length: int
+    temperature: float
+    present_weight: float
+    # auto uses vLLM in the training process when the package is importable
+    use_vllm: bool | Literal["auto"]
+    vllm_gpu_memory_utilization: float
+    probe: ProbeSection
+
+
 class CheckpointSection(_Section):
     """Checkpoint and logging cadence."""
 
@@ -105,7 +134,7 @@ class OutputSection(_Section):
 class TrainConfig(ConfigModel):
     """Contents of ``configs/train/<stage>.yaml``."""
 
-    stage: Literal["sft", "dpo", "orpo", "simpo"]
+    stage: Literal["sft", "dpo", "orpo", "simpo", "grpo"]
     seed: int
     model: ModelSection
     data: DataSection
@@ -117,6 +146,7 @@ class TrainConfig(ConfigModel):
     checkpointing: CheckpointSection
     tracking: TrackingSection
     output: OutputSection
+    grpo: GrpoSection | None = None
 
     @model_validator(mode="after")
     def _check(self) -> "TrainConfig":
@@ -126,6 +156,10 @@ class TrainConfig(ConfigModel):
             raise ValueError("warmup_ratio must lie in [0, 1)")
         if self.checkpointing.save_steps < 1:
             raise ValueError("save_steps must be positive")
+        if (self.stage == "grpo") != (self.grpo is not None):
+            raise ValueError("the grpo section is required for stage grpo and only there")
+        if self.grpo is not None and self.grpo.probe.every_steps % self.checkpointing.save_steps:
+            raise ValueError("probe.every_steps must be a multiple of save_steps")
         return self
 
 

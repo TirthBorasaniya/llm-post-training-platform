@@ -38,6 +38,12 @@ models:
   distilled_1_5b:
     kind: local
     path: distill/final
+  contracts_sft:
+    kind: local
+    path: contracts_sft/merged
+  contracts_grpo:
+    kind: local
+    path: contracts_grpo/merged
   teacher_awq:
     kind: local
     path: quantized/teacher_awq

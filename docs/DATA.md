@@ -35,6 +35,21 @@ The judge prompts are committed, so they must also pass the repository's content
 
 Benchmark sources are loaded at their default branch head at preparation time. The manifest records the number of reference texts taken from each source.
 
+## CUAD
+
+Contract clause extraction uses CUAD v1 (The Atticus Project, CC BY 4.0), downloaded from the dataset repository at a fixed commit and verified by SHA-256 (`configs/contracts/cuad.yaml`). It holds 510 contracts, 20,910 questions, and 13,823 marked spans. The contracts are not stored in this repository.
+
+`eval/cuad_split.json` lists every contract with its split, the SHA-256 of its text, a group number, and a contract type. `python scripts/contracts.py split` draws the split again and fails if the file differs.
+
+| Split | Contracts | Rule |
+|---|---|---|
+| Test | 102 | the official CUAD test set |
+| Excluded | 17 | official training contracts from the 11 companies that also have a test contract |
+| Validation | 82 | drawn by group from the rest with a fixed seed |
+| Train | 309 | the rest |
+
+A group holds the contracts of one company and near-copies (estimated Jaccard similarity of at least 0.5 on 5-word shingles). Company names are read from the titles, so two names of one company count as two unless their contracts are near-copies. 68% of the questions have no matching clause. Per window of 2,048 tokens it is 94%, which is why training samples are balanced and scores are not.
+
 ## Models
 
 Model revisions are pinned in `configs/models.yaml`. The 7B and 1.5B base models are released under Apache 2.0; `scripts/render_model_card.py` checks the license field before a card is published.
