@@ -341,6 +341,13 @@ def render_contracts(result: dict[str, Any]) -> str:
         f"{size['absent_share']:.1%} have no matching clause. Intervals are 95% and resample "
         "companies. Hardware is named in each system's results file."
     )
+    for name, entry in systems.items():
+        if api := entry.get("api"):
+            text += (
+                f" {name} is `{api['model']}` behind a hosted API, asked once per contract with "
+                f"all questions, at ${api['usd_per_contract']:.4f} per contract and list prices "
+                f"of {api['pricing']['retrieved']}."
+            )
     headers = [
         "System",
         "F1",

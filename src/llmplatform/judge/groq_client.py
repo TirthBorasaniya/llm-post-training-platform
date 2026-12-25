@@ -10,6 +10,7 @@ from typing import Any
 
 import httpx
 
+from llmplatform.common.chat_api import post_chat
 from llmplatform.common.hashing import sha256_json
 from llmplatform.common.io import atomic_write_text
 from llmplatform.eval.config import JudgeConfig
@@ -21,8 +22,6 @@ logger = logging.getLogger(__name__)
 
 VERDICT_PATTERN = re.compile(r'"winner"\s*:\s*"(A|B|tie)"', re.IGNORECASE)
 LOOSE_PATTERN = re.compile(r"winner\W+(A|B|tie)\b", re.IGNORECASE)
-RETRYABLE_STATUS = {408, 429, 500, 502, 503, 504}
-MAX_BACKOFF_SECONDS = 60.0
 PARSE_ATTEMPTS = 3
 
 
@@ -108,7 +107,7 @@ class JudgeClient:
         atomic_write_text(self._cache_path(key), json.dumps(payload))
 
     def _post(self, messages: list[dict[str, str]]) -> dict[str, Any]:
-        """Send one request, retrying transient failures with exponential backoff."""
+        """Send one request with the judge settings."""
         body = {
             "model": self.config.judge_model,
             "messages": messages,
@@ -116,31 +115,14 @@ class JudgeClient:
             "max_completion_tokens": self.config.max_completion_tokens,
             **self.config.extra_body,
         }
-        headers = {"Authorization": f"Bearer {self._api_key}"}
-        url = f"{self.config.base_url.rstrip('/')}/chat/completions"
-        for attempt in range(self.config.max_retries + 1):
-            try:
-                response = self._client.post(url, json=body, headers=headers)
-            except httpx.TransportError as exc:
-                logger.warning("judge transport error", extra={"error": type(exc).__name__})
-                delay = min(2.0**attempt, MAX_BACKOFF_SECONDS)
-            else:
-                if response.status_code == 200:
-                    return dict(response.json())
-                if response.status_code not in RETRYABLE_STATUS:
-                    raise RuntimeError(
-                        f"judge request failed with status {response.status_code}: "
-                        f"{response.text[:200]}"
-                    )
-                retry_after = response.headers.get("retry-after")
-                delay = (
-                    float(retry_after) if retry_after else min(2.0**attempt, MAX_BACKOFF_SECONDS)
-                )
-                logger.warning("judge retry", extra={"status": response.status_code})
-            if attempt == self.config.max_retries:
-                break
-            self._sleep(delay)
-        raise RuntimeError(f"judge request failed after {self.config.max_retries + 1} attempts")
+        return post_chat(
+            self._client,
+            self.config.base_url,
+            self._api_key,
+            body,
+            self.config.max_retries,
+            self._sleep,
+        )
 
     def judge(self, prompt: str, response_a: str, response_b: str) -> Verdict:
         """

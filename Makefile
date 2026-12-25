@@ -18,6 +18,7 @@ RUN_NAME ?=
 SEED ?=
 SPLIT ?=
 RELEASE ?=
+LIMIT ?=
 
 .PHONY: setup lint test check test-launch test-slow test-integration clean \
 	sync pull-results setup-envs env-info compile-envs \
@@ -26,7 +27,7 @@ RELEASE ?=
 	serve-bench benchmark agent-traces agent-bench speculative disagg \
 	chart-check up down logs loadtest k8s-up k8s-load k8s-report k8s-down \
 	contracts-data contracts-baselines contracts-check contracts-train contracts-predict \
-	contracts-summary demo smoke results results-check
+	contracts-large contracts-summary demo smoke results results-check
 
 # ============= Development =============
 
@@ -201,6 +202,11 @@ contracts-train:
 # make contracts-predict RUN_NAME=contracts_sft [SPLIT=test RELEASE=v1]
 contracts-predict:
 	$(RUN) contracts_predict --gpus 1 -- --run $(RUN_NAME) \
+		$(if $(SPLIT),--split $(SPLIT)) $(if $(RELEASE),--release $(RELEASE))
+
+# hosted large model, no GPU, needs GROQ_API_KEY in .env; make contracts-large LIMIT=3 shows the price first
+contracts-large:
+	uv run python scripts/contracts.py large --env-file .env $(if $(LIMIT),--limit $(LIMIT)) \
 		$(if $(SPLIT),--split $(SPLIT)) $(if $(RELEASE),--release $(RELEASE))
 
 contracts-summary:

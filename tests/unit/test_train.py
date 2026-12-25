@@ -184,6 +184,13 @@ def test_scaling_efficiency() -> None:
         scaling_summary([ScalingPoint(2, 1.0, 0.5, 1.0, 50)])
 
 
+@pytest.mark.parametrize("start", ["contracts_sft", "contracts_sft_shared"])
+def test_grpo_can_start_from_either_example_format(root: Path, tmp_path: Path, start: str) -> None:
+    config = load_train_config(config_path(root, "contracts_grpo"), [f"model.init={start}"])
+    paths = resolve_stage_paths(config, load_models(), tmp_path, tmp_path)
+    assert paths.model_path == str(tmp_path / start / "merged")
+
+
 def test_read_step_metrics_keeps_last_duplicate(tmp_path: Path) -> None:
     path = tmp_path / "m.jsonl"
     path.write_text(

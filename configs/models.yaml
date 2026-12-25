@@ -41,6 +41,9 @@ models:
   contracts_sft:
     kind: local
     path: contracts_sft/merged
+  contracts_sft_shared:
+    kind: local
+    path: contracts_sft_shared/merged
   contracts_grpo:
     kind: local
     path: contracts_grpo/merged

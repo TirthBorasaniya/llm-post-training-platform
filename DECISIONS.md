@@ -145,7 +145,7 @@ Status: accepted (2026-12-24)
 Context: 68% of the questions have no matching clause. A system that always answers "none" gets those right and is useless, and a score on a balanced sample says nothing about real contracts.
 Decision: Balancing exists only in the training files. The scorer requires an answer to every question of every contract in a split and raises an error otherwise. F1, recall on present clauses, and accuracy on absent clauses are reported together, with intervals that resample companies.
 Alternatives: Accuracy over all questions as the main figure (rejected: "always none" scores the absent share, about two thirds), balanced evaluation sets (rejected: precision would be overstated).
-Consequences: Scoring a model needs all windows of all contracts, about 22,000 answers for validation.
+Consequences: Scoring a model needs all windows of all contracts, 25,666 answers for validation.
 
 ## D-022: GRPO rewards are not rescaled, and a probe guards against collapse
 Status: accepted (2026-12-24)
@@ -153,3 +153,17 @@ Context: The trainer divides each prompt's rewards by their spread by default, w
 Decision: Rescaling is off, present clauses weigh 1.4, and half of the prompts have the clause. 600 present and 200 absent validation windows are checked every 50 steps. Two checks in a row with present recall more than 3 points below the start end the run, and the last good checkpoint is kept.
 Alternatives: Per-prompt rescaling (rejected: it removes the weight), a penalty for "none" (rejected: it also punishes correct "none" answers), a smaller probe (rejected: with 150 present windows about a fifth of healthy runs would be stopped by chance, with 600 under 1%).
 Consequences: Each check reads 800 windows, an estimated minute on one GPU. A run without any good checkpoint delivers nothing, and the SFT model remains the result.
+
+## D-023: Chart checks use committed schemas, and CI jobs run from a fresh clone
+Status: accepted (2026-12-25)
+Context: Chart validation downloaded Kubernetes schemas on every run and failed when one download failed. Development machines had cached copies of the schemas and of the engine sources, so failures of a clean install did not show there.
+Decision: The schemas the chart needs are committed under `k8s/schemas` with their sources and checksums, and a resource without a schema fails the check. `scripts/ci_local.py` runs the steps of the workflow files in a new clone with a new environment.
+Alternatives: More download retries (rejected: the check still depends on a third party), skipping resources without a schema (rejected: a misspelled kind would pass).
+Consequences: A new resource kind needs `scripts/update_chart_schemas.py`. A local CI run takes minutes and about 1.5 GB of disk.
+
+## D-024: The large model reads whole contracts, with one example per clause
+Status: accepted (2026-12-25)
+Context: The small model needs a quality and cost reference. The 25,666 window questions of the validation split would cost over ten times more than reading each contract once with all questions. The clause definitions do not say how much text an annotator marks, which the small model learns from training data.
+Decision: `gpt-oss-120b` gets the whole contract with all 41 questions in one request, and one training passage of median length as an example per clause. The answer follows a strict schema with a list for every clause. The same text search places its quotes, and the same scorer rates them. Every request is recorded with its tokens and price, and a request that could pass the spending limit of all runs together is not sent.
+Alternatives: The small model's window prompt (rejected: cost), no examples (rejected: the comparison would favor the small model), prompt changes after seeing validation scores (rejected: the reference would be tuned and the small model's prompt not).
+Consequences: With perfect quotes, text search reaches an F1 of 0.984 on validation for whole contracts and 0.987 for windows, so neither format has an advantage above 0.3 points. An answer cut off by the token limit counts as "none" for every clause and is reported.

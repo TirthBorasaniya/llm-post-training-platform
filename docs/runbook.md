@@ -49,15 +49,16 @@ An ordered sequence from a clean checkout to a full set of results. Commands tha
 
 ## 7. Contract clause extraction
 
-Every step needs one GPU except the first two. 48 GB is enough for all of them, and 24 GB for all but GRPO.
+Every step needs one GPU except the first two and the large model. 48 GB is enough for all of them, and 24 GB for all but GRPO.
 
 1. `make contracts-baselines` on the development machine scores the baselines and writes the validation table.
 2. `make contracts-data` downloads CUAD (18 MB) and writes the training files (about 270 MB).
 3. `make contracts-check` runs every path for 60 steps and writes `results/contracts_speed.json` with the projected hours. Read it before starting a full run.
 4. `make contracts-predict RUN_NAME=base_1_5b` scores the untrained model.
 5. `make contracts-train STAGE=contracts_sft`, then `make contracts-predict RUN_NAME=contracts_sft`. For the shared-window format run `scripts/run_job.sh contracts_train -- --stage contracts_sft --run contracts_sft_shared --set data.file=contracts/contracts_sft_shared.jsonl --set data.format=answers --set lengths.max_length=4096`. Repeat the better one with `RUN_NAME=contracts_sft_s43 SEED=43` and `RUN_NAME=contracts_sft_s44 SEED=44`.
-6. `make contracts-train STAGE=contracts_grpo`, then `make contracts-predict RUN_NAME=contracts_grpo`. If the job reports that the starting model is better, the SFT model is the result.
-7. `make contracts-summary` and `make results`. The test split comes last and once per release: `make contracts-predict RUN_NAME=<run> SPLIT=test RELEASE=<name>`.
+6. `make contracts-train STAGE=contracts_grpo`, then `make contracts-predict RUN_NAME=contracts_grpo`. If the job reports that the starting model is better, the SFT model is the result. To start from the shared-window model, run `scripts/run_job.sh contracts_train -- --stage contracts_grpo --set model.init=contracts_sft_shared`.
+7. Large model, on the development machine with `GROQ_API_KEY` in `.env`: `make contracts-large LIMIT=3` answers three contracts and projects the price of all, `make contracts-large` answers the rest, and `uv run python scripts/contracts.py score --name gpt_oss_120b` scores them. A stopped run continues without paying again. `max_total_usd` in `configs/contracts/large_model.yaml` limits all runs together. The free API plan allows fewer tokens per minute than one long contract needs.
+8. `make contracts-summary` and `make results`. The test split comes last and once per release: `make contracts-predict RUN_NAME=<run> SPLIT=test RELEASE=<name>`.
 
 ## 8. Kubernetes
 

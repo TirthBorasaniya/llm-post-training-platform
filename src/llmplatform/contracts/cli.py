@@ -17,6 +17,7 @@ from llmplatform.common.logging_utils import configure_logging
 from llmplatform.common.models import load_models, resolve_model, revision_of
 from llmplatform.common.paths import repo_root, results_dir
 from llmplatform.common.results import build_results, write_results
+from llmplatform.common.settings import get_settings
 from llmplatform.contracts.config import CONFIG_RELPATH, ContractsConfig, load_contracts_config
 from llmplatform.contracts.scoring import ContractInfo, Predictions, score
 from llmplatform.contracts.source import Contract, Corpus, fetch, read_corpus
@@ -70,6 +71,11 @@ def _tokenizer(path: str | None) -> Any:
 def predictions_path(data_root: Path, name: str, split: str) -> Path:
     """Return the file holding a model's raw answers for a split."""
     return data_root / DATA_SUBDIR / "predictions" / split / f"{name}.jsonl"
+
+
+def ledger_path(data_root: Path) -> Path:
+    """Return the file that records every paid request; the spending limit covers all of it."""
+    return data_root / DATA_SUBDIR / "api_calls.jsonl"
 
 
 # ============= Results =============
@@ -223,8 +229,50 @@ def cmd_predict(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_large(args: argparse.Namespace) -> int:
+    """Answer every question of a split with the hosted large model, within the spending limit."""
+    from llmplatform.contracts.large_model import (
+        Budget,
+        answer_contracts,
+        api_usage,
+        example_passages,
+        load_large_model_config,
+        projected_usd,
+    )
+
+    settings = load_large_model_config()
+    check_test_is_sealed(args.split, settings.name, args.release)
+    try:
+        api_key = get_settings(args.env_file).require_groq_key()
+        _, corpus, split = _load()
+        contracts = contracts_in(corpus, split, args.split)
+        budget = Budget(ledger_path(_roots()[1]), settings.max_total_usd)
+        output = predictions_path(_roots()[1], settings.name, args.split)
+        answer_contracts(
+            contracts[: args.limit],
+            corpus.questions,
+            example_passages(contracts_in(corpus, split, "train")),
+            settings,
+            api_key,
+            output,
+            budget,
+            args.split,
+        )
+    except RuntimeError as error:
+        raise SystemExit(f"error: {error}") from None
+    titles = {row["title"] for row in read_jsonl(output)}
+    answered = [contract for contract in contracts if contract.title in titles]
+    usage = api_usage(read_jsonl(budget.ledger), args.split, len(answered), settings)
+    text = f"{len(answered)} of {len(contracts)} contracts answered for ${usage['usd']:.2f}"
+    if len(answered) < len(contracts):
+        text += f", projected ${projected_usd(usage['usd'], answered, contracts):.2f} for all"
+    print(f"{text}; ${budget.spent:.2f} of ${budget.limit_usd:.2f} spent in total")
+    return 0
+
+
 def cmd_score(args: argparse.Namespace) -> int:
     """Score the saved answers of a model on a whole split."""
+    from llmplatform.contracts.large_model import api_usage, load_large_model_config
     from llmplatform.contracts.predict import collect
 
     check_test_is_sealed(args.split, args.name, args.release)
@@ -232,6 +280,11 @@ def cmd_score(args: argparse.Namespace) -> int:
     contracts = contracts_in(corpus, split, args.split)
     path = predictions_path(_roots()[1], args.name, args.split)
     predictions, quality = collect(contracts, read_jsonl(path))
+    extra = {"answers": quality, "predictions_sha256": sha256_file(path)}
+    large = load_large_model_config()
+    if args.name == large.name:
+        calls = read_jsonl(ledger_path(_roots()[1]))
+        extra["api"] = api_usage(calls, args.split, len(contracts), large)
     write_score(
         args.name,
         args.split,
@@ -239,7 +292,7 @@ def cmd_score(args: argparse.Namespace) -> int:
         predictions,
         (config, contracts, split),
         hardware_record(load_compute()),
-        {"answers": quality, "predictions_sha256": sha256_file(path)},
+        extra,
     )
     return 0
 
@@ -305,6 +358,7 @@ def cmd_summary(args: argparse.Namespace) -> int:
             "split_sha256": metrics["split_sha256"],
             "git_sha": data["git_sha"],
             "run_id": data["run_id"],
+            **({"api": metrics["api"]} if "api" in metrics else {}),
         }
     if not systems:
         raise SystemExit(f"no results for the {args.split} split")
@@ -345,6 +399,10 @@ def main(argv: list[str] | None = None) -> int:
     predict.add_argument("--limit", type=int, default=None, help="contracts, for tests")
     predict.add_argument("--cpu", action="store_true")
     predict.set_defaults(func=cmd_predict)
+    large = sub.add_parser("large", help="answer every question of a split with the hosted model")
+    large.add_argument("--limit", type=int, default=None, help="contracts, to see the price first")
+    large.add_argument("--env-file", default=None, help="file with GROQ_API_KEY, if not exported")
+    large.set_defaults(func=cmd_large)
     scored = sub.add_parser("score", help="score saved answers")
     scored.add_argument("--name", required=True)
     scored.set_defaults(func=cmd_score)
@@ -356,9 +414,9 @@ def main(argv: list[str] | None = None) -> int:
     summary.set_defaults(func=cmd_summary)
     for command in (data, predict):
         command.add_argument("--tokenizer", default=None, help="tokenizer path, else the Hub")
-    for command in (predict, scored, baselines, summary):
+    for command in (predict, large, scored, baselines, summary):
         command.add_argument("--split", choices=EVALUATED_SPLITS, default="validation")
-    for command in (predict, scored, baselines):
+    for command in (predict, large, scored, baselines):
         command.add_argument("--release", default=None, help="required for the test split")
     args = parser.parse_args(argv)
     if args.command == "predict" and not (args.base_url or args.model_path):
