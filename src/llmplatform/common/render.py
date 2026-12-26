@@ -15,7 +15,7 @@ BLOCK_PATTERN = re.compile(
     r"(?P<end><!-- results:(?P=name):end -->)",
     re.DOTALL,
 )
-SCANNED_FILES = ("README.md", "docs/DATA.md")
+SCANNED_FILES = ("README.md", "docs/DATA.md", "docs/platform.md")
 # name of a release as it is served in the results of the test split, after the release's own name
 RELEASE_SUFFIX = "-release"
 

@@ -7,7 +7,7 @@ import pytest
 import yaml
 
 from llmplatform.common.compute import load_compute
-from llmplatform.common.render import BLOCKS, process, render_text
+from llmplatform.common.render import BLOCKS, HEADLINE, SCANNED_FILES, process, render_text
 
 pytestmark = pytest.mark.unit
 
@@ -46,18 +46,23 @@ def test_readme_follows_the_template(root: Path) -> None:
     positions = [text.index(section) for section in README_SECTIONS]
     assert positions == sorted(positions)
     assert text.index("# LLM Post-Training") == 0
-    assert (
-        "```mermaid" in text and "make setup" in text and "make up" in text and "make demo" in text
-    )
+    assert "```mermaid" in text and "make setup" in text
+    platform = (root / "docs/platform.md").read_text()
+    assert "```mermaid" in platform and "make up" in platform and "make demo" in platform
 
 
 def test_every_experiment_has_one_block(root: Path) -> None:
-    readme = (root / "README.md").read_text()
-    data = (root / "docs/DATA.md").read_text()
-    for name in ["headline", *BLOCKS]:
-        text = data if name == "data_manifest" else readme
+    """The README holds the results of contract extraction, and other pages those of the rest."""
+    texts = {name: (root / name).read_text() for name in SCANNED_FILES}
+    for name in [HEADLINE, *BLOCKS]:
+        in_readme = name == HEADLINE or name.startswith("contracts_")
+        page = "README.md" if in_readme else "docs/platform.md"
+        page = "docs/DATA.md" if name == "data_manifest" else page
         for marker in ("start", "end"):
-            assert text.count(f"<!-- results:{name}:{marker} -->") == 1, name
+            block = f"<!-- results:{name}:{marker} -->"
+            assert {file: text.count(block) for file, text in texts.items()} == {
+                file: int(file == page) for file in texts
+            }, name
 
 
 def test_blocks_show_exactly_the_results_files(root: Path) -> None:
@@ -65,7 +70,7 @@ def test_blocks_show_exactly_the_results_files(root: Path) -> None:
 
 
 def test_blocks_are_empty_without_results(root: Path, tmp_path: Path) -> None:
-    for name in ("README.md", "docs/DATA.md"):
+    for name in SCANNED_FILES:
         target = tmp_path / name
         target.parent.mkdir(exist_ok=True)
         target.write_text(render_text((root / name).read_text(), tmp_path / "results"))

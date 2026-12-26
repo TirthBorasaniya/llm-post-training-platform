@@ -1,6 +1,6 @@
 # Architecture
 
-The platform is a chain of stages whose outputs are checkpoints on the storage root and measurements in `results/`.
+The platform is a chain of stages whose outputs are checkpoints on the storage root and measurements in `results/`. The README shows the path of contract extraction, and `docs/platform.md` that of the 7B stages.
 
 ```mermaid
 flowchart TB
@@ -20,6 +20,10 @@ flowchart TB
 
 | Stage | Input | Output |
 |---|---|---|
+| Contract data | CUAD, `eval/cuad_split.json` | SFT, GRPO, and probe files with a manifest under `data/contracts/` |
+| Contract training | those files, the base or the SFT model | checkpoints, adapter, merged model, and per run `step_metrics.jsonl`, `probe_metrics.jsonl`, `step_profile.jsonl`, and `mlflow.db` |
+| Contract scores | answers of the baselines, the checkpoints, and the large model | `results/contracts/<split>/<system>.json`, `results/contracts_validation.json`, `contracts_checkpoints.json` |
+| Contract release | a checkpoint with its gate and hand-off results | a folder under `releases/`, `results/contracts_handoff.json`, `contracts_load.json`, `contracts_test.json` |
 | Data | pinned Hub datasets | `sft.jsonl`, `preferences.jsonl`, `distillation_prompts.jsonl`, `eval/judge_prompts.jsonl`, `results/data_manifest.json` |
 | SFT, DPO, ORPO, SimPO | prepared data, base model | adapters and merged bf16 checkpoints |
 | Evaluation | checkpoints | `results/e1/<checkpoint>.json`, `results/e1_summary.json` |
@@ -35,7 +39,7 @@ The training stack, the distillation stack with TRL 1.x and Transformers 5, the 
 
 ## Results files
 
-Every result is one JSON file with a schema version, a run id, the code version (the git SHA, or the `.sync_sha` value on a synced machine), the config path and its SHA-256, the Python version and package versions, the hardware record (GPU model, GPU count, provider label, hourly price), the metrics, and notes. `scripts/render_results.py` is the only writer of README result tables.
+Every result is one JSON file with a schema version, a run id, the code version (the git SHA, or the `.sync_sha` value on a synced machine), the config path and its SHA-256, the Python version and package versions, the hardware record (GPU model, GPU count, provider label, hourly price), the metrics, and notes. `scripts/render_results.py` is the only writer of the result tables in the README and the docs.
 
 ## Serving processes
 
