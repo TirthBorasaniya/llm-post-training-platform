@@ -9,6 +9,7 @@ log_hardware
 compute_query validate
 if [ "$NUM_GPUS" -gt 0 ]; then
   require_price
+  compute_query check-driver train grpo serve-vllm
   for name in train grpo serve-vllm; do
     if [ -x "$ENV_ROOT/$name/bin/python" ]; then
       log "environment $name"

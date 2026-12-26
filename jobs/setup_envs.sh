@@ -2,6 +2,7 @@
 # Create the isolated Python environments, one per requirement file in envs/.
 # Usage: jobs/setup_envs.sh [--apptainer-fallback] [env ...]
 # Environments conflict on pins, so each gets its own virtual environment under $ENV_ROOT.
+# Nothing is installed when the NVIDIA driver is too old for the CUDA version of an environment.
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 
@@ -15,7 +16,7 @@ for arg in "$@"; do
   case "$arg" in
     --apptainer-fallback) USE_FALLBACK=1 ;;
     -h | --help)
-      sed -n '2,4p' "${BASH_SOURCE[0]}"
+      sed -n '2,5p' "${BASH_SOURCE[0]}"
       exit 0
       ;;
     *) TARGETS+=("$arg") ;;
@@ -24,6 +25,9 @@ done
 if [ "${#TARGETS[@]}" -eq 0 ]; then
   TARGETS=("${REQUIRED_ENVS[@]}" "${OPTIONAL_ENVS[@]}")
 fi
+
+# tens of GB would be installed for nothing otherwise
+compute_query check-driver "${TARGETS[@]}" || die "nothing was installed"
 
 is_optional() {
   local name

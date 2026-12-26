@@ -13,6 +13,7 @@ All heavy stages run through `scripts/run_job.sh JOB [--gpus N] [--chain K] [--t
 | `gpu_hourly_usd`, `price_source`, `price_date` | Price per GPU hour used for cost, with its source and date; a results file for a GPU run cannot be written while the price is unset |
 | `gpu_prices.<type>` | The same per GPU type, for machines with several; the type is looked up in the detected GPU name |
 | `gpu_model` | Optional override when `nvidia-smi` is not visible to the job |
+| `gpu_driver` | NVIDIA driver of the GPU nodes, for the setup job; GPU jobs compare it with the real one |
 | `work_root` | Storage for environments, caches, datasets, and checkpoints; variables such as `$USER` are expanded, and `PLATFORM_ROOT` overrides it |
 | `slurm.partition`, `cpu_partition`, `smoke_partition` | Partitions for GPU, CPU-only, and short GPU jobs |
 | `slurm.gpu_types`, `fallback_after_minutes` | GPU types in order of preference, and the wait after which the next one is taken |
@@ -29,7 +30,7 @@ A job that asks for more GPUs than the backend allows fails before submission wi
 
 `slurm/submit.sh` turns the configuration into `sbatch` options and submits `slurm/run_job.sbatch`, which runs the matching body in `jobs/`. It asks the scheduler with `sbatch --test-only` when the job would start on each GPU type and requests the first type that starts within `fallback_after_minutes`, or else the one that starts first. `--gpu-type TYPE` skips the question. Types that the pinned packages do not support are refused in the config. With `--chain K` it submits K jobs on one GPU type with `--dependency=afterany`. Finished runs write a completion marker, so later jobs in a chain exit at once, and unfinished runs resume from the newest complete checkpoint. `--dependency JOBID` starts the first job only after that job succeeded. `--dry-run` prints the commands without submitting.
 
-A new clone on a login node needs the packages that read the config: `uv venv --python 3.11 .venv && uv pip install --python .venv/bin/python -r envs/core.txt`. Everything heavy runs as a job: `setup_envs`, `contracts_data` (downloads), and `env_info --gpus 1`, which tests the driver and every installed GPU environment in a few minutes. Environments, model files, and package caches stay under `work_root`.
+A new clone on a login node needs the packages that read the config: `uv venv --python 3.11 .venv && uv pip install --python .venv/bin/python -r envs/core.txt`. Set `gpu_driver` in `configs/compute.local.yaml` to the driver version of the GPU nodes. `setup_envs` runs on a node without a GPU, compares that version with the CUDA version of every requested environment, and installs nothing when one cannot run. Everything heavy runs as a job: `setup_envs`, `contracts_data` (downloads), and `env_info --gpus 1`, which tests the driver and every installed GPU environment in a few minutes. Environments, model files, and package caches stay under `work_root`.
 
 ## Local
 

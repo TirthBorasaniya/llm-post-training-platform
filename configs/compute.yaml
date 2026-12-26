@@ -19,6 +19,10 @@ gpu_prices: {}
 # optional override when nvidia-smi is not visible to the job
 gpu_model: null
 
+# driver version of the GPU nodes, such as "570.86.15"; the setup job runs on a node without a GPU
+# and compares the pinned CUDA versions with it before it installs anything
+gpu_driver: null
+
 # directory for environments, caches, datasets, and checkpoints; variables such as $USER are
 # expanded, and PLATFORM_ROOT overrides it
 work_root: ~/llmplatform

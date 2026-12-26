@@ -97,7 +97,7 @@ JOB_CASES = [
     JobCase("data", "data", 0),
     JobCase("env-info", "env_info", 0),
     JobCase("env-info-gpu", "env_info", 1),
-    JobCase("setup-envs", "setup_envs", 0),
+    JobCase("setup-envs", "setup_envs", 0, ("core", "train", "grpo", "serve-vllm")),
     JobCase("contracts-data", "contracts_data", 0),
     JobCase("contracts-check", "contracts_check"),
     JobCase("contracts-sft", "contracts_train", 1, ("--stage", "contracts_sft")),
@@ -122,6 +122,8 @@ JOB_CASES = [
     JobCase("contracts-test", "contracts_test", 1, ("--release", "v2"), backend="slurm"),
 ]
 FAILURE_CASES = [
+    # without names it installs everything, and some environments need a newer driver
+    JobCase("setup-old-driver", "setup_envs", 0),
     JobCase("quantize-helper-fails", "quantize", quantization="awq", failing="list gpu-models"),
     JobCase("gguf-helper-fails", "gguf", 0, failing="list gguf-models"),
     JobCase("submit-without-partition", "train", 1, ("--stage", "sft"), "slurm", partition=None),
@@ -177,7 +179,7 @@ def build_machine(root: Path, base: Path) -> None:
         tools / "nvidia-smi",
         'case "$*" in\n'
         "  *memory.used*) echo 1000 ;;\n"
-        '  *--query-gpu*) echo "Test GPU, 1.0, 49152" ;;\n'
+        '  *--query-gpu*) echo "Test GPU, 570.86.15, 49152" ;;\n'
         '  *) printf "GPU 0: Test GPU\\nGPU 1: Test GPU\\n" ;;\n'
         "esac",
     )

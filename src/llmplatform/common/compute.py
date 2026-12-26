@@ -14,6 +14,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from llmplatform.common.config import ConfigModel, load_config, load_yaml
+from llmplatform.common.driver import require_driver
 from llmplatform.common.hardware import HardwareRecord, build_hardware_record
 from llmplatform.common.paths import repo_root
 
@@ -24,13 +25,14 @@ COMPUTE_CONFIG_RELPATH = "configs/compute.yaml"
 LOCAL_CONFIG_RELPATH = "configs/compute.local.yaml"
 CONFIG_ENV_VAR = "LLMPLATFORM_COMPUTE_CONFIG"
 BACKENDS = ("slurm", "local")
+DRIVER_PATTERN = re.compile(r"^\d+(\.\d+)+$")
 TIME_PATTERN = re.compile(r"^(\d+-)?\d{1,3}:\d{2}:\d{2}$")
 DEFAULT_WORK_ROOT = "~/llmplatform"
 LOG_DIRNAME = "logs"
 SUBMIT_SCRIPT = "slurm/run_job.sbatch"
 START_PATTERN = re.compile(r"to start at (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})")
 SCHEDULER_TIMEOUT_SECONDS = 60
-# older than the pinned CUDA 13 packages support, or without bf16
+# older than the pinned vLLM supports, or without bf16
 UNSUPPORTED_GPUS = {"k80", "p100", "v100", "t4"}
 
 
@@ -115,6 +117,8 @@ class ComputeConfig(ConfigModel):
     # by GPU type, for machines with several; the type is looked up in the detected model name
     gpu_prices: dict[str, GpuPrice] = {}
     gpu_model: str | None = None
+    # driver of the GPU nodes, for jobs that run on a node without a GPU
+    gpu_driver: str | None = None
     work_root: str = DEFAULT_WORK_ROOT
     slurm: SlurmSettings = SlurmSettings()
     local: LocalSettings = LocalSettings()
@@ -126,6 +130,8 @@ class ComputeConfig(ConfigModel):
             raise ValueError(f"backend must be one of {BACKENDS}, got {self.backend!r}")
         if self.gpu_hourly_usd is not None and self.gpu_hourly_usd < 0:
             raise ValueError("gpu_hourly_usd must not be negative")
+        if self.gpu_driver is not None and not DRIVER_PATTERN.match(self.gpu_driver):
+            raise ValueError(f"gpu_driver {self.gpu_driver!r} must look like 570.86.15")
         return self
 
 
@@ -403,6 +409,8 @@ def main(argv: list[str] | None = None) -> int:
         command.add_argument("--smoke", action="store_true")
         command.add_argument("--time", default=None)
     sub.add_parser("check-price", help="fail when the GPU of this job has no price")
+    driver = sub.add_parser("check-driver", help="fail when the driver is too old for the pins")
+    driver.add_argument("environments", nargs="+", help="names of requirement files in envs/")
     gpus = sub.add_parser("gpus", help="print the checked GPU count for a job")
     gpus.add_argument("--job", required=True)
     gpus.add_argument("--gpus", type=int, default=None)
@@ -434,6 +442,8 @@ def main(argv: list[str] | None = None) -> int:
                 f"error: no price for {hardware.gpu_model}; set gpu_prices or gpu_hourly_usd in "
                 f"{LOCAL_CONFIG_RELPATH}, because results of GPU runs need one"
             )
+    elif args.command == "check-driver":
+        print(require_driver(repo_root() / "envs", args.environments, config.gpu_driver))
     elif args.command == "gpus":
         print(job_gpus(config, args.job, args.gpus))
     return 0

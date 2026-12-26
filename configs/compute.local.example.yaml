@@ -5,6 +5,9 @@ provider_label: slurm cluster
 # large and fast storage; not the home directory
 work_root: /replace-with-scratch-directory/$USER/llmplatform
 
+# as nvidia-smi prints it on a GPU node; the lowest one when the nodes differ
+gpu_driver: "0.0"
+
 # published prices of the same GPUs, for cost figures; jobs that write results need one
 # gpu_prices:
 #   h200: { usd_per_hour: 0.00, source: name of the price list, date: "2026-01-01" }

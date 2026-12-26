@@ -261,3 +261,10 @@ Context: On Hopper GPUs such as the H200, vLLM 0.32 returns wrong values, withou
 Decision: The launcher writes the kernel settings that vLLM reads from `VLLM_TUNED_CONFIG_FOLDER`, equal to its defaults except for one stage, for every server that serves adapters. It refuses to start such a server when the GPU name is unknown, because vLLM finds the settings by that name. A launch test runs the lookup of the pinned version on these files. The GPU test applies random adapters of rank 32 and 64 with vLLM's kernel and compares them with PyTorch.
 Alternatives: A patch of the installed package (rejected: lost at the next install), adapters only on A100 GPUs (rejected: a rule that nothing enforces), adapters of rank 16 (rejected: changes the training to suit a server).
 Consequences: The kernel is up to a fifth slower for large batches, by the measurements in vllm-project/vllm#61906. A launch test fails when the pin moves to a version with the fix, and the settings can then go.
+
+## D-037: The setup job checks the driver before it installs
+Status: accepted (2026-12-25)
+Context: The GPU environments take tens of GB. They are installed on a node without a GPU, so an old driver showed only later, in the first GPU job.
+Decision: `gpu_driver` in the local compute config names the driver of the GPU nodes. The setup job reads the CUDA version of every requested environment from its pins and compares it with the oldest driver that NVIDIA lists for it. It installs nothing when one environment cannot run, and names the ones that can. GPU jobs read the real driver and fail when it is older than the configured one.
+Alternatives: Setup on a GPU node (rejected: the GPU would idle for half an hour), a file written by a GPU job (rejected: a value in the config is visible and needs no extra job), a check after the install (rejected: that was the problem).
+Consequences: Without `gpu_driver` the setup job stops and says how to find it. A new CUDA major version needs an entry in `src/llmplatform/common/driver.py`.
