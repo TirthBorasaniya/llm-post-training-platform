@@ -5,12 +5,16 @@ from pathlib import Path
 
 import pytest
 
+from llmplatform.common.wheel_libraries import (
+    CUDA_12_ENVIRONMENTS,
+    RECORD_RELPATH,
+    read_pins,
+    read_record,
+    unfit_pins,
+)
 from llmplatform.serve.engine_sources import pinned_version
 
 pytestmark = pytest.mark.unit
-
-# environments of the contract extraction jobs; they have to run with a CUDA 12 driver
-CUDA_12_ENVIRONMENTS = ("train", "grpo", "serve-vllm")
 
 
 def pins(root: Path, name: str) -> dict[str, str]:
@@ -31,6 +35,13 @@ def test_no_package_needs_a_cuda_13_driver(root: Path, name: str) -> None:
         if item.startswith("nvidia-")
         and item.removeprefix("nvidia-").removesuffix("-cu13") in libraries
     ]
+
+
+@pytest.mark.parametrize("name", CUDA_12_ENVIRONMENTS)
+def test_every_package_has_libraries_for_cuda_12_or_needs_none(root: Path, name: str) -> None:
+    """PyPI gives a CUDA 13 build under a plain version number, so the wheels were looked into."""
+    locked = read_pins((root / f"envs/{name}.txt").read_text())
+    assert unfit_pins(locked, read_record(root / RECORD_RELPATH), 12) == []
 
 
 @pytest.mark.parametrize("name", ["grpo", "serve-vllm"])

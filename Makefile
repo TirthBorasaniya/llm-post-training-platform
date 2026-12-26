@@ -21,7 +21,7 @@ RELEASE ?=
 LIMIT ?=
 
 .PHONY: setup lint test check test-launch test-slow test-integration clean \
-	sync pull-results setup-envs env-info compile-envs \
+	sync pull-results setup-envs env-info compile-envs check-wheels \
 	data judge-prompts train scaling merge set-teacher eval generate eval-variant judge judge-local e1-summary \
 	distill teacher-gen sft-baseline e3 quantize gguf cards publish \
 	serve-bench benchmark agent-traces agent-bench speculative disagg \
@@ -85,6 +85,11 @@ env-info:
 
 compile-envs:
 	scripts/compile_envs.sh
+	$(MAKE) check-wheels
+
+# looks inside new pins for the CUDA version they were built for; reads about 1 GB for all of them
+check-wheels:
+	uv run python -m llmplatform.common.wheel_libraries
 
 # ============= Data =============
 
