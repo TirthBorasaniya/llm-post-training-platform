@@ -52,6 +52,30 @@ def test_setup_stops_before_installing_on_an_old_driver(job_runs: dict[str, JobR
     assert kernels == ["grpo", "serve-vllm"]
 
 
+def test_setup_fails_when_an_installed_environment_does_not_load(
+    job_runs: dict[str, JobRun],
+) -> None:
+    run = job_runs["setup-broken-package"]
+    assert run.status != 0
+    assert "installed but do not load: grpo" in run.output
+    assert "environment grpo ready" not in run.output
+    calls = [(call["env"], call["argv"]) for call in run.calls if call["kind"] == "python"]
+    checks = [env for env, argv in calls if "llmplatform.common.entry_points" in argv]
+    # the ones after it are still checked, and its kernels are not fetched with a broken vLLM
+    assert checks == ["core", "grpo", "serve-vllm"]
+    assert [env for env, argv in calls if argv[-1] == "download-kernels"] == ["serve-vllm"]
+
+
+def test_setup_checks_every_environment_it_installs(job_runs: dict[str, JobRun]) -> None:
+    calls = [call for call in job_runs["setup-envs"].calls if call["kind"] == "python"]
+    checks = [
+        (call["env"], call["argv"][2])
+        for call in calls
+        if call["argv"][:2] == ["-m", "llmplatform.common.entry_points"]
+    ]
+    assert checks == [(name, name) for name in ("core", "train", "grpo", "serve-vllm")]
+
+
 def test_configuration_error_stops_the_submission(job_runs: dict[str, JobRun]) -> None:
     run = job_runs["submit-without-partition"]
     assert run.status != 0

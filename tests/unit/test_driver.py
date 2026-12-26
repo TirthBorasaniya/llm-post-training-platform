@@ -120,7 +120,12 @@ def run_setup(root: Path, tmp_path: Path, gpu_driver: str, *names: str) -> tuple
     """Run the setup job on a machine without a GPU, with a recorder in place of uv."""
     tools, log = tmp_path / "tools", tmp_path / "uv.log"
     tools.mkdir()
-    (tools / "uv").write_text(f'#!/bin/bash\necho "$*" >> "{log}"\n')
+    # "uv venv ... FOLDER" leaves an environment behind whose interpreter does nothing
+    (tools / "uv").write_text(
+        f'#!/bin/bash\necho "$*" >> "{log}"\n[ "$1" = venv ] || exit 0\n'
+        'bin="${!#}/bin"; mkdir -p "$bin"; echo "PATH=$bin:$PATH" > "$bin/activate"\n'
+        'printf "#!/bin/bash\\n" > "$bin/python"; chmod +x "$bin/python"\n'
+    )
     (tools / "uv").chmod(0o755)
     completed = subprocess.run(
         ["bash", str(root / "jobs/setup_envs.sh"), *names],

@@ -124,6 +124,13 @@ JOB_CASES = [
 FAILURE_CASES = [
     # without names it installs everything, and some environments need a newer driver
     JobCase("setup-old-driver", "setup_envs", 0),
+    JobCase(
+        "setup-broken-package",
+        "setup_envs",
+        0,
+        ("core", "grpo", "serve-vllm"),
+        failing="entry_points grpo",
+    ),
     JobCase("quantize-helper-fails", "quantize", quantization="awq", failing="list gpu-models"),
     JobCase("gguf-helper-fails", "gguf", 0, failing="list gguf-models"),
     JobCase("submit-without-partition", "train", 1, ("--stage", "sft"), "slurm", partition=None),

@@ -3,6 +3,7 @@
 # Usage: jobs/setup_envs.sh [--apptainer-fallback] [env ...]
 # Environments conflict on pins, so each gets its own virtual environment under $ENV_ROOT.
 # Nothing is installed when the NVIDIA driver is too old for the CUDA version of an environment.
+# An installed environment is ready only when everything that its jobs import loads.
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 
@@ -16,7 +17,7 @@ for arg in "$@"; do
   case "$arg" in
     --apptainer-fallback) USE_FALLBACK=1 ;;
     -h | --help)
-      sed -n '2,5p' "${BASH_SOURCE[0]}"
+      sed -n '2,6p' "${BASH_SOURCE[0]}"
       exit 0
       ;;
     *) TARGETS+=("$arg") ;;
@@ -67,18 +68,27 @@ pull_image() {
   apptainer pull --force "$ENV_ROOT/$name.sif" "$image"
 }
 
+BROKEN=()
 for name in "${TARGETS[@]}"; do
   log "creating environment $name"
   if create_env "$name"; then
-    case "$name" in
-      grpo | serve-vllm | *-vllm) install_kernels "$name" ;;
-    esac
-    log "environment $name ready (virtual environment)"
+    kind="virtual environment"
   elif [ "$USE_FALLBACK" -eq 1 ] && pull_image "$name"; then
-    log "environment $name ready (apptainer image)"
+    kind="apptainer image"
   elif is_optional "$name"; then
     log "optional environment $name skipped"
+    continue
   else
     die "environment $name failed to install; retry with --apptainer-fallback for serving environments"
   fi
+  # the other environments are still checked, so that one run shows everything that is wrong
+  if ! run_in_env "$name" python -m llmplatform.common.entry_points "$name"; then
+    BROKEN+=("$name")
+    continue
+  fi
+  case "$kind-$name" in
+    virtual*-grpo | virtual*-vllm) install_kernels "$name" ;;
+  esac
+  log "environment $name ready ($kind)"
 done
+[ "${#BROKEN[@]}" -eq 0 ] || die "these environments were installed but do not load: ${BROKEN[*]}"
