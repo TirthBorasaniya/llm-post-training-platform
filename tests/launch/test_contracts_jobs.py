@@ -4,13 +4,14 @@ import re
 from collections.abc import Callable
 from dataclasses import fields
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from llmplatform.common.models import load_models
 from llmplatform.train.config import load_train_config, resolve_stage_paths
 from llmplatform.train.stages import build_stage_args, trainer_classes
-from tests.launch.conftest import JobRun
+from tests.launch.conftest import SHARED_WINDOWS, JobRun
 
 pytestmark = pytest.mark.unit
 
@@ -42,6 +43,49 @@ def test_check_job_runs_every_path_with_valid_settings(
     assert paths.model_path == "/ckpt/check/contracts_sft/merged"
     # the steps of a speed measurement come from one process
     assert all("--no-resume" in arguments for _, arguments in calls)
+
+
+def flat(settings: dict[str, Any], prefix: str = "") -> dict[str, Any]:
+    """Return nested settings as one level with dotted names."""
+    result: dict[str, Any] = {}
+    for name, value in settings.items():
+        if isinstance(value, dict):
+            result |= flat(value, f"{prefix}{name}.")
+        else:
+            result[f"{prefix}{name}"] = value
+    return result
+
+
+def test_check_job_differs_from_the_full_runs_only_where_it_must(
+    root: Path, job_runs: dict[str, JobRun]
+) -> None:
+    """What the check leaves out fails first in a full run, after its wait in the queue."""
+    checks = fits(job_runs["contracts-check"])
+    full = [
+        call
+        for name in ("contracts-sft", "contracts-sft-shared", "contracts-grpo")
+        for call in fits(job_runs[name])
+    ]
+    length = {"optim.max_steps", "checkpointing.save_steps"}
+    # GRPO has only a short SFT model to start from, and a speed needs all of its steps
+    start = {"model.init", "grpo.probe.enforce", "grpo.probe.compare_windows"}
+    for (check_env, check), (full_env, run), allowed in zip(
+        checks, full, (length, length, length | start), strict=True
+    ):
+        assert check_env == full_env
+        ours, theirs = (flat(config_of(root, call).model_dump()) for call in (check, run))
+        assert {name for name in ours if ours[name] != theirs[name]} <= allowed
+        assert ours["tracking.enabled"] is True
+    # and none of the jobs gives MLflow other variables than the rest
+    used = [
+        call["mlflow"] for run in job_runs.values() for call in run.calls if "fit" in call["argv"]
+    ]
+    assert used and all(variables == {} for variables in used)
+
+
+def test_the_runbook_gives_the_command_of_the_shared_window_run(root: Path) -> None:
+    text = (root / "docs/runbook.md").read_text(encoding="utf-8")
+    assert f"scripts/run_job.sh contracts_train -- {' '.join(SHARED_WINDOWS)}" in text
 
 
 @pytest.mark.parametrize("name", ["contracts-grpo", "contracts-grpo-no-trial"])

@@ -8,11 +8,13 @@ set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 cd "$REPO_DIR"
 
-# 10 warm-up steps are not measured; the 50 after them contain one GRPO probe, as in a full run
+# 10 warm-up steps are not measured; the 50 after them contain one GRPO probe, as in a full run.
+# Everything that is not named here has the setting of a full run, tracking included, so that the
+# check fails where a full run would
 STEPS=60
 SHARED=(--set data.file=contracts/contracts_sft_shared.jsonl --set data.format=answers
   --set lengths.max_length=4096)
-SHORT=(--set "optim.max_steps=$STEPS" --set checkpointing.save_steps=25 --set tracking.enabled=false)
+SHORT=(--set "optim.max_steps=$STEPS" --set checkpointing.save_steps=25)
 MANIFEST="$DATA_ROOT/contracts/manifest.json"
 [ -f "$MANIFEST" ] || die "run the contracts_data job first"
 RUNS=()

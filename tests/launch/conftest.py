@@ -64,6 +64,12 @@ class JobRun:
         return [call["argv"] for call in self.calls if call["kind"] == kind]
 
 
+# the full run of the shared-window format, as the runbook gives it
+SHARED_WINDOWS = (
+    *("--stage", "contracts_sft", "--run", "contracts_sft_shared"),
+    *("--set", "data.file=contracts/contracts_sft_shared.jsonl", "--set", "data.format=answers"),
+    *("--set", "lengths.max_length=4096", "--set", "checkpointing.save_steps=25"),
+)
 JOB_CASES = [
     *(JobCase(f"train-{s}", "train", 1, ("--stage", s)) for s in ("sft", "dpo", "orpo", "simpo")),
     JobCase("train-slurm", "train", 1, ("--stage", "sft"), backend="slurm"),
@@ -107,6 +113,7 @@ JOB_CASES = [
         finished=("contracts_sft", "contracts_sft_shared"),
     ),
     JobCase("contracts-sft", "contracts_train", 1, ("--stage", "contracts_sft")),
+    JobCase("contracts-sft-shared", "contracts_train", 1, SHARED_WINDOWS),
     JobCase(
         "contracts-sft-seed",
         "contracts_train",

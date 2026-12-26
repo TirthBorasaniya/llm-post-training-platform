@@ -41,6 +41,7 @@ def record(kind: str, environment: str, command: list[str]) -> None:
         "env": environment,
         "argv": command,
         "no_proxy": [os.environ.get(name, "") for name in ("no_proxy", "NO_PROXY")],
+        "mlflow": {name: value for name, value in os.environ.items() if "MLFLOW" in name},
     }
     with open(os.environ["SHIM_LOG"], "a", encoding="utf-8") as handle:
         handle.write(json.dumps(row) + "\n")
