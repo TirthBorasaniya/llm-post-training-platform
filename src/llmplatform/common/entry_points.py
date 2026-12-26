@@ -3,13 +3,19 @@ Import what the jobs run in each environment.
 
 A package can install without an error and still not load, for example when it was built for another
 CUDA version. The setup job runs this in every environment, before a job waits for a GPU. None of
-these imports needs one.
+these imports needs one. In the training environments it also records a run in a tracking store,
+because MLflow loads and checks its store only when a run starts.
 """
 
 import argparse
 import importlib
+import os
 import sys
+import tempfile
 import traceback
+from pathlib import Path
+
+from llmplatform.common.tracking import check_tracking
 
 # ============= Constants =============
 
@@ -28,6 +34,10 @@ MODELS = (
     "transformers:AutoModelForCausalLM",
     "transformers:AutoTokenizer",
     "transformers:TrainerCallback",
+    "transformers:TrainerControl",
+    "transformers:TrainerState",
+    "transformers:TrainingArguments",
+    "transformers.integrations:MLflowCallback",
     "transformers.models.qwen2.modeling_qwen2",
 )
 TRAINING = (
@@ -139,12 +149,22 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("environment", choices=sorted(ENTRY_POINTS))
     entries = ENTRY_POINTS[parser.parse_args(argv).environment]
-    broken = broken_entries(entries)
-    for entry, cause in broken.items():
-        print(f"problem: {entry} does not load: {cause}", file=sys.stderr)
-    if not broken:
-        print(f"ok: {len(entries)} entry points load")
-    return int(bool(broken))
+    problems = [
+        f"{entry} does not load: {cause}" for entry, cause in broken_entries(entries).items()
+    ]
+    tracked = "mlflow" in entries
+    if tracked and not problems:
+        try:
+            # on the disk of the checkpoints, which also has to support the locks of a database
+            check_tracking(Path(os.environ.get("CKPT_ROOT") or tempfile.gettempdir()))
+        except Exception as error:
+            problems.append(f"training runs cannot be recorded: {first_cause(error)}")
+    for problem in problems:
+        print(f"problem: {problem}", file=sys.stderr)
+    if not problems:
+        recorded = " and a training run is recorded" if tracked else ""
+        print(f"ok: {len(entries)} entry points load{recorded}")
+    return int(bool(problems))
 
 
 if __name__ == "__main__":

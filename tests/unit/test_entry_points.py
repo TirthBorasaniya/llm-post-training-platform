@@ -18,6 +18,7 @@ CHECKED = {
     "deepspeed",
     "gguf",
     "llmcompressor",
+    "mlflow",
     "peft",
     "sglang",
     "transformers",

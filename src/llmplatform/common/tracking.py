@@ -2,12 +2,14 @@
 
 import json
 import os
+import tempfile
 from collections.abc import Mapping
 from pathlib import Path
 
 # ============= Constants =============
 
 STORE_FILENAME = "mlflow.db"
+CHECK_EXPERIMENT = "setup-check"
 
 
 # ============= Store =============
@@ -41,3 +43,33 @@ def start_tracking(
     for name, value in values.items():
         if value and not os.environ.get(name):
             os.environ[name] = value
+
+
+# ============= Check =============
+
+
+def check_tracking(root: Path) -> None:
+    """
+    Record a made-up run below ``root`` with the trainer's own code and read it back.
+
+    Raises when the run cannot be stored. Values are sent in the background, where the trainer does
+    not notice an error, so the stored value is compared.
+    """
+    import mlflow
+    from transformers import TrainerControl, TrainerState, TrainingArguments
+    from transformers.integrations import MLflowCallback
+
+    logged = {"loss": 0.5}
+    with tempfile.TemporaryDirectory(dir=root, prefix="tracking-check-") as folder:
+        start_tracking(Path(folder), CHECK_EXPERIMENT)
+        arguments = TrainingArguments(output_dir=folder, report_to=[])
+        state, control, callback = TrainerState(), TrainerControl(), MLflowCallback()
+        callback.on_train_begin(arguments, state, control)
+        run = mlflow.active_run()
+        assert run is not None
+        callback.on_log(arguments, state, control, logs=logged)
+        callback.on_train_end(arguments, state, control)
+        mlflow.flush_async_logging()
+        stored = mlflow.MlflowClient().get_run(run.info.run_id).data.metrics
+    if stored != logged:
+        raise RuntimeError(f"the tracking store kept {stored} instead of {logged}")
