@@ -106,7 +106,6 @@ nvidia-cutlass-dsl==4.8.0
 nvidia-cutlass-dsl-libs-base==4.8.0
 nvidia-cutlass-dsl-libs-core==4.8.0
 nvidia-cutlass-dsl-libs-cu12==4.8.0
-nvidia-cutlass-dsl-libs-cu13==4.8.0
 nvidia-ml-py==13.620.70
 nvidia-nccl-cu12==2.29.7
 nvidia-nvjitlink-cu12==12.9.86
@@ -180,7 +179,6 @@ tokenspeed-triton==3.9.10.post20261216
 torch==2.13.0+cu129
 torch-c-dlpack-ext==0.1.5
 torchaudio==2.11.0+cu129
-torchcodec==1.0.0
 torchvision==0.28.0+cu129
 tqdm==4.70.2
 transformers==5.19.0

@@ -17,6 +17,13 @@ platform_for() {
   esac
 }
 
+# options that keep a package out although a requirement asks for it
+excludes_for() {
+  case "$1" in
+    grpo | serve-vllm) echo "--excludes cuda12-excludes.txt" ;;
+  esac
+}
+
 TARGETS=("$@")
 if [ "${#TARGETS[@]}" -eq 0 ]; then
   for file in *.in; do
@@ -26,6 +33,7 @@ fi
 
 for name in "${TARGETS[@]}"; do
   echo "compiling $name"
+  # shellcheck disable=SC2046
   uv pip compile "$name.in" --python-version 3.11 --python-platform "$(platform_for "$name")" \
-    --no-header --no-annotate --emit-find-links -o "$name.txt"
+    $(excludes_for "$name") --no-header --no-annotate --emit-find-links -o "$name.txt"
 done

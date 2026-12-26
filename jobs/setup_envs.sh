@@ -46,7 +46,8 @@ create_env() {
     uv pip sync --python "$dest/bin/python" "$req"
   else
     "python$PYTHON_VERSION" -m venv --clear "$dest"
-    "$dest/bin/python" -m pip install -r "$req"
+    # the pins are complete; pip would add the packages that were left out on purpose
+    "$dest/bin/python" -m pip install --no-deps -r "$req"
   fi
 }
 
