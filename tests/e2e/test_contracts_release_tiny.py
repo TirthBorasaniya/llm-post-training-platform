@@ -5,12 +5,14 @@ from typing import Any
 
 import pytest
 
-from llmplatform.common.io import read_json, read_jsonl
+from llmplatform.common.hashing import sha256_file
+from llmplatform.common.io import read_json, read_jsonl, write_jsonl
 from llmplatform.common.render import render_block
 from llmplatform.contracts import cli as contracts_cli
 from llmplatform.contracts import predict, release_cli
 from llmplatform.contracts.adapters import lineage, root_model, served_adapter
 from llmplatform.contracts.checkpoints import checkpoints_of, score_checkpoints
+from llmplatform.contracts.cli import predictions_path
 from llmplatform.contracts.predict import hf_answerer, questions_of, server_answerer
 from llmplatform.smoke.contracts import (
     GRPO_OVERRIDES,
@@ -59,7 +61,8 @@ def commands(data: SmallData, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
     monkeypatch.setenv("DATA_ROOT", str(tmp_path / "data"))
     for module in (contracts_cli, release_cli):
         monkeypatch.setattr(module, "results_dir", lambda root=None: tmp_path / "results")
-    monkeypatch.setattr(release_cli, "_evaluation_set", lambda tokenizer: evaluation_set(data))
+    monkeypatch.setattr(release_cli, "_validation", lambda: evaluation_set(data))
+    monkeypatch.setattr(release_cli, "_cut", lambda split, tokenizer: split)
     return tmp_path / "results"
 
 
@@ -152,6 +155,31 @@ def test_commands_write_the_curve_and_the_comparison(
     path.write_text(path.read_text().replace(result["metrics"]["split_sha256"], "0" * 64))
     with pytest.raises(SystemExit, match="another split"):
         release_cli.main(["summary"])
+
+
+def test_gate_command_compares_saved_answers(
+    commands: Path, data: SmallData, sft: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    prompts = prompts_of(data)
+    folder = predictions_path(commands.parent / "data", "x", "validation").parent
+    for name, model in (("first", data.base), ("trained", sft / "merged")):
+        answers = iter(hf_answerer(str(model), ANSWER_TOKENS, o_cpu=True)(prompts))
+        rows = [
+            {"title": w.title, "window": w.index, "start": w.start, "end": w.end, "clause": clause}
+            | next(answers)
+            for w, clause, _ in questions_of(data.validation, data.windows, QUESTIONS)
+        ]
+        write_jsonl(folder / f"{name}.jsonl", rows)
+    # the untrained model writes no valid answer, so it finds nothing and quotes nothing
+    assert release_cli.main(["gate", "--candidate", "trained", "--released", "trained"]) == 0
+    assert capsys.readouterr().out.splitlines()[-1] == "verdict: pass"
+    status = release_cli.main(["gate", "--candidate", "trained", "--released", "first"])
+    metrics = read_json(commands / "contracts/gate/trained.json")["metrics"]
+    assert status == int(metrics["verdict"] == "block")
+    assert (metrics["released"], metrics["split"]) == ("first", "validation")
+    assert metrics["candidate_sha256"] == sha256_file(folder / "trained.jsonl")
+    with pytest.raises(SystemExit, match="does not exist"):
+        release_cli.main(["gate", "--candidate", "trained", "--released", "missing"])
 
 
 def test_server_options_name_the_checkpoints(

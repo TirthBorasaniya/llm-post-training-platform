@@ -26,10 +26,21 @@ class CheckpointsSection(_Section):
     reference_epochs: float
 
 
+class GateSection(_Section):
+    """When a candidate may not replace the released version."""
+
+    overall_margin: float
+    slice_drop: float
+    slice_error_rate: float
+    resamples: int
+    seed: int
+
+
 class ReleaseConfig(ConfigModel):
     """Contents of ``configs/contracts/release.yaml``."""
 
     checkpoints: CheckpointsSection
+    gate: GateSection
 
 
 def load_release_config(path: str | Path | None = None) -> ReleaseConfig:

@@ -27,7 +27,7 @@ LIMIT ?=
 	serve-bench benchmark agent-traces agent-bench speculative disagg \
 	chart-check up down logs loadtest k8s-up k8s-load k8s-report k8s-down \
 	contracts-data contracts-baselines contracts-check contracts-train contracts-predict \
-	contracts-checkpoints contracts-large contracts-summary contracts-release-summary demo smoke results results-check
+	contracts-checkpoints contracts-gate contracts-large contracts-summary contracts-release-summary demo smoke results results-check
 
 # ============= Development =============
 
@@ -215,6 +215,10 @@ contracts-large:
 
 contracts-summary:
 	uv run python scripts/contracts.py summary $(if $(SPLIT),--split $(SPLIT))
+
+# fails when the candidate may not replace the released version; both need saved validation answers
+contracts-gate:
+	uv run python scripts/contracts_release.py gate --candidate $(CANDIDATE) --released $(RELEASED)
 
 # tables of the release steps; needs the results of at least one of them
 contracts-release-summary:

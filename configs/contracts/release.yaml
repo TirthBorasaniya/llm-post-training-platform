@@ -4,3 +4,13 @@ checkpoints:
   # training cost is compared at the F1 that this run has after this many epochs
   reference_run: contracts_sft
   reference_epochs: 1
+gate:
+  # overall F1, present recall, and absent accuracy: blocked when the interval of the difference
+  # to the released version, at the confidence of cuad.yaml, allows a loss of more than this
+  overall_margin: 0.02
+  # a clause, contract type, or length group: blocked when its F1 falls by more than this and the
+  # drop is certain at the error rate below, divided by the number of tested slices
+  slice_drop: 0.05
+  slice_error_rate: 0.05
+  resamples: 10000
+  seed: 20260101

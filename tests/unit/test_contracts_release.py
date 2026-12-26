@@ -1,9 +1,11 @@
 """Tests for checkpoint scoring, the release gate, hand-off, and releases, without a model."""
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pytest
 
 from llmplatform.common.io import write_json, write_jsonl
@@ -15,8 +17,16 @@ from llmplatform.contracts.checkpoints import (
     first_reaching,
     step_costs,
 )
+from llmplatform.contracts.config import load_contracts_config
+from llmplatform.contracts.evaluation import EvaluationSet
+from llmplatform.contracts.gate import chance_of_drop, gate_text, run_gate, swap_draws
+from llmplatform.contracts.release_config import load_release_config
+from llmplatform.contracts.scoring import EXTRA, FOUND, MISSED, ContractInfo, score
+from llmplatform.contracts.source import Contract
 
 pytestmark = pytest.mark.unit
+
+SPAN = (0, 20)
 
 
 # ============= Checkpoints =============
@@ -142,3 +152,181 @@ def test_runs_are_compared_by_the_cost_of_the_same_quality() -> None:
     alone = compare_runs({"weak": curves["weak"]}, "single", 1.0)
     assert alone["target_f1"] is None and alone["runs"]["weak"]["gpu_hours_to_target"] is None
     json.dumps(report, allow_nan=False)
+
+
+# ============= Release gate =============
+
+Spans = dict[tuple[str, str], list[tuple[int, int]]]
+
+
+def split_of(
+    contracts: int,
+    present: dict[str, int],
+    kind: Callable[[int], str] = lambda i: "supply",
+    group: Callable[[int], int] = lambda i: i,
+) -> EvaluationSet:
+    """Return contracts in which clause ``name`` is present in the first ``present[name]``."""
+    items = [
+        Contract(
+            f"C{i}",
+            "x" * (1000 + i),
+            {name: (SPAN,) if i < n else () for name, n in present.items()},
+        )
+        for i in range(contracts)
+    ]
+    info = {item.title: ContractInfo(group(i), kind(i)) for i, item in enumerate(items)}
+    return EvaluationSet(items, {}, {}, info, load_contracts_config().scoring)
+
+
+def perfect(data: EvaluationSet) -> Spans:
+    return {
+        (c.title, name): list(spans) for c in data.contracts for name, spans in c.clauses.items()
+    }
+
+
+def without(answers: Spans, clause: str, contracts: range) -> Spans:
+    """Return the answers with "none" for one clause in the given contracts."""
+    return answers | {(f"C{i}", clause): [] for i in contracts}
+
+
+def gate(data: EvaluationSet, released: Spans, candidate: Spans) -> dict[str, Any]:
+    report = run_gate(data, released, candidate, load_release_config().gate)
+    json.dumps(report, allow_nan=False)
+    return report
+
+
+CLAUSES = {"Law": 80, "Term": 80, "Fees": 80, "Audit": 60, "Escrow": 8}
+
+
+def test_an_equal_model_passes_with_nothing_to_accept() -> None:
+    data = split_of(82, CLAUSES)
+    answers = without(perfect(data), "Law", range(10))
+    report = gate(data, answers, answers)
+    assert (report["verdict"], report["blocks"], report["to_accept"]) == ("pass", [], [])
+    assert report["overall"]["f1"]["difference"] == {"value": 0.0, "low": 0.0, "high": 0.0}
+    assert not report["better"]
+
+
+def test_the_scores_are_those_of_the_scorer() -> None:
+    data = split_of(82, CLAUSES, kind=lambda i: "supply" if i % 2 else "license")
+    released, candidate = perfect(data), without(perfect(data), "Audit", range(25))
+    report = gate(data, released, candidate)
+    expected = score(data.contracts, candidate, data.info, data.scoring)
+    for rate, values in report["overall"].items():
+        assert values["candidate"] == pytest.approx(expected["overall"][rate]["value"])
+    slices = {(item["kind"], item["name"]): item for item in report["slices"]}
+    for kind in ("clause", "type", "length"):
+        for name, part in expected[f"by_{kind}"].items():
+            assert slices[kind, name]["candidate"] == pytest.approx(part["f1"]["value"])
+            assert slices[kind, name]["present"] == part["present"]
+
+
+def test_a_loss_over_the_margin_blocks_on_the_overall_rates() -> None:
+    data = split_of(82, CLAUSES)
+    worse = perfect(data)
+    for clause in ("Law", "Term", "Fees"):
+        worse = without(worse, clause, range(8))
+    report = gate(data, perfect(data), worse)
+    assert report["verdict"] == "block"
+    assert {"overall f1", "overall present_recall"} <= set(report["blocks"])
+    assert "overall absent_accuracy" not in report["blocks"]
+    # the other direction is an improvement
+    better = gate(data, worse, perfect(data))
+    assert better["verdict"] == "pass" and better["better"]
+
+
+def test_quoting_absent_clauses_blocks_on_absent_accuracy() -> None:
+    data = split_of(82, CLAUSES | {"Rare A": 0, "Rare B": 0})
+    noisy = perfect(data) | {(f"C{i}", "Rare A"): [SPAN] for i in range(30)}
+    assert "overall absent_accuracy" in gate(data, perfect(data), noisy)["blocks"]
+
+
+def test_one_clause_that_collapses_blocks_although_the_average_rises() -> None:
+    data = split_of(82, CLAUSES)
+    released = perfect(data)
+    for clause in ("Law", "Term", "Fees"):
+        released = without(released, clause, range(30))
+    report = gate(data, released, without(perfect(data), "Audit", range(30)))
+    assert report["better"] and report["overall"]["f1"]["difference"]["low"] > 0
+    assert report["verdict"] == "block" and report["blocks"] == ["clause Audit"]
+    text = gate_text(report)
+    assert "blocks: clause Audit: 1.000 to 0.667, 60 present" in text
+    assert text.endswith("verdict: block")
+
+
+def released_with_gaps(data: EvaluationSet, clauses: tuple[str, ...], missed: range) -> Spans:
+    """Return a released version that misses clauses which every candidate finds."""
+    answers = perfect(data)
+    for clause in clauses:
+        answers = without(answers, clause, missed)
+    return answers
+
+
+def test_one_contract_type_that_collapses_blocks() -> None:
+    data = split_of(82, CLAUSES, kind=lambda i: "supply" if i % 4 == 0 else "license")
+    released = released_with_gaps(data, ("Law", "Term", "Fees"), range(1, 82, 4))
+    candidate = perfect(data)
+    for offset, clause in enumerate(("Law", "Term", "Fees", "Audit")):
+        candidate = without(candidate, clause, range(4 * (offset % 2), 60, 8))
+    report = gate(data, released, candidate)
+    assert report["blocks"] == ["type supply"]
+
+
+def test_small_or_uncertain_drops_are_listed_and_do_not_block() -> None:
+    data = split_of(82, CLAUSES)
+    released = released_with_gaps(data, ("Law", "Term"), range(20))
+    report = gate(data, released, without(perfect(data), "Escrow", range(4)))
+    # 8 present cases are too few to test; a person decides
+    assert report["verdict"] == "pass"
+    assert set(report["to_accept"]) == {"clause Escrow", "clause rare clauses, pooled (1)"}
+    # the clause changes in both directions, so its drop can be chance
+    released = without(released, "Audit", range(10))
+    report = gate(data, released, without(perfect(data), "Audit", range(10, 25)))
+    assert report["verdict"] == "pass" and report["to_accept"] == ["clause Audit"]
+
+
+def test_a_small_clause_that_fails_entirely_is_left_to_a_person() -> None:
+    """The drop is certain, but too few cases stand behind it to decide without a look."""
+    data = split_of(82, CLAUSES | {"Escrow": 15})
+    released = released_with_gaps(data, ("Law", "Term"), range(20))
+    report = gate(data, released, without(perfect(data), "Escrow", range(15)))
+    assert report["verdict"] == "pass" and "clause Escrow" in report["to_accept"]
+
+
+def test_a_drop_in_one_company_is_not_certain() -> None:
+    """Contracts of one company fail together, so they count as one observation."""
+
+    def audit(group: Callable[[int], int]) -> tuple[list[str], list[str]]:
+        data = split_of(82, CLAUSES, group=group)
+        released = released_with_gaps(data, ("Law", "Term", "Fees"), range(0, 82, 3))
+        report = gate(data, released, without(perfect(data), "Audit", range(40, 55)))
+        return report["blocks"], report["to_accept"]
+
+    assert audit(lambda i: i) == (["clause Audit"], [])
+    assert audit(lambda i: 40 if 40 <= i < 55 else i) == ([], ["clause Audit"])
+
+
+def test_equal_versions_rarely_show_a_certain_drop() -> None:
+    """The test keeps its error rate on slices of 20 cases, where a bootstrap does not."""
+    rng = np.random.default_rng(0)
+    swaps = swap_draws(range(82), 2000, 0)
+    present = np.arange(82) < 20
+    hits = 0
+    for _ in range(400):
+        pair = []
+        for _ in range(2):
+            right = rng.random(82) < np.where(present, 0.65, 0.94)
+            counts = np.zeros((82, 7), dtype=int)
+            counts[:, FOUND] = present & right
+            counts[:, MISSED] = present & ~right
+            counts[:, EXTRA] = ~right
+            pair.append(counts)
+        hits += chance_of_drop(pair, "f1", swaps) < 0.05
+    assert 0.02 < hits / 400 < 0.08
+
+
+def test_the_gate_refuses_partial_answers() -> None:
+    data = split_of(82, CLAUSES)
+    partial = {key: spans for key, spans in perfect(data).items() if key[0] != "C3"}
+    with pytest.raises(ValueError, match="5 missing"):
+        gate(data, perfect(data), partial)

@@ -2,6 +2,8 @@
 
 import argparse
 import logging
+from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -9,7 +11,7 @@ from llmplatform.common.compute import hardware_record, load_compute
 from llmplatform.common.config import config_ref
 from llmplatform.common.hardware import package_versions
 from llmplatform.common.hashing import sha256_file
-from llmplatform.common.io import read_json
+from llmplatform.common.io import read_json, read_jsonl
 from llmplatform.common.logging_utils import configure_logging
 from llmplatform.common.models import fetch_model, load_models
 from llmplatform.common.paths import repo_root, results_dir
@@ -24,8 +26,10 @@ from llmplatform.contracts.cli import (
 )
 from llmplatform.contracts.config import load_contracts_config
 from llmplatform.contracts.evaluation import EvaluationSet
+from llmplatform.contracts.predict import collect
 from llmplatform.contracts.release_config import CONFIG_RELPATH, load_release_config
-from llmplatform.contracts.scoring import ContractInfo
+from llmplatform.contracts.scoring import ContractInfo, Predictions
+from llmplatform.contracts.source import Contract
 from llmplatform.contracts.split import SplitName, contracts_in
 
 logger = logging.getLogger(__name__)
@@ -35,25 +39,39 @@ logger = logging.getLogger(__name__)
 # every decision before a release is made on this split; the test split is only for the release
 SPLIT: SplitName = "validation"
 CHECKPOINTS = "checkpoints"
+GATE = "gate"
 STACKED_DIRNAME = "stacked"
 
 
 # ============= Inputs =============
 
 
-def _evaluation_set(tokenizer: str | None) -> EvaluationSet:
-    """Return the validation contracts, cut into windows with the small model's tokenizer."""
-    from llmplatform.contracts.windows import cut_all
-
+def _validation() -> EvaluationSet:
+    """Return the validation contracts without windows, which only answering needs."""
     config, corpus, split = _load()
-    contracts = contracts_in(corpus, split, SPLIT)
     return EvaluationSet(
-        contracts,
-        cut_all(contracts, _tokenizer(tokenizer), config.windows),
+        contracts_in(corpus, split, SPLIT),
+        {},
         corpus.questions,
         {row.title: ContractInfo(row.group, row.type) for row in split.rows},
         config.scoring,
     )
+
+
+def _cut(data: EvaluationSet, tokenizer: str | None) -> EvaluationSet:
+    """Add the windows of the small model."""
+    from llmplatform.contracts.windows import cut_all
+
+    windows = cut_all(data.contracts, _tokenizer(tokenizer), load_contracts_config().windows)
+    return replace(data, windows=windows)
+
+
+def _answers(name: str, contracts: Sequence[Contract]) -> tuple[Predictions, str]:
+    """Return the saved validation answers of a system and their checksum."""
+    path = predictions_path(_roots()[1], name, SPLIT)
+    if not path.is_file():
+        raise SystemExit(f"{path} does not exist; answer the validation questions first")
+    return collect(contracts, read_jsonl(path))[0], sha256_file(path)
 
 
 def _served_adapters(run: Path) -> dict[str, Path]:
@@ -138,7 +156,7 @@ def cmd_checkpoints(args: argparse.Namespace) -> int:
     points = score_checkpoints(
         ckpt_root / args.run,
         _served_adapters(ckpt_root / args.run),
-        _evaluation_set(args.tokenizer),
+        _cut(_validation(), args.tokenizer),
         predictions_path(data_root, args.run, SPLIT).with_suffix(""),
         answerer_of,
     )
@@ -153,6 +171,30 @@ def cmd_checkpoints(args: argparse.Namespace) -> int:
         rates = {key: overall[key]["value"] for key in ("f1", "present_recall", "absent_accuracy")}
         logger.info("checkpoint", extra={"step": point["step"], **rates})
     return 0
+
+
+def cmd_gate(args: argparse.Namespace) -> int:
+    """Decide whether a candidate may replace the released version; status 1 when it may not."""
+    from llmplatform.contracts.gate import BLOCK, gate_text, run_gate
+
+    data = _validation()
+    released, released_sha256 = _answers(args.released, data.contracts)
+    candidate, candidate_sha256 = _answers(args.candidate, data.contracts)
+    report = run_gate(data, released, candidate, load_release_config().gate)
+    path = _write(
+        result_path(GATE, args.candidate),
+        {
+            "candidate": args.candidate,
+            "released": args.released,
+            "candidate_sha256": candidate_sha256,
+            "released_sha256": released_sha256,
+            **report,
+        },
+        "both versions answered every validation question",
+    )
+    print(gate_text(report))
+    logger.info("compared with the released version", extra={"path": str(path)})
+    return int(report["verdict"] == BLOCK)
 
 
 def cmd_summary(args: argparse.Namespace) -> int:
@@ -186,6 +228,10 @@ def main(argv: list[str] | None = None) -> int:
     checkpoints.set_defaults(func=cmd_checkpoints)
     for command in (options, checkpoints):
         command.add_argument("--run", required=True, help="directory under the checkpoint root")
+    gate = sub.add_parser("gate", help="compare a candidate with the released version")
+    gate.add_argument("--candidate", required=True, help="system, such as RUN/checkpoint-500")
+    gate.add_argument("--released", required=True, help="system that is in use, or a first model")
+    gate.set_defaults(func=cmd_gate)
     summary = sub.add_parser("summary", help="combine the results for the README")
     summary.set_defaults(func=cmd_summary)
     args = parser.parse_args(argv)
