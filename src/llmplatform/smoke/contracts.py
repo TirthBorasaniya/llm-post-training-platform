@@ -71,6 +71,8 @@ GRPO_OVERRIDES = [
     "grpo.max_completion_length=24",
     "grpo.probe.every_steps=2",
     "grpo.probe.batch_size=20",
+    # ten present windows are too few for the rates that the rules are set for
+    "grpo.probe.min_start_recall=0.0",
 ]
 
 

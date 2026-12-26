@@ -7,7 +7,7 @@ import pytest
 
 from llmplatform.common.io import read_jsonl
 from llmplatform.contracts.baselines import always_none
-from llmplatform.contracts.probe import PROBE_FILENAME
+from llmplatform.contracts.guard import PROBE_FILENAME
 from llmplatform.smoke.contracts import (
     GRPO_OVERRIDES,
     GRPO_STEPS,
@@ -100,3 +100,14 @@ def test_a_collapse_to_none_is_stopped(data: SmallData, sft: Path) -> None:
     assert history[0]["present_recall"] > 0
     assert history[-1]["present_answered_none"] > history[0]["present_answered_none"]
     assert history[-1]["step"] < 60
+
+
+def test_grpo_refuses_the_model_before_sft(data: SmallData) -> None:
+    """The untrained model finds no clause, so the run ends before its first step."""
+    overrides = [*GRPO_OVERRIDES, "grpo.probe.min_start_recall=0.2"]
+    with pytest.raises(RuntimeError, match="start from a model with more SFT"):
+        train_stage(data, "contracts_grpo", data.base, overrides, "from-base")
+    output = data.root / "checkpoints/from-base"
+    (check,) = read_jsonl(output / PROBE_FILENAME)
+    assert check["step"] == 0 and check["present_recall"] < 0.2
+    assert not list(output.glob("checkpoint-*")) and not (output / "adapter").exists()

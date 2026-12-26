@@ -43,9 +43,10 @@ require_price
 train_part contracts_sft contracts_sft train "${SHORT[@]}"
 train_part contracts_sft_shared contracts_sft train "${SHARED[@]}" "${SHORT[@]}"
 # from the SFT model of the first part, as a full run starts from the full SFT model: the base model
-# finds almost no clause, which teaches GRPO nothing but "none"; without the stop rule
+# finds almost no clause, which teaches GRPO nothing but "none". The guard only records, because a
+# speed needs all steps; the plan says what it would have done
 train_part contracts_grpo contracts_grpo "$(pick_env grpo train)" \
-  --set "model.init=run:${RUNS[0]}" --set grpo.probe.max_recall_drop=1.0 "${SHORT[@]}"
+  --set "model.init=run:${RUNS[0]}" --set grpo.probe.enforce=false "${SHORT[@]}"
 
 SERVER=(--max-model-len 4096 --mem-fraction 0.85)
 CONTRACTS=8

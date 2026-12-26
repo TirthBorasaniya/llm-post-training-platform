@@ -53,6 +53,14 @@ grpo:
   probe:
     file: contracts_probe.jsonl
     every_steps: 50
+    # with 8 samples per prompt, this recall gives at least one found clause in up to 83 percent
+    # of the present prompts; at 2 percent it would be 15, and the rest teach nothing but "none"
+    min_start_recall: 0.20
+    # present recall under its start by more than this ends the run after this many checks in a row
     max_recall_drop: 0.03
     patience: 2
+    # share of present windows answered "none" over its start; ends the run at once, because with
+    # 600 present windows noise reaches it in under 0.3 percent of runs
+    max_none_rise: 0.10
+    enforce: true
     batch_size: 32

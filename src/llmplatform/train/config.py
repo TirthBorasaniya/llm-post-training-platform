@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, model_validator
 
 from llmplatform.common.config import ConfigModel, load_config
 from llmplatform.common.models import ModelsConfig, resolve_model, revision_of
+from llmplatform.contracts.adapters import MERGED_DIRNAME
 from llmplatform.train.merge import MERGED_MARKER
 
 # ============= Constants =============
@@ -16,7 +17,6 @@ STAGES = ("sft", "dpo", "orpo", "simpo")
 PREFERENCE_STAGES = ("dpo", "orpo", "simpo")
 # a starting model that is not in the registry: the merged model of a run, by its directory
 RUN_PREFIX = "run:"
-MERGED_DIRNAME = "merged"
 
 
 # ============= Models =============
@@ -97,12 +97,16 @@ class ObjectiveSection(_Section):
 
 
 class ProbeSection(_Section):
-    """Fixed validation windows checked during GRPO, and when a drop ends the run."""
+    """Fixed validation windows checked during GRPO, and when they refuse or end the run."""
 
     file: str
     every_steps: int
+    min_start_recall: float
     max_recall_drop: float
     patience: int
+    max_none_rise: float
+    # off only for runs that measure speed: the checks are recorded and nothing is stopped
+    enforce: bool
     batch_size: int
 
 

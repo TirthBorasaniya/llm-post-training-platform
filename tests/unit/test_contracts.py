@@ -4,6 +4,8 @@ import io
 import json
 import random
 import re
+import subprocess
+import sys
 import zipfile
 from collections import Counter
 from collections.abc import Sequence
@@ -644,20 +646,35 @@ def test_bootstrap_weights_draw_each_company_as_often_as_there_are_companies() -
     )
 
 
-# ============= Stop rule =============
+# ============= Guard =============
 
 
-def probe(tmp_path: Path, recalls: list[float]) -> Any:
-    """Return a probe callback whose checks give the listed present recalls, and its run."""
+# the values of the committed config, for 600 present and 200 absent windows
+GUARD = SimpleNamespace(
+    every_steps=50,
+    min_start_recall=0.20,
+    max_recall_drop=0.03,
+    patience=2,
+    max_none_rise=0.10,
+    enforce=True,
+    batch_size=4,
+)
+
+
+def probe(
+    tmp_path: Path, recalls: Sequence[float], none: Sequence[float] = (), **changes: Any
+) -> tuple[Any, int]:
+    """Return a probe callback whose checks give the listed shares, and the step its run ends at."""
     from llmplatform.contracts.probe import ProbeCallback
 
-    settings = SimpleNamespace(every_steps=50, max_recall_drop=0.03, patience=2, batch_size=4)
-    callback = ProbeCallback([], None, tmp_path, settings, 8)
-    values = iter(recalls)
+    callback = ProbeCallback([], None, tmp_path, SimpleNamespace(**{**vars(GUARD), **changes}), 8)
+    values = iter(zip(recalls, none or [0.2] * len(recalls), strict=True))
 
     def check(model: Any, step: int) -> None:
+        recall, share = next(values)
+        row = {"step": step, "present_recall": recall, "present_answered_none": share}
         with open(callback.path, "a") as handle:
-            handle.write(json.dumps({"step": step, "present_recall": next(values)}) + "\n")
+            handle.write(json.dumps(row) + "\n")
 
     callback._check = check  # type: ignore[method-assign]
     args = SimpleNamespace(process_index=0)
@@ -676,6 +693,15 @@ def probe(tmp_path: Path, recalls: list[float]) -> Any:
     return callback, steps
 
 
+def test_guard_settings_are_the_committed_ones(root: Path) -> None:
+    from llmplatform.train.config import load_train_config
+
+    config = load_train_config(root / "configs/train/contracts_grpo.yaml")
+    assert config.grpo is not None
+    committed = config.grpo.probe.model_dump(exclude={"file", "batch_size"})
+    assert committed == {name: getattr(GUARD, name) for name in committed}
+
+
 def test_two_low_checks_in_a_row_stop_the_run_and_keep_the_last_good_one(tmp_path: Path) -> None:
     callback, steps = probe(tmp_path, [0.60, 0.62, 0.58, 0.56, 0.59, 0.56, 0.55, 0.70])
     assert steps == 300  # 0.58 and 0.59 are within 3 points, and one low check is not enough
@@ -683,7 +709,7 @@ def test_two_low_checks_in_a_row_stop_the_run_and_keep_the_last_good_one(tmp_pat
 
 
 def test_a_healthy_run_keeps_its_final_state(tmp_path: Path) -> None:
-    callback, steps = probe(tmp_path, [0.60, 0.56, 0.61])
+    callback, steps = probe(tmp_path, [0.60, 0.56, 0.61], [0.20, 0.29, 0.15])
     assert steps == 100 and callback.checkpoint_to_keep() is None
 
 
@@ -694,19 +720,87 @@ def test_a_run_that_was_never_good_delivers_nothing(tmp_path: Path) -> None:
         callback.checkpoint_to_keep()
 
 
-def test_probe_rates_do_not_depend_on_the_mix() -> None:
-    from llmplatform.contracts.probe import probe_metrics
+def test_a_start_that_finds_almost_nothing_is_refused(tmp_path: Path) -> None:
+    """Present recall of the untrained base model, measured on the probe windows."""
+    from llmplatform.contracts.probe import ProbeCallback
 
-    present = {"window": "Utah law applies.", "marked": [[0, 17]]}
+    with pytest.raises(RuntimeError, match=r"finds 0\.2% of the present clauses .* needs 20%"):
+        probe(tmp_path, [0.0017, 0.0017], [0.060, 0.813])
+    # a restart reads the recorded check and is refused before anything is generated
+    again = ProbeCallback([], None, tmp_path, GUARD, 8)
+    with pytest.raises(RuntimeError, match="more SFT"):
+        again.require_start()
+
+
+def test_a_rise_of_none_answers_stops_the_run_at_once(tmp_path: Path) -> None:
+    """Recall can stay level while the model gives up on the clauses that it got wrong before."""
+    callback, steps = probe(
+        tmp_path, [0.40, 0.41, 0.40, 0.40, 0.40], [0.10, 0.12, 0.19, 0.25, 0.60]
+    )
+    assert steps == 150  # 0.19 is within 10 points of the start
+    assert callback.checkpoint_to_keep() == tmp_path / "checkpoint-100"
+
+
+def test_a_speed_run_records_what_the_guard_would_do(tmp_path: Path) -> None:
+    from llmplatform.contracts.guard import guard_report
+
+    callback, steps = probe(
+        tmp_path, [0.0017, 0.0017, 0.0033], [0.060, 0.813, 0.747], enforce=False
+    )
+    assert steps == 100 and callback.checkpoint_to_keep() is None
+    report = guard_report(tmp_path, GUARD)
+    assert report["can_learn"] is False and report["stopped_at_step"] == 50
+    assert report["reason"] == 'more present windows are answered "none"'
+    assert report["first"]["present_recall"] == 0.0017
+    healthy = tmp_path / "healthy"
+    healthy.mkdir()
+    probe(healthy, [0.40, 0.42], enforce=False)
+    report = guard_report(healthy, GUARD)
+    assert report["can_learn"] and report["stopped_at_step"] is None and report["reason"] is None
+
+
+def test_noise_rarely_ends_a_run() -> None:
+    """
+    Models of equal quality on 600 windows, with every answer drawn anew at each check.
+
+    Real checks share most of their answers, so this overstates the noise.
+    """
+    from llmplatform.contracts.guard import stop_step
+
+    rng = np.random.default_rng(0)
+    settings = SimpleNamespace(**{**vars(GUARD), "max_recall_drop": 1.0})
+    ended = 0
+    for _ in range(2000):
+        shares = rng.binomial(600, 0.4, size=11) / 600
+        history = [
+            {"step": step, "present_recall": 0.5, "present_answered_none": share}
+            for step, share in enumerate(shares)
+        ]
+        ended += stop_step(history, settings) is not None
+    assert ended / 2000 < 0.005
+
+
+def test_probe_rates_do_not_depend_on_the_mix() -> None:
+    from llmplatform.contracts.guard import probe_metrics
+
+    present = {"window": "Utah law applies. Fees are due.", "marked": [[0, 17]]}
     absent = {"window": "Utah law applies.", "marked": []}
-    answers = ['["Utah law applies."]', "[]", "broken"]
-    assert probe_metrics([present] * 3 + [absent] * 3, answers * 2) == {
-        "present_recall": pytest.approx(1 / 3),
-        "present_answered_none": pytest.approx(1 / 3),
-        "absent_accuracy": pytest.approx(1 / 3),
+    answers = [
+        '["Utah law applies."]',
+        "[]",
+        "broken",
+        '["Ohio law applies."]',
+        '["Fees are due."]',
+    ]
+    assert probe_metrics([present] * 5 + [absent] * 5, answers * 2) == {
+        "present_recall": pytest.approx(1 / 5),
+        "present_answered_none": pytest.approx(1 / 5),
+        "present_malformed": pytest.approx(1 / 5),
+        "present_not_in_text": pytest.approx(1 / 5),  # the fifth quotes the wrong passage
+        "absent_accuracy": pytest.approx(1 / 5),
     }
-    assert probe_metrics([present] * 3 + [absent] * 30, answers * 11) == probe_metrics(
-        [present] * 3 + [absent] * 3, answers * 2
+    assert probe_metrics([present] * 5 + [absent] * 50, answers * 11) == probe_metrics(
+        [present] * 5 + [absent] * 5, answers * 2
     )
 
 
@@ -729,6 +823,12 @@ def write_check(folder: Path, losses: Sequence[float], norms: Sequence[float]) -
             {"loss": loss, "grad_norm": norm} for loss, norm in zip(losses, norms, strict=True)
         ]
         state.write_text(json.dumps({"log_history": [*history, {"train_runtime": 1.0}]}))
+    checks = [
+        {"step": step, "present_recall": 0.5, "present_answered_none": 0.2, "absent_accuracy": 0.9}
+        for step in (0, 50, 60)
+    ]
+    path = folder / "contracts_grpo/probe_metrics.jsonl"
+    path.write_text("\n".join(map(json.dumps, checks)))
 
 
 def check_report(folder: Path) -> dict[str, Any]:
@@ -844,3 +944,29 @@ def test_run_plan_gives_jobs_and_a_verdict(tmp_path: Path) -> None:
     hours = {name: {**run, "projected_hours": 30.0} for name, run in training.items()}
     text, stop = run_plan(hours, 80.0, "07:55:00")
     assert stop and "GPU hours" in text
+
+
+def test_run_plan_tells_a_collapse_from_a_start_that_is_too_weak(tmp_path: Path) -> None:
+    from llmplatform.contracts.speed import run_plan
+
+    write_check(tmp_path, [2.0, 1.0], [1.0, 0.5])
+    training = check_report(tmp_path)["training"]
+    text, _ = run_plan(training, 80.0, "07:55:00")
+    assert "present recall 0.500 to 0.500" in text
+    grpo = training["contracts_grpo"]
+    ended = {"stopped_at_step": 50, "reason": "present recall fell"}
+    collapsed = {**grpo, "guard": {**grpo["guard"], **ended}}
+    text, stop = run_plan({**training, "contracts_grpo": collapsed}, 80.0, "07:55:00")
+    assert stop and "the guard would have ended it at step 50: present recall fell" in text
+    # after a few steps of SFT a low recall says nothing about the full run, which checks its own
+    weak = {**grpo, "guard": {**collapsed["guard"], "can_learn": False}}
+    text, stop = run_plan({**training, "contracts_grpo": weak}, 80.0, "07:55:00")
+    assert not stop and "would refuse this start" in text
+
+
+def test_the_report_of_the_check_needs_no_training_library() -> None:
+    """The environment that writes and reads it has neither PyTorch nor Transformers."""
+    blocked = "import sys; sys.modules.update(dict.fromkeys(('torch', 'transformers', 'trl')))"
+    modules = "llmplatform.contracts.speed, llmplatform.contracts.check_parts"
+    command = [sys.executable, "-c", f"{blocked}; import {modules}"]
+    assert subprocess.run(command, capture_output=True, text=True).stderr == ""

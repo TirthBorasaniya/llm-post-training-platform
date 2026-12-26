@@ -256,6 +256,8 @@ def run_stage(
             config.grpo.probe,
             config.grpo.max_completion_length,
         )
+        # a resumed job of a refused run stops here, before it loads the generation engine
+        probe.require_start()
         callbacks.append(probe)
         extra["reward_funcs"] = [
             make_reward(config.grpo.present_weight, config.grpo.num_generations)
@@ -277,7 +279,9 @@ def run_stage(
     if kept is None:
         trainer.save_model(str(adapter_dir))
     elif args.process_index == 0:
-        logger.warning("present recall fell; keeping an earlier step", extra={"from": str(kept)})
+        logger.warning(
+            "the last check was worse; keeping an earlier step", extra={"from": str(kept)}
+        )
         copy_adapter(kept, adapter_dir)
     tokenizer.save_pretrained(str(adapter_dir))
     mark_complete(paths.output_dir)

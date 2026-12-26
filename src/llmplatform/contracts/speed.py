@@ -8,6 +8,7 @@ from typing import Any
 from llmplatform.common.checkpoints import STATE_FILENAME, latest_checkpoint
 from llmplatform.common.io import read_json
 from llmplatform.common.paths import repo_root
+from llmplatform.contracts.guard import guard_report
 from llmplatform.train.config import TrainConfig, load_train_config
 from llmplatform.train.scaling import DISCARD_STEPS, compute_point, read_step_metrics
 
@@ -84,6 +85,8 @@ def speed_report(
             "projected_hours": steps * seconds / SECONDS_PER_HOUR,
             **training_health(folders[name]),
         }
+        if config.grpo is not None:
+            runs[name]["guard"] = guard_report(folders[name], config.grpo.probe)
     return {
         "gpus": gpus,
         "training": runs,
@@ -115,7 +118,7 @@ def run_plan(
         Whether something has to be fixed before a full run.
     """
     lines = [f"{'run':22} {'tokens/s':>9} {'peak GiB':>9} {'loss':>16} {'hours':>6}  jobs"]
-    reasons = []
+    notes, reasons = [], []
     for name, run in training.items():
         hours, peak = run["projected_hours"], run["peak_memory_gib_per_gpu"]
         jobs = math.ceil(hours * TIME_MARGIN / limit_hours(time_limit))
@@ -127,8 +130,27 @@ def run_plan(
             reasons.append(f"{name}: a loss or gradient is not a number")
         elif "grpo" not in name and run["last_loss"] >= run["first_loss"]:
             reasons.append(f"{name}: the loss did not fall")
+        if guard := run.get("guard"):
+            first, last = guard["first"], guard["last"]
+            notes.append(
+                f"{name}: present recall {first['present_recall']:.3f} to "
+                f"{last['present_recall']:.3f}, present answered none "
+                f"{first['present_answered_none']:.3f} to {last['present_answered_none']:.3f}, "
+                f"absent accuracy {first['absent_accuracy']:.3f} to {last['absent_accuracy']:.3f}"
+            )
+            if not guard["can_learn"]:
+                notes.append(
+                    f"{name}: a full run would refuse this start, it needs a recall of "
+                    f"{guard['min_start_recall']:.2f}; the check trains SFT for a few steps only"
+                )
+            elif guard["stopped_at_step"] is not None:
+                reasons.append(
+                    f"{name}: the guard would have ended it at step "
+                    f"{guard['stopped_at_step']}: {guard['reason']}"
+                )
         if gpu_memory_gb and peak > LARGEST_MEMORY_SHARE * gpu_memory_gb:
             reasons.append(f"{name}: {peak:.0f} GiB is too close to the memory of the GPU")
+    lines += notes
     total = sum(
         run["projected_hours"] * (GRPO_SEEDS if "grpo" in name else 1)
         for name, run in training.items()
