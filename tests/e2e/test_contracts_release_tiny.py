@@ -41,6 +41,7 @@ from llmplatform.smoke.contracts import (
     train_stage,
 )
 from llmplatform.smoke.tiny_server import TinyServer
+from llmplatform.train.merge import MERGED_MARKER
 
 pytestmark = pytest.mark.slow
 
@@ -117,6 +118,11 @@ def logits(base: Path, adapter: Path, text: str) -> Any:
 
 
 # ============= Checkpoints =============
+
+
+def test_the_marker_of_a_finished_merge_is_its_last_file(sft: Path) -> None:
+    files = sorted((sft / "merged").iterdir(), key=lambda path: path.stat().st_mtime_ns)
+    assert files[-1].name == MERGED_MARKER
 
 
 def test_every_checkpoint_of_a_run_is_scored(data: SmallData, sft: Path, tmp_path: Path) -> None:

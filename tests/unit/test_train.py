@@ -233,6 +233,23 @@ def test_step_metrics_callback_writes_rows(tmp_path: Path) -> None:
     assert row["step"] == 3 and row["tokens_seen"] == 123 and row["world_size"] == 1
 
 
+def test_a_merge_that_stopped_halfway_is_done_again(
+    root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from llmplatform.train import cli, merge
+
+    calls = []
+    monkeypatch.setattr(merge, "merge_adapter", lambda *args: calls.append(args))
+    command = ["merge", "--config", str(root / "configs/train/contracts_sft.yaml")]
+    command += ["--output-dir", str(tmp_path)]
+    # the model config is the first file of a merge and the tokenizer the last
+    (tmp_path / "merged").mkdir()
+    (tmp_path / "merged/config.json").touch()
+    assert cli.main(command) == 0 and len(calls) == 1
+    (tmp_path / "merged/tokenizer.json").touch()
+    assert cli.main(command) == 0 and len(calls) == 1
+
+
 def test_accelerate_config_is_zero2(root: Path) -> None:
     data = yaml.safe_load((root / "configs" / "accelerate" / "zero2.yaml").read_text())
     assert data["distributed_type"] == "DEEPSPEED"
