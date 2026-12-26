@@ -223,3 +223,20 @@ Context: A user waits for a contract, which is about 300 window questions, and n
 Decision: The unit is a contract. Every load level serves each validation contract once from an empty prefix cache with a fixed number of contracts in flight, and the reported rate is the highest one whose p95 time per contract is within 5 seconds. During one more pass the new adapter is loaded next to the old one, the pointer switches after a third of the contracts, and it returns after two thirds. A contract reads the release once and finishes on it. Each release has its own adapter name on the server.
 Alternatives: One adapter name whose weights are replaced (rejected: the server warns that cached prefixes of the old weights are reused when the path is the same, and running contracts would change their version), a second server per release (rejected: twice the GPU memory), random arrivals (rejected for now: the rate to test is unknown before the first measurement).
 Consequences: Two adapters share the GPU during a switch, which costs a little memory. The server offers the routes for loading adapters only with a setting that its authors intend for local use, so it listens on the local address only. After a restart, the release in use and the one before it are loaded again.
+
+## D-033: The overall margin of the release gate is 3 points
+Status: accepted (2026-12-25), changes D-029
+Context: The gate blocks unless the 95% interval of the difference excludes a loss larger than the margin. On 82 contracts the interval reaches 1.5 to 2.5 points below the estimate, so a margin of 2 points has little room for noise and mostly blocks versions that are as good as the released one, such as another seed or a quantized version.
+Decision: The margin is 3 points for F1, present recall, and absent accuracy. It was set from simulated versions on the real validation contracts, before any trained model was scored, so no result influenced it. The rule for slices stays.
+
+| Simulated candidate | Blocked at 2 points | Blocked at 3 points |
+|---|---|---|
+| Equal, 6% of present answers differ | 42% | 15% |
+| Equal, 15% differ | 72% | 47% |
+| 3 points better, 15% differ | 19% | 9% |
+| 1 point worse, 15% differ | not simulated | 77% |
+| 2 points worse, 15% differ | not simulated | 87% |
+| 3 points worse, 15% differ | 99% | 97% |
+
+Alternatives: 2 points (rejected: it blocks 42 to 72% of equal versions and catches a 3-point loss hardly more often), a lower confidence for the interval (rejected: the interval in the report would differ from the one in every other table), blocking only on a proven loss (rejected: a small split rarely proves one).
+Consequences: Of versions that are 1 or 2 points worse, 23% and 13% pass, and several such releases in a row could add up. Each simulated share comes from 150 pairs, so it is accurate to about 8 points. The margin does not change after a candidate has been compared.

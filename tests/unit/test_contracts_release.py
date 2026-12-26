@@ -235,6 +235,20 @@ def test_a_loss_over_the_margin_blocks_on_the_overall_rates() -> None:
     assert better["verdict"] == "pass" and better["better"]
 
 
+def test_the_margin_leaves_room_for_the_noise_of_the_split() -> None:
+    """Three more misses in 308 present cases may be a loss of over 2 points, but not of over 3."""
+    data = split_of(82, CLAUSES)
+    slightly_worse = without(perfect(data), "Law", range(3))
+    report = gate(data, perfect(data), slightly_worse)
+    assert -0.03 < report["overall"]["present_recall"]["difference"]["low"] < -0.02
+    assert report["verdict"] == "pass"
+    worse = perfect(data)
+    for clause in ("Law", "Term", "Fees"):
+        worse = without(worse, clause, range(3))
+    report = gate(data, perfect(data), worse)
+    assert "overall present_recall" in report["blocks"]
+
+
 def test_quoting_absent_clauses_blocks_on_absent_accuracy() -> None:
     data = split_of(82, CLAUSES | {"Rare A": 0, "Rare B": 0})
     noisy = perfect(data) | {(f"C{i}", "Rare A"): [SPAN] for i in range(30)}

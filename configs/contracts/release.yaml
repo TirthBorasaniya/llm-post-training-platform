@@ -6,8 +6,9 @@ checkpoints:
   reference_epochs: 1
 gate:
   # overall F1, present recall, and absent accuracy: blocked when the interval of the difference
-  # to the released version, at the confidence of cuad.yaml, allows a loss of more than this
-  overall_margin: 0.02
+  # to the released version, at the confidence of cuad.yaml, allows a loss of more than this;
+  # set before any model was scored, see D-033 for the error rates behind it
+  overall_margin: 0.03
   # a clause, contract type, or length group: blocked when its F1 falls by more than this and the
   # drop is certain at the error rate below, divided by the number of tested slices
   slice_drop: 0.05

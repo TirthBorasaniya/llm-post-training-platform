@@ -151,7 +151,7 @@ The 102 test contracts are the official CUAD test set. They are opened once per 
 <!-- results:contracts_checkpoints:start -->
 <!-- results:contracts_checkpoints:end -->
 
-`make contracts-gate CANDIDATE=<name> RELEASED=<name>` decides on the validation answers whether a new version may replace the released one. The candidate has to show that it loses at most 2 points of F1, present recall, and absent accuracy. A clause type, contract type, or length group with at least 20 present cases blocks when its F1 falls by more than 5 points and the drop is certain after correcting for the number of slices. Other drops of that size are listed for a person to accept.
+`make contracts-gate CANDIDATE=<name> RELEASED=<name>` decides on the validation answers whether a new version may replace the released one. The candidate has to show that it loses at most 3 points of F1, present recall, and absent accuracy. A clause type, contract type, or length group with at least 20 present cases blocks when its F1 falls by more than 5 points and the drop is certain after correcting for the number of slices. Other drops of that size are listed for a person to accept.
 
 `make contracts-handoff SYSTEM=<run>/checkpoint-<step>` estimates how likely each answer of the small model is right and chooses below which confidence the large model answers instead. A small logistic model turns token probabilities into the confidence. Confidence and threshold are chosen on validation contracts only, and never on the companies they are applied to. The answers of both models are saved, so all thresholds are compared without new requests.
 
@@ -229,7 +229,7 @@ Decisions and the alternatives considered are recorded in [DECISIONS.md](DECISIO
 
 - The judge is a language model. Its preferences estimate quality on 300 prompts, with a bootstrap interval that reflects prompt sampling only, and win rates depend on the judge model and prompt template.
 - CUAD has been public since 2021, so a pretrained model may have seen its contracts. A window question is asked without the rest of the contract, and the 8 of 13,823 marked spans that fit whole into no window count as missed.
-- The 82 validation contracts are too few to prove small changes. The release gate finds the collapse of a clause type, not a moderate drop, and it blocks many candidates that are equal to the released version.
+- The 82 validation contracts are too few to prove small changes. The release gate finds the collapse of a clause type, not a moderate drop. It still blocks some candidates that are equal to the released version and passes some that are 1 or 2 points worse (D-033 in `DECISIONS.md`).
 - The hand-off table takes the large model's answers from requests about whole contracts and derives the price of a request about one window from them. The output tokens of a request with few questions are partly assumed (`configs/contracts/release.yaml`).
 - The contract load test keeps a fixed number of contracts in flight, so it does not show queueing under irregular arrivals. It counts the answers that would go to the large model and does not call it.
 - Quantized variants are evaluated on IFEval and the judge prompts only, not on the full benchmark suite.
