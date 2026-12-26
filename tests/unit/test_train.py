@@ -9,7 +9,13 @@ import yaml
 
 from llmplatform.common.config import apply_overrides
 from llmplatform.common.models import fetch_model, load_models
-from llmplatform.train.config import STAGES, load_train_config, resolve_stage_paths
+from llmplatform.train.config import (
+    STAGES,
+    StagePaths,
+    load_train_config,
+    require_start_model,
+    resolve_stage_paths,
+)
 from llmplatform.train.scaling import (
     ScalingPoint,
     compute_point,
@@ -189,6 +195,29 @@ def test_grpo_can_start_from_either_example_format(root: Path, tmp_path: Path, s
     config = load_train_config(config_path(root, "contracts_grpo"), [f"model.init={start}"])
     paths = resolve_stage_paths(config, load_models(), tmp_path, tmp_path)
     assert paths.model_path == str(tmp_path / start / "merged")
+
+
+def test_a_stage_can_start_from_the_model_of_any_run(root: Path, tmp_path: Path) -> None:
+    config = load_train_config(
+        config_path(root, "contracts_grpo"), ["model.init=run:check/contracts_sft-2"]
+    )
+    paths = resolve_stage_paths(config, load_models(), tmp_path, tmp_path)
+    assert paths.model_path == str(tmp_path / "check/contracts_sft-2/merged")
+    assert paths.model_revision is None
+
+
+def test_a_missing_or_incomplete_starting_model_is_named(tmp_path: Path) -> None:
+    merged = tmp_path / "contracts_sft/merged"
+    paths = StagePaths(str(merged), None, tmp_path, tmp_path)
+    with pytest.raises(FileNotFoundError, match="contracts_sft/merged is missing"):
+        require_start_model(paths)
+    merged.mkdir(parents=True)
+    (merged / "config.json").touch()  # a merge that was stopped
+    with pytest.raises(FileNotFoundError, match="incomplete"):
+        require_start_model(paths)
+    (merged / "tokenizer.json").touch()
+    require_start_model(paths)
+    require_start_model(StagePaths("Qwen/Qwen2.5-1.5B-Instruct", "abc", tmp_path, tmp_path))
 
 
 def test_hub_models_are_fetched_at_the_pinned_revision(

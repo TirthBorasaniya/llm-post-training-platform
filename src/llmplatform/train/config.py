@@ -8,11 +8,15 @@ from pydantic import BaseModel, ConfigDict, model_validator
 
 from llmplatform.common.config import ConfigModel, load_config
 from llmplatform.common.models import ModelsConfig, resolve_model, revision_of
+from llmplatform.train.merge import MERGED_MARKER
 
 # ============= Constants =============
 
 STAGES = ("sft", "dpo", "orpo", "simpo")
 PREFERENCE_STAGES = ("dpo", "orpo", "simpo")
+# a starting model that is not in the registry: the merged model of a run, by its directory
+RUN_PREFIX = "run:"
+MERGED_DIRNAME = "merged"
 
 
 # ============= Models =============
@@ -23,7 +27,12 @@ class _Section(BaseModel):
 
 
 class ModelSection(_Section):
-    """Registry name of the model the stage starts from."""
+    """
+    Model the stage starts from.
+
+    A name of the registry, or ``run:DIRECTORY`` for the merged model of another training run,
+    with the directory below the checkpoint root.
+    """
 
     init: str
 
@@ -189,9 +198,29 @@ def resolve_stage_paths(
     output_dir: str | Path | None = None,
 ) -> StagePaths:
     """Resolve the starting model, dataset file, and output directory of a stage."""
+    start = config.model.init
+    if start.startswith(RUN_PREFIX):
+        model_path = str(Path(ckpt_root) / start.removeprefix(RUN_PREFIX) / MERGED_DIRNAME)
+        revision = None
+    else:
+        model_path = resolve_model(models, start, ckpt_root)
+        revision = revision_of(models, start)
     return StagePaths(
-        model_path=resolve_model(models, config.model.init, ckpt_root),
-        model_revision=revision_of(models, config.model.init),
+        model_path=model_path,
+        model_revision=revision,
         data_path=Path(data_root) / config.data.file,
         output_dir=Path(output_dir) if output_dir else Path(ckpt_root) / config.output.subdir,
     )
+
+
+def require_start_model(paths: StagePaths) -> None:
+    """
+    Raise ``FileNotFoundError`` when a model of an earlier run is missing or not fully written.
+
+    The library would look for a missing directory on the Hub and report something else.
+    """
+    if paths.model_revision is None and not (Path(paths.model_path) / MERGED_MARKER).is_file():
+        raise FileNotFoundError(
+            f"the starting model {paths.model_path} is missing or incomplete; "
+            "finish the run that trains and merges it first"
+        )

@@ -16,7 +16,13 @@ from llmplatform.contracts.probe import ProbeCallback
 from llmplatform.contracts.reward import make_reward
 from llmplatform.distill.accounting import LEDGER_FILENAME, GpuLedger, LedgerCallback
 from llmplatform.train.callbacks import StepMetricsCallback
-from llmplatform.train.config import PREFERENCE_STAGES, GrpoSection, StagePaths, TrainConfig
+from llmplatform.train.config import (
+    PREFERENCE_STAGES,
+    GrpoSection,
+    StagePaths,
+    TrainConfig,
+    require_start_model,
+)
 from llmplatform.train.qlora import build_lora_config, load_base_model, load_tokenizer
 
 logger = logging.getLogger(__name__)
@@ -226,6 +232,9 @@ def run_stage(
     if is_complete(paths.output_dir):
         logger.info("stage already complete", extra={"output_dir": str(paths.output_dir)})
         return adapter_dir
+    require_start_model(paths)
+    start = {"path": paths.model_path, "revision": paths.model_revision}
+    logger.info("starting model", extra=start)
     if config.tracking.enabled and not o_cpu:
         os.environ.setdefault("MLFLOW_EXPERIMENT_NAME", config.tracking.experiment)
         os.environ.setdefault("MLFLOW_TAGS", json.dumps(tracking_tags(config.stage)))

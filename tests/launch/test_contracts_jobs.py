@@ -7,7 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from llmplatform.train.config import load_train_config
+from llmplatform.common.models import load_models
+from llmplatform.train.config import load_train_config, resolve_stage_paths
 from llmplatform.train.stages import build_stage_args, trainer_classes
 from tests.launch.conftest import JobRun
 
@@ -36,7 +37,9 @@ def test_check_job_runs_every_path_with_valid_settings(
     configs = [config_of(root, arguments) for _, arguments in calls]
     assert [config.data.format for config in configs[:2]] == ["completion", "answers"]
     assert {config.optim.max_steps for config in configs} == {60}
-    assert configs[2].model.init == "base_1_5b"
+    # GRPO starts from the SFT model of the same check, not from the base model
+    paths = resolve_stage_paths(configs[2], load_models(), "/ckpt", "/data")
+    assert paths.model_path == "/ckpt/check/contracts_sft/merged"
     # the steps of a speed measurement come from one process
     assert all("--no-resume" in arguments for _, arguments in calls)
 
