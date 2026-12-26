@@ -14,3 +14,19 @@ gate:
   slice_error_rate: 0.05
   resamples: 10000
   seed: 20260101
+handoff:
+  # companies are split into folds; confidence and threshold are never chosen on the fold they judge
+  folds: 5
+  # calibration bins of equal size
+  bins: 10
+  # thresholds that are tried, by the share of window questions they hand off
+  grid_points: 101
+  report_shares: [0, 0.05, 0.1, 0.2, 0.4, 1]
+  # the cheapest threshold within this F1 of the better single model is chosen
+  f1_tolerance: 0.01
+  # random hand-offs of the same size, as a control
+  random_draws: 20
+  # output tokens of a request besides those per question; assumed, because the large model was
+  # measured on requests with all questions
+  request_tokens: 300
+  seed: 20260101

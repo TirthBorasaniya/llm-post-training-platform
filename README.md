@@ -37,7 +37,7 @@ flowchart LR
 | Quantization | `src/llmplatform/quantize`, `cards`, `publish` | FP8 or AWQ, GGUF, model cards, Hub upload |
 | Serving | `src/llmplatform/serve`, `bench`, `cost` | Server launchers, benchmark grid, agent traces, cost model |
 | Acceleration | `src/llmplatform/speculative`, `disagg` | Draft export, speculative runs, prefill and decode disaggregation |
-| Contract extraction | `src/llmplatform/contracts`, `configs/contracts` | CUAD split, windows, reward, scoring, baselines, checkpoint scores, release gate |
+| Contract extraction | `src/llmplatform/contracts`, `configs/contracts` | CUAD split, windows, reward, scoring, baselines, checkpoint scores, release gate, hand-off to a large model |
 | Deployment | `charts/llm-serve`, `k8s`, `k6` | Helm chart, kind assets, load profile |
 | Demo | `space/` | Gradio comparison of the distilled and base students |
 
@@ -153,6 +153,11 @@ The 102 test contracts are the official CUAD test set. They are opened once per 
 
 `make contracts-gate CANDIDATE=<name> RELEASED=<name>` decides on the validation answers whether a new version may replace the released one. The candidate has to show that it loses at most 2 points of F1, present recall, and absent accuracy. A clause type, contract type, or length group with at least 20 present cases blocks when its F1 falls by more than 5 points and the drop is certain after correcting for the number of slices. Other drops of that size are listed for a person to accept.
 
+`make contracts-handoff SYSTEM=<run>/checkpoint-<step>` estimates how likely each answer of the small model is right and chooses below which confidence the large model answers instead. A small logistic model turns token probabilities into the confidence. Confidence and threshold are chosen on validation contracts only, and never on the companies they are applied to. The answers of both models are saved, so all thresholds are compared without new requests.
+
+<!-- results:contracts_handoff:start -->
+<!-- results:contracts_handoff:end -->
+
 ### Data-parallel scaling
 
 `make scaling` runs 60 DPO optimizer steps at 1, 2, 4, and 8 GPUs of one node with identical per-device batch size and discards the first 10. Efficiency is `throughput_N / (N * throughput_1)`.
@@ -218,6 +223,7 @@ Decisions and the alternatives considered are recorded in [DECISIONS.md](DECISIO
 - The judge is a language model. Its preferences estimate quality on 300 prompts, with a bootstrap interval that reflects prompt sampling only, and win rates depend on the judge model and prompt template.
 - CUAD has been public since 2021, so a pretrained model may have seen its contracts. A window question is asked without the rest of the contract, and the 8 of 13,823 marked spans that fit whole into no window count as missed.
 - The 82 validation contracts are too few to prove small changes. The release gate finds the collapse of a clause type, not a moderate drop, and it blocks many candidates that are equal to the released version.
+- The hand-off table takes the large model's answers from requests about whole contracts and derives the price of a request about one window from them. The output tokens of a request with few questions are partly assumed (`configs/contracts/release.yaml`).
 - Quantized variants are evaluated on IFEval and the judge prompts only, not on the full benchmark suite.
 - The throughput grid uses random-token prompts, which exercise the engines but not realistic output distributions. Speculative decoding therefore uses real chat prompts instead.
 - The Hugging Face baseline measures static batches; concurrency equals batch size and all sequences of a batch share a time to first token.

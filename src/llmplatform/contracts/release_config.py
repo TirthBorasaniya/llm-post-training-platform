@@ -36,11 +36,25 @@ class GateSection(_Section):
     seed: int
 
 
+class HandoffSection(_Section):
+    """How the confidence is fitted and the hand-off threshold is chosen."""
+
+    folds: int
+    bins: int
+    grid_points: int
+    report_shares: list[float]
+    f1_tolerance: float
+    random_draws: int
+    request_tokens: float
+    seed: int
+
+
 class ReleaseConfig(ConfigModel):
     """Contents of ``configs/contracts/release.yaml``."""
 
     checkpoints: CheckpointsSection
     gate: GateSection
+    handoff: HandoffSection
 
 
 def load_release_config(path: str | Path | None = None) -> ReleaseConfig:

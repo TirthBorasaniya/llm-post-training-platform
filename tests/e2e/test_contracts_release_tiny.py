@@ -1,6 +1,7 @@
 """Checkpoints of a tiny trained model are served as adapters, scored, and released on a CPU."""
 
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -11,8 +12,11 @@ from llmplatform.common.render import render_block
 from llmplatform.contracts import cli as contracts_cli
 from llmplatform.contracts import predict, release_cli
 from llmplatform.contracts.adapters import lineage, root_model, served_adapter
+from llmplatform.contracts.answers import format_answer
 from llmplatform.contracts.checkpoints import checkpoints_of, score_checkpoints
-from llmplatform.contracts.cli import predictions_path
+from llmplatform.contracts.cli import ledger_path, predictions_path
+from llmplatform.contracts.handoff import SmallCost
+from llmplatform.contracts.large_model import load_large_model_config
 from llmplatform.contracts.predict import hf_answerer, questions_of, server_answerer
 from llmplatform.smoke.contracts import (
     GRPO_OVERRIDES,
@@ -180,6 +184,61 @@ def test_gate_command_compares_saved_answers(
     assert metrics["candidate_sha256"] == sha256_file(folder / "trained.jsonl")
     with pytest.raises(SystemExit, match="does not exist"):
         release_cli.main(["gate", "--candidate", "trained", "--released", "missing"])
+
+
+def test_handoff_command_uses_the_token_probabilities_of_a_server(
+    commands: Path, data: SmallData, sft: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = predictions_path(commands.parent / "data", "x", "validation").parent
+    server = TinyServer(data.base, ANSWER_TOKENS, {"checkpoint-150": sft / "checkpoint-150"})
+    points = score_checkpoints(
+        sft,
+        dict.fromkeys(
+            ["checkpoint-50", "checkpoint-100", "checkpoint-150"], sft / "checkpoint-150"
+        ),
+        evaluation_set(data),
+        folder / "sft",
+        lambda name: server_answerer(URL, "checkpoint-150", ANSWER_TOKENS, 2, server.client()),
+    )
+    assert release_cli.main(["handoff", "--name", "sft/checkpoint-150", "--no-large"]) == 0
+    metrics = read_json(commands / "contracts/handoff/sft/checkpoint-150.json")["metrics"]
+    assert metrics["answers_sha256"] == points[-1]["predictions_sha256"]
+    assert metrics["chosen"] == {"threshold": 0.0, "handed_off": 0.0}
+    assert (
+        metrics["answers"] == len(prompts_of(data))
+        and 0 <= metrics["calibration"]["all"]["error"] < 1
+    )
+
+    # a large model that finds every clause, with one request per contract
+    config = load_large_model_config()
+    rows, calls = [], []
+    for item in data.validation:
+        whole = {"title": item.title, "start": 0, "end": len(item.text)}
+        rows += [
+            {**whole, "window": 0, "clause": name}
+            | {"answer": format_answer([item.text[a:b] for a, b in spans])}
+            for name, spans in item.clauses.items()
+        ]
+        calls.append(
+            {**whole, "provider": config.provider.label, "system": config.name}
+            | {"split": "validation", "finish_reason": "stop", "usd": 0.001}
+            | {"prompt_tokens": 100, "completion_tokens": 40}
+        )
+    write_jsonl(folder / f"{config.name}.jsonl", rows)
+    write_jsonl(ledger_path(commands.parent / "data"), calls)
+    corpus = SimpleNamespace(contracts=data.validation)
+    monkeypatch.setattr(release_cli, "_load", lambda: (None, corpus, None))
+    monkeypatch.setattr(release_cli, "contracts_in", lambda corpus, split, name: corpus.contracts)
+    with pytest.raises(SystemExit, match="holds the speed or price"):
+        release_cli.main(["handoff", "--name", "sft/checkpoint-150"])
+    monkeypatch.setattr(release_cli, "_small_cost", lambda name: SmallCost(100.0, 2.0))
+    assert release_cli.main(["handoff", "--name", "sft/checkpoint-150"]) == 0
+    metrics = read_json(commands / "contracts/handoff/sft/checkpoint-150.json")["metrics"]
+    assert metrics["large_only_f1"] == 1.0
+    assert metrics["small_only_f1"] == pytest.approx(points[-1]["overall"]["f1"]["value"] or 0.0)
+    assert release_cli.main(["summary"]) == 0
+    table = render_block("contracts_handoff", commands)
+    assert "| chosen |" in table and "| 100% | 100.0% | 1.000" in table
 
 
 def test_server_options_name_the_checkpoints(

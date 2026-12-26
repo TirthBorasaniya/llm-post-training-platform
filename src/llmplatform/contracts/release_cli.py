@@ -21,13 +21,30 @@ from llmplatform.contracts.cli import (
     _load,
     _roots,
     _tokenizer,
+    ledger_path,
     predictions_path,
     result_path,
 )
+from llmplatform.contracts.confidence import WindowAnswers, read_answers
 from llmplatform.contracts.config import load_contracts_config
 from llmplatform.contracts.evaluation import EvaluationSet
+from llmplatform.contracts.handoff import (
+    SmallCost,
+    handoff_report,
+    measure_calls,
+    small_only_report,
+)
+from llmplatform.contracts.large_model import (
+    api_usage,
+    example_passages,
+    load_large_model_config,
+)
 from llmplatform.contracts.predict import collect
-from llmplatform.contracts.release_config import CONFIG_RELPATH, load_release_config
+from llmplatform.contracts.release_config import (
+    CONFIG_RELPATH,
+    HandoffSection,
+    load_release_config,
+)
 from llmplatform.contracts.scoring import ContractInfo, Predictions
 from llmplatform.contracts.source import Contract
 from llmplatform.contracts.split import SplitName, contracts_in
@@ -40,6 +57,7 @@ logger = logging.getLogger(__name__)
 SPLIT: SplitName = "validation"
 CHECKPOINTS = "checkpoints"
 GATE = "gate"
+HANDOFF = "handoff"
 STACKED_DIRNAME = "stacked"
 
 
@@ -197,20 +215,102 @@ def cmd_gate(args: argparse.Namespace) -> int:
     return int(report["verdict"] == BLOCK)
 
 
+def _small_cost(name: str) -> SmallCost:
+    """Return the speed and GPU price recorded when a system answered the validation questions."""
+    run, _, last = name.rpartition("/")
+    is_checkpoint = last.startswith("checkpoint-")
+    timing = predictions_path(_roots()[1], name, SPLIT).with_suffix(".timing.json")
+    result = result_path(CHECKPOINTS, run) if is_checkpoint else result_path(SPLIT, name)
+    for path in (timing, result):
+        if not path.is_file():
+            raise SystemExit(f"{path} does not exist; it holds the speed or price of {name}")
+    measured = read_json(timing)
+    price = read_json(result)["environment"]["hardware"]["gpu_hourly_usd"]
+    if not measured["new_answers"] or price is None:
+        raise SystemExit(f"{name} has no measured speed on a GPU with a price")
+    return SmallCost(measured["new_answers"] / measured["seconds"], float(price))
+
+
+def _large_report(
+    data: EvaluationSet, answers: WindowAnswers, name: str, settings: HandoffSection
+) -> dict[str, Any]:
+    """Return the hand-off report with the saved answers and requests of the large model."""
+    config = load_large_model_config()
+    data_root = _roots()[1]
+    large, checksum = _answers(config.name, data.contracts)
+    calls = read_jsonl(ledger_path(data_root))
+    rows = read_jsonl(predictions_path(data_root, config.name, SPLIT))
+    usage = api_usage(calls, rows, data.contracts, SPLIT, config)
+    _, corpus, split = _load()
+    prices = measure_calls(
+        calls,
+        data,
+        example_passages(contracts_in(corpus, split, "train")),
+        config,
+        SPLIT,
+        usage["usd_per_contract"],
+        settings.request_tokens,
+    )
+    return {
+        "large_model": config.name,
+        "large_sha256": checksum,
+        "pricing": config.provider.pricing.model_dump(),
+        **handoff_report(data, answers, large, prices, _small_cost(name), settings),
+    }
+
+
+def cmd_handoff(args: argparse.Namespace) -> int:
+    """Fit the confidence of a system and choose when the large model answers instead."""
+    data, settings = _validation(), load_release_config().handoff
+    path = predictions_path(_roots()[1], args.name, SPLIT)
+    checksum = _answers(args.name, data.contracts)[1]
+    try:
+        answers = read_answers(data, read_jsonl(path))
+        report = (
+            small_only_report(answers, settings)
+            if args.no_large
+            else _large_report(data, answers, args.name, settings)
+        )
+    except ValueError as error:
+        raise SystemExit(f"error: {error}") from error
+    result = _write(
+        result_path(HANDOFF, args.name),
+        {"system": args.name, "answers_sha256": checksum, **report},
+        "confidence and threshold are fitted on validation contracts only, on other companies "
+        "than those they are applied to; hand-off prices are derived from whole-contract requests",
+    )
+    chosen = report["chosen"]
+    print(
+        f"calibration error {report['calibration']['all']['error']:.4f}, "
+        f"threshold {chosen['threshold']:.4f}, handed off {chosen['handed_off']:.1%}"
+    )
+    if not args.no_large:
+        volume = chosen["break_even_contracts_per_day"]
+        print(
+            f"${chosen['usd_per_contract']:.4f} per contract on a fully used GPU, against "
+            f"${report['large_only_usd_per_contract']:.4f} for the large model alone; cheaper from "
+            + ("no volume" if volume is None else f"{volume:.0f} contracts per day")
+        )
+    logger.info("fitted the hand-off", extra={"path": str(result)})
+    return 0
+
+
 def cmd_summary(args: argparse.Namespace) -> int:
     """Combine the results of the release steps into the files the README shows."""
     from llmplatform.contracts.checkpoints import compare_runs
 
-    settings = load_release_config()
+    reference = load_release_config().checkpoints
     curves = {name: item["points"] for name, item in _saved_metrics(CHECKPOINTS).items()}
-    if not curves:
+    systems = _saved_metrics(HANDOFF)
+    if not curves and not systems:
         raise SystemExit("no results of the release steps")
-    reference = settings.checkpoints
-    _write(
-        results_dir(repo_root()) / "contracts_checkpoints.json",
-        compare_runs(curves, reference.reference_run, reference.reference_epochs),
-        "scores are copied from the results file of each run",
-    )
+    notes = "copied from the results file of each run or system"
+    folder = results_dir(repo_root())
+    if curves:
+        report = compare_runs(curves, reference.reference_run, reference.reference_epochs)
+        _write(folder / "contracts_checkpoints.json", report, notes)
+    if systems:
+        _write(folder / "contracts_handoff.json", {"systems": systems}, notes)
     return 0
 
 
@@ -232,6 +332,10 @@ def main(argv: list[str] | None = None) -> int:
     gate.add_argument("--candidate", required=True, help="system, such as RUN/checkpoint-500")
     gate.add_argument("--released", required=True, help="system that is in use, or a first model")
     gate.set_defaults(func=cmd_gate)
+    handoff = sub.add_parser("handoff", help="fit the confidence and choose the threshold")
+    handoff.add_argument("--name", required=True, help="system, such as RUN/checkpoint-500")
+    handoff.add_argument("--no-large", action="store_true", help="fit the confidence only")
+    handoff.set_defaults(func=cmd_handoff)
     summary = sub.add_parser("summary", help="combine the results for the README")
     summary.set_defaults(func=cmd_summary)
     args = parser.parse_args(argv)

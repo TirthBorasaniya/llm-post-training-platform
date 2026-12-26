@@ -420,6 +420,58 @@ def render_contracts_checkpoints(result: dict[str, Any]) -> str:
     return f"{text}\n\n{table(headers, rows)}"
 
 
+def _handoff_row(label: str, point: dict[str, Any]) -> list[str]:
+    """One share of the hand-off table."""
+    volume = point["break_even_contracts_per_day"]
+    return [
+        label,
+        f"{point['handed_off']:.1%}",
+        _with_interval(point["overall"]["f1"]),
+        num(point["random_f1"]),
+        num(point["overall"]["present_recall"]["value"]),
+        num(point["overall"]["absent_accuracy"]["value"]),
+        num(point["usd_per_contract"], 4),
+        "never" if volume is None else num(volume, 0),
+    ]
+
+
+def render_contracts_handoff(result: dict[str, Any]) -> str:
+    """Calibration, quality, and cost when uncertain answers go to the large model."""
+    parts = []
+    for name, system in result["metrics"]["systems"].items():
+        before = system["calibration_of_raw_probabilities"]["all"]["error"]
+        text = (
+            f"{name}: the calibration error of its confidence is "
+            f"{num(system['calibration']['all']['error'])}, and {num(before)} for its raw token "
+            "probabilities."
+        )
+        if "shares" not in system:
+            parts.append(text)
+            continue
+        chosen = system["chosen"]
+        text += (
+            f" Alone it has an F1 of {num(system['small_only_f1'])}, {system['large_model']} alone "
+            f"has {num(system['large_only_f1'])} at ${system['large_only_usd_per_contract']:.4f} "
+            f"per contract. With the threshold chosen on other companies the F1 is "
+            f"{num(chosen['rotated_f1'])}. Costs are for a fully used GPU at "
+            f"${system['gpu_hourly_usd']:.2f} per hour plus the requests, and the last column is "
+            "the volume from which a dedicated GPU costs less than the large model alone."
+        )
+        headers = [
+            "Hand-off",
+            "Window questions",
+            "F1",
+            "F1, random hand-off",
+            "Recall, clause present",
+            "Accuracy, clause absent",
+            "USD per contract",
+            "Contracts per day to break even",
+        ]
+        rows = [_handoff_row(f"{point['share']:.0%}", point) for point in system["shares"]]
+        parts.append(f"{text}\n\n{table(headers, [*rows, _handoff_row('chosen', chosen)])}")
+    return "\n\n".join(parts)
+
+
 def render_headline(results_root: Path) -> str:
     """Compact list of the main numbers from whichever results exist."""
     lines = []
@@ -482,6 +534,7 @@ BLOCKS: dict[str, Block] = {
     "contracts_test": Block("contracts_test.json", render_contracts),
     "contracts_speed": Block("contracts_speed.json", render_contracts_speed),
     "contracts_checkpoints": Block("contracts_checkpoints.json", render_contracts_checkpoints),
+    "contracts_handoff": Block("contracts_handoff.json", render_contracts_handoff),
     "data_manifest": Block("data_manifest.json", render_data),
 }
 HEADLINE = "headline"

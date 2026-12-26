@@ -1,6 +1,7 @@
 """Score the checkpoints of a training run and compare runs by the cost of the same quality."""
 
 import statistics
+import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from itertools import pairwise
@@ -23,6 +24,8 @@ LEDGER_FILENAME = "ledger.json"
 SECONDS_PER_HOUR = 3600.0
 BATCH_SIZE = 512
 SOURCE_SUFFIX = ".source.json"
+# as the predict command writes it
+TIMING_SUFFIX = ".timing.json"
 # epochs of a checkpoint are rounded by the trainer
 EPOCH_TOLERANCE = 0.01
 
@@ -157,7 +160,13 @@ def score_checkpoints(
         output = folder / f"{name}.jsonl"
         checksum = tie_answers(output, adapters[name])
         answerer = answerer_of(name)
-        run_predictions(data.contracts, data.windows, data.questions, answerer, output, BATCH_SIZE)
+        started = time.monotonic()
+        count = run_predictions(
+            data.contracts, data.windows, data.questions, answerer, output, BATCH_SIZE
+        )
+        if count:
+            timing = {"new_answers": count, "seconds": time.monotonic() - started}
+            write_json(output.with_suffix(TIMING_SUFFIX), timing)
         predictions, quality = collect(data.contracts, read_jsonl(output))
         report = score(data.contracts, predictions, data.info, data.scoring)
         cost = costs[checkpoint.step]
