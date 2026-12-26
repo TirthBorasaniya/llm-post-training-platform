@@ -22,6 +22,7 @@ HELPER_MODULES = {
 # platform commands that need no model; engine clients that they run are replaced separately
 REAL_COMMANDS = {
     ("scripts/contracts_release.py", "server-args"),
+    ("scripts/contracts_release.py", "release-args"),
     ("scripts/bench.py", "grid"),
     ("scripts/eval.py", "benchmarks"),
     ("scripts/quantize.py", "list"),

@@ -49,12 +49,22 @@ class HandoffSection(_Section):
     seed: int
 
 
+class LoadSection(_Section):
+    """Load levels and the latency limit of the load test."""
+
+    concurrent_contracts: list[int]
+    requests_per_contract: int
+    switch_contracts: int
+    p95_limit_seconds: float
+
+
 class ReleaseConfig(ConfigModel):
     """Contents of ``configs/contracts/release.yaml``."""
 
     checkpoints: CheckpointsSection
     gate: GateSection
     handoff: HandoffSection
+    load: LoadSection
 
 
 def load_release_config(path: str | Path | None = None) -> ReleaseConfig:

@@ -350,6 +350,54 @@ def cmd_releases(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_release_args(args: argparse.Namespace) -> int:
+    """Print the server options that let the load test switch between two releases."""
+    from llmplatform.contracts.adapters import server_rank
+
+    store = _release_store()
+    releases = [store.load(name) for name in (args.release, args.next)]
+    flags = ["--enable-lora", "--max-lora-rank", str(server_rank([item.rank for item in releases]))]
+    # both releases answer in one batch while the old one finishes
+    flags += ["--max-loras", "2", "--max-cpu-loras", "4"]
+    model = model_directory(releases[0].base_model, _roots()[0])
+    print("\n".join(["--model", model, *(f"--server-arg={flag}" for flag in flags)]))
+    return 0
+
+
+def cmd_load_test(args: argparse.Namespace) -> int:
+    """Serve the validation contracts at several loads, and switch and roll back under load."""
+    from llmplatform.contracts.load_test import AdapterServer, ContractService, load_report
+
+    settings = load_release_config().load
+    # its own pointer file, so that the test does not change the release in use
+    store = ReleaseStore(_release_store().root, "load_test.json")
+    store.reset()
+    service = ContractService(
+        _cut(_validation(), args.tokenizer),
+        store,
+        args.base_url,
+        load_contracts_config().training.max_answer_tokens,
+        settings.requests_per_contract,
+    )
+    report = load_report(service, AdapterServer(args.base_url), args.release, args.next, settings)
+    path = _write(
+        results_dir(repo_root()) / "contracts_load.json",
+        report,
+        "each level serves every validation contract once from an empty prefix cache, with a fixed "
+        "number of contracts at the same time; the large model is not called",
+    )
+    switch = report["switch"]
+    logger.info(
+        "load test finished",
+        extra={
+            "path": str(path),
+            "contracts_per_minute_within_limit": report["contracts_per_minute_within_limit"],
+            "failed_during_switch": switch["failed"],
+        },
+    )
+    return int(any(item["failed"] for item in [*report["levels"], switch]))
+
+
 def cmd_summary(args: argparse.Namespace) -> int:
     """Combine the results of the release steps into the files the README shows."""
     from llmplatform.contracts.checkpoints import compare_runs
@@ -401,6 +449,15 @@ def main(argv: list[str] | None = None) -> int:
     change.add_argument("--activate", metavar="NAME", default=None)
     change.add_argument("--rollback", action="store_true")
     releases.set_defaults(func=cmd_releases)
+    release_args = sub.add_parser("release-args", help="print the server options for two releases")
+    release_args.set_defaults(func=cmd_release_args)
+    load = sub.add_parser("load-test", help="measure the load, switch the release, and roll back")
+    load.add_argument("--base-url", required=True)
+    load.add_argument("--tokenizer", default=None, help="tokenizer path, else the Hub")
+    load.set_defaults(func=cmd_load_test)
+    for command in (release_args, load):
+        command.add_argument("--release", required=True, help="release that is served first")
+        command.add_argument("--next", required=True, help="release to switch to")
     summary = sub.add_parser("summary", help="combine the results for the README")
     summary.set_defaults(func=cmd_summary)
     args = parser.parse_args(argv)

@@ -46,7 +46,11 @@ class TinyServer:
 
     def client(self) -> httpx.Client:
         """Return a client whose requests go to this object."""
-        return httpx.Client(transport=httpx.MockTransport(self.handle))
+        return httpx.Client(transport=self.transport())
+
+    def transport(self) -> httpx.MockTransport:
+        """Return the transport of ``client``, for code that builds its own client."""
+        return httpx.MockTransport(self.handle)
 
     def handle(self, request: httpx.Request) -> httpx.Response:
         """Answer one request."""
@@ -63,6 +67,8 @@ class TinyServer:
                     for name, path in self.adapters.items()
                 ]
                 return httpx.Response(OK, json={"data": cards})
+            if request.url.path == "/reset_prefix_cache":
+                return httpx.Response(OK)
             if request.url.path not in routes:
                 return httpx.Response(NOT_FOUND)
             return routes[request.url.path](json.loads(request.content))

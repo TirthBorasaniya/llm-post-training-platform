@@ -13,6 +13,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from llmplatform.contracts.confidence import FEATURES
+
 # ============= Constants =============
 
 HERE = Path(__file__).resolve().parent
@@ -116,6 +118,7 @@ JOB_CASES = [
         backend="slurm",
     ),
     JobCase("contracts-checkpoints", "contracts_checkpoints", 1, ("--run", "contracts_sft")),
+    JobCase("contracts-load", "contracts_load", 1, ("--release", "v1", "--next", "v2")),
 ]
 FAILURE_CASES = [
     JobCase("quantize-helper-fails", "quantize", quantization="awq", failing="list gpu-models"),
@@ -196,7 +199,7 @@ def build_machine(root: Path, base: Path) -> None:
 
 
 def write_trained_run(platform: Path) -> None:
-    """Write the files that identify the checkpoints of a finished run, without weights."""
+    """Write the files that identify the checkpoints and releases of a run, without weights."""
     base, run = platform / "hub/base", platform / "checkpoints/contracts_sft"
     base.mkdir(parents=True)
     settings = json.dumps({"base_model_name_or_path": str(base), "r": 32, "lora_alpha": 64})
@@ -205,6 +208,19 @@ def write_trained_run(platform: Path) -> None:
         (run / name / "adapter_config.json").write_text(settings)
         (run / name / "adapter_model.safetensors").touch()
         (run / name / "trainer_state.json").write_text('{"epoch": 1.0}')
+    size = len(FEATURES)
+    confidence = {
+        "features": list(FEATURES),
+        "center": [0.0] * size,
+        "scale": [1.0] * size,
+        "weights": [0.0] * (size + 1),
+    }
+    for name, rank in (("v1", 32), ("v2", 64)):
+        release = {"system": name, "base_model": str(base), "rank": rank, "threshold": 0.5}
+        release |= {"confidence": confidence, "split_sha256": "s", "adapter_files": {}}
+        folder = platform / "releases" / name
+        folder.mkdir(parents=True)
+        (folder / "release.json").write_text(json.dumps(release))
 
 
 def run_case(base: Path, case: JobCase) -> JobRun:

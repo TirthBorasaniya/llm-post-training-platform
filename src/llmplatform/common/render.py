@@ -472,6 +472,45 @@ def render_contracts_handoff(result: dict[str, Any]) -> str:
     return "\n\n".join(parts)
 
 
+def render_contracts_load(result: dict[str, Any]) -> str:
+    """Contracts per minute by load, and what a switch under load did."""
+    metrics, switch = result["metrics"], result["metrics"]["switch"]
+    rows = [
+        [
+            num(level["concurrent_contracts"]),
+            num(level["contracts_per_minute"], 1),
+            num(level["p50_seconds"], 1),
+            num(level["p95_seconds"], 1),
+            num(level["answers_per_second"], 0),
+            num(level["failed"]),
+        ]
+        for level in metrics["levels"]
+    ]
+    headers = [
+        "Contracts at once",
+        "Contracts per minute",
+        "p50 s",
+        "p95 s",
+        "Answers per second",
+        "Failed",
+    ]
+    rate = metrics["contracts_per_minute_within_limit"]
+    limit = num(metrics["p95_limit_seconds"], 0)
+    within = (
+        f"No load kept the p95 per contract within {limit} s."
+        if rate is None
+        else f"{num(rate, 1)} contracts per minute kept the p95 per contract within {limit} s."
+    )
+    change = (
+        f"Under load, a switch of the release took {num(switch['switch_seconds'], 2)} s and the "
+        f"rollback {num(switch['rollback_seconds'], 2)} s, with {num(switch['failed'])} of "
+        f"{num(switch['contracts'])} contracts failed. After the rollback "
+        f"{switch['same_answers_after_rollback']:.1%} of the answers to one contract were those "
+        "from before."
+    )
+    return f"{caption(result)}\n\n{table(headers, rows)}\n\n{within} {change}"
+
+
 def render_headline(results_root: Path) -> str:
     """Compact list of the main numbers from whichever results exist."""
     lines = []
@@ -535,6 +574,7 @@ BLOCKS: dict[str, Block] = {
     "contracts_speed": Block("contracts_speed.json", render_contracts_speed),
     "contracts_checkpoints": Block("contracts_checkpoints.json", render_contracts_checkpoints),
     "contracts_handoff": Block("contracts_handoff.json", render_contracts_handoff),
+    "contracts_load": Block("contracts_load.json", render_contracts_load),
     "data_manifest": Block("data_manifest.json", render_data),
 }
 HEADLINE = "headline"

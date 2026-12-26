@@ -1,6 +1,7 @@
 """The clause extraction jobs pass the settings that the training and scoring code expects."""
 
 import re
+from collections.abc import Callable
 from dataclasses import fields
 from pathlib import Path
 
@@ -78,6 +79,32 @@ def test_one_server_offers_every_checkpoint_of_a_run(job_runs: dict[str, JobRun]
     assert client[client.index("--base-url") + 1] == "http://127.0.0.1:8000/v1"
     # the windows are cut with the tokenizer of the served model
     assert client[client.index("--tokenizer") + 1] == server[2]
+
+
+def test_load_test_serves_both_releases_with_adapters_loaded_at_run_time(
+    job_runs: dict[str, JobRun], engine_source: Callable[[str], Path]
+) -> None:
+    run = job_runs["contracts-load"]
+    (server,) = run.commands("server")
+    assert "--enable-lora" in server and "--lora-modules" not in server
+    # the largest of the two ranks, and room for both releases in one batch
+    assert server[server.index("--max-lora-rank") + 1] == "64"
+    assert server[server.index("--max-loras") + 1] == "2"
+    launch = next(argv for argv in run.commands("python") if "llmplatform.serve.launch" in argv)
+    variables = [launch[i + 1] for i, item in enumerate(launch) if item == "--env"]
+    # the server has the routes for loading adapters and for emptying its cache only with these
+    assert variables == ["VLLM_ALLOW_RUNTIME_LORA_UPDATING=True", "VLLM_SERVER_DEV_MODE=1"]
+    source = engine_source("vllm")
+    for variable in variables:
+        assert variable.split("=")[0] in (source / "envs.py").read_text()
+    routes = (source / "entrypoints/serve/lora/api_router.py").read_text()
+    assert '"/v1/load_lora_adapter"' in routes and '"/v1/unload_lora_adapter"' in routes
+    fields = (source / "entrypoints/serve/lora/protocol.py").read_text()
+    assert "lora_name: str" in fields and "lora_path: str" in fields
+    (client,) = (argv for argv in run.commands("python") if argv[1:2] == ["load-test"])
+    assert (
+        client[client.index("--release") + 1] == "v1" and client[client.index("--next") + 1] == "v2"
+    )
 
 
 @pytest.mark.parametrize("use_vllm", [True, False])

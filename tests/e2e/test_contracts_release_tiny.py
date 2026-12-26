@@ -4,6 +4,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import httpx
 import pytest
 
 from llmplatform.common.hashing import sha256_file
@@ -15,9 +16,12 @@ from llmplatform.contracts.adapters import lineage, root_model, served_adapter
 from llmplatform.contracts.answers import format_answer
 from llmplatform.contracts.checkpoints import checkpoints_of, score_checkpoints
 from llmplatform.contracts.cli import ledger_path, predictions_path
+from llmplatform.contracts.confidence import ConfidenceModel
 from llmplatform.contracts.handoff import SmallCost
 from llmplatform.contracts.large_model import load_large_model_config
 from llmplatform.contracts.predict import hf_answerer, questions_of, server_answerer
+from llmplatform.contracts.release_config import load_release_config
+from llmplatform.contracts.releases import Evidence, ReleaseStore, build_release
 from llmplatform.smoke.contracts import (
     GRPO_OVERRIDES,
     QUESTIONS,
@@ -275,6 +279,48 @@ def test_a_checkpoint_becomes_a_release(
         release_cli.main(["releases", "--rollback"])
     with pytest.raises(SystemExit, match="is not a checkpoint"):
         release_cli.main(["package", "--name", "v2", "--system", sft.name])
+
+
+def test_load_test_switches_and_rolls_back_between_trained_versions(
+    commands: Path, data: SmallData, sft: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = commands.parent / "releases"
+    monkeypatch.setenv("RELEASE_ROOT", str(root))
+    store = ReleaseStore(root)
+    model = ConfidenceModel.constant(0.7).to_dict()
+    for name, step in (("v1", 150), ("v2", 50)):
+        adapter = sft / f"checkpoint-{step}"
+        proof = Evidence(
+            name,
+            sha256_file(adapter / "adapter_model.safetensors"),
+            {"candidate_sha256": "a", "released": "x", "split_sha256": "s"}
+            | {"verdict": "pass", "to_accept": []},
+            {"answers_sha256": "a", "split_sha256": "s", "confidence": model}
+            | {"chosen": {"threshold": 0.8}},
+        )
+        build_release(store, name, adapter, proof, "s")
+    server = TinyServer(data.base, ANSWER_TOKENS)
+
+    class LocalClient(httpx.Client):
+        def __init__(self, **options: Any) -> None:
+            super().__init__(transport=server.transport())
+
+    monkeypatch.setattr(httpx, "Client", LocalClient)
+    settings = load_release_config()
+    load = settings.load.model_copy(update={"concurrent_contracts": [1, 2]})
+    small = settings.model_copy(update={"load": load})
+    monkeypatch.setattr(release_cli, "load_release_config", lambda: small)
+    arguments = ["load-test", "--release", "v1", "--next", "v2", "--base-url", URL]
+    assert release_cli.main(arguments) == 0
+    metrics = read_json(commands / "contracts_load.json")["metrics"]
+    assert [level["contracts"] for level in metrics["levels"]] == [20, 20]
+    assert metrics["levels"][0]["handed_off"] > 0  # the constant confidence is below 0.8
+    switch = metrics["switch"]
+    assert switch["contracts_by_release"].keys() == {"v1", "v2"} and switch["failed"] == 0
+    # the tiny server answers one request at a time, so the same release gives the same answers
+    assert switch["same_answers_after_rollback"] == 1.0
+    assert store.current() is None  # the release in use was not touched
+    assert "Contracts per minute" in render_block("contracts_load", commands)
 
 
 def test_server_options_name_the_checkpoints(

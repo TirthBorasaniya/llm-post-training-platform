@@ -30,3 +30,12 @@ handoff:
   # measured on requests with all questions
   request_tokens: 300
   seed: 20260101
+load:
+  # contracts answered at the same time; every level serves each validation contract once
+  concurrent_contracts: [1, 2, 4, 8]
+  # requests in flight per contract
+  requests_per_contract: 64
+  # contracts at the same time while the release is switched and rolled back
+  switch_contracts: 4
+  # the reported rate is the highest one whose p95 time per contract is within this limit
+  p95_limit_seconds: 5

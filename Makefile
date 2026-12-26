@@ -27,8 +27,8 @@ LIMIT ?=
 	serve-bench benchmark agent-traces agent-bench speculative disagg \
 	chart-check up down logs loadtest k8s-up k8s-load k8s-report k8s-down \
 	contracts-data contracts-baselines contracts-check contracts-train contracts-predict \
-	contracts-checkpoints contracts-gate contracts-handoff contracts-package contracts-large \
-	contracts-summary contracts-release-summary demo smoke results results-check
+	contracts-checkpoints contracts-gate contracts-handoff contracts-package contracts-load \
+	contracts-large contracts-summary contracts-release-summary demo smoke results results-check
 
 # ============= Development =============
 
@@ -230,6 +230,10 @@ contracts-handoff:
 # SYSTEM=<run>/checkpoint-<step>
 contracts-package:
 	uv run python scripts/contracts_release.py package --name $(RELEASE) --system $(SYSTEM)
+
+# load test with a switch and a rollback; make contracts-load RELEASE=v1 NEXT=v2
+contracts-load:
+	$(RUN) contracts_load --gpus 1 -- --release $(RELEASE) --next $(NEXT)
 
 # tables of the release steps; needs the results of at least one of them
 contracts-release-summary:

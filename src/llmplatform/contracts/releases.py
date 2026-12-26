@@ -71,8 +71,9 @@ class ReleaseStore:
     adapter, confidence, and threshold, and never a mix, also when the switch is killed.
     """
 
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, pointer: str = POINTER) -> None:
         self.root = root
+        self.pointer = root / pointer
 
     def names(self) -> list[str]:
         """Return the names of all complete releases."""
@@ -102,8 +103,9 @@ class ReleaseStore:
                 raise ReleaseError(f"{file} of release {release.name} does not match its checksum")
 
     def _pointer(self) -> dict[str, Any]:
-        path = self.root / POINTER
-        return dict(read_json(path)) if path.is_file() else {"current": None, "previous": None}
+        if not self.pointer.is_file():
+            return {"current": None, "previous": None}
+        return dict(read_json(self.pointer))
 
     def current(self) -> Release | None:
         """
@@ -132,8 +134,12 @@ class ReleaseStore:
                     f"release {name} needs the base model {release.base_model}, and "
                     f"{current.base_model} is served"
                 )
-        write_json(self.root / POINTER, {"current": name, "previous": pointer["current"]})
+        write_json(self.pointer, {"current": name, "previous": pointer["current"]})
         return release
+
+    def reset(self) -> None:
+        """Forget which releases were in use; the releases stay."""
+        write_json(self.pointer, {"current": None, "previous": None})
 
     def rollback(self) -> Release:
         """Put the earlier release back in use; the one it replaces becomes the earlier one."""

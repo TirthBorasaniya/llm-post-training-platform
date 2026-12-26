@@ -37,7 +37,7 @@ flowchart LR
 | Quantization | `src/llmplatform/quantize`, `cards`, `publish` | FP8 or AWQ, GGUF, model cards, Hub upload |
 | Serving | `src/llmplatform/serve`, `bench`, `cost` | Server launchers, benchmark grid, agent traces, cost model |
 | Acceleration | `src/llmplatform/speculative`, `disagg` | Draft export, speculative runs, prefill and decode disaggregation |
-| Contract extraction | `src/llmplatform/contracts`, `configs/contracts` | CUAD split, windows, reward, scoring, baselines, checkpoint scores, release gate, hand-off to a large model, releases |
+| Contract extraction | `src/llmplatform/contracts`, `configs/contracts` | CUAD split, windows, reward, scoring, baselines, checkpoint scores, release gate, hand-off to a large model, releases, load test |
 | Deployment | `charts/llm-serve`, `k8s`, `k6` | Helm chart, kind assets, load profile |
 | Demo | `space/` | Gradio comparison of the distilled and base students |
 
@@ -160,6 +160,11 @@ The 102 test contracts are the official CUAD test set. They are opened once per 
 
 `make contracts-package SYSTEM=<run>/checkpoint-<step> RELEASE=<name>` writes a release: one folder with the adapter, its confidence model, the threshold, and the checksum of the split. It refuses an adapter that the gate blocks or that is not the one the gate judged. `python scripts/contracts_release.py releases` lists the releases and switches between them with `--activate` and `--rollback`. A switch replaces one file, so all parts change together, even if the process is killed.
 
+`make contracts-load RELEASE=<name> NEXT=<name>` serves the validation contracts with 1, 2, 4, and 8 contracts at the same time, then switches to the other release and back under load. The new adapter is loaded next to the old one, and a contract that has started stays on its release.
+
+<!-- results:contracts_load:start -->
+<!-- results:contracts_load:end -->
+
 ### Data-parallel scaling
 
 `make scaling` runs 60 DPO optimizer steps at 1, 2, 4, and 8 GPUs of one node with identical per-device batch size and discards the first 10. Efficiency is `throughput_N / (N * throughput_1)`.
@@ -226,6 +231,7 @@ Decisions and the alternatives considered are recorded in [DECISIONS.md](DECISIO
 - CUAD has been public since 2021, so a pretrained model may have seen its contracts. A window question is asked without the rest of the contract, and the 8 of 13,823 marked spans that fit whole into no window count as missed.
 - The 82 validation contracts are too few to prove small changes. The release gate finds the collapse of a clause type, not a moderate drop, and it blocks many candidates that are equal to the released version.
 - The hand-off table takes the large model's answers from requests about whole contracts and derives the price of a request about one window from them. The output tokens of a request with few questions are partly assumed (`configs/contracts/release.yaml`).
+- The contract load test keeps a fixed number of contracts in flight, so it does not show queueing under irregular arrivals. It counts the answers that would go to the large model and does not call it.
 - Quantized variants are evaluated on IFEval and the judge prompts only, not on the full benchmark suite.
 - The throughput grid uses random-token prompts, which exercise the engines but not realistic output distributions. Speculative decoding therefore uses real chat prompts instead.
 - The Hugging Face baseline measures static batches; concurrency equals batch size and all sequences of a batch share a time to first token.
