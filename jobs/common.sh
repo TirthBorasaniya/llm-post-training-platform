@@ -31,7 +31,6 @@ export XDG_CACHE_HOME="${XDG_CACHE_HOME:-$PLATFORM_ROOT/cache}"
 export UV_PYTHON_INSTALL_DIR="${UV_PYTHON_INSTALL_DIR:-$PLATFORM_ROOT/python}"
 
 export TOKENIZERS_PARALLELISM=false
-export MLFLOW_TRACKING_URI="${MLFLOW_TRACKING_URI:-file:$REPO_DIR/mlruns}"
 export NUM_GPUS="${LLMPLATFORM_GPUS:-1}"
 
 # job bodies send requests to servers on this node; a proxy of the cluster cannot reach them

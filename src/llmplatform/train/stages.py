@@ -1,9 +1,7 @@
 """Run one alignment stage (SFT, DPO, ORPO, or SimPO) with checkpoint resume."""
 
 import importlib.util
-import json
 import logging
-import os
 import shutil
 import socket
 from pathlib import Path
@@ -12,6 +10,7 @@ from typing import Any
 from llmplatform.common.checkpoints import is_complete, latest_checkpoint, mark_complete
 from llmplatform.common.hardware import detect_cuda_version, query_nvidia_smi
 from llmplatform.common.io import read_jsonl
+from llmplatform.common.tracking import start_tracking
 from llmplatform.contracts.probe import ProbeCallback
 from llmplatform.contracts.reward import make_reward
 from llmplatform.distill.accounting import LEDGER_FILENAME, GpuLedger, LedgerCallback
@@ -88,6 +87,7 @@ def build_common_args(
         "logging_steps": checkpointing.logging_steps,
         "seed": config.seed,
         "report_to": ["mlflow"] if use_mlflow else [],
+        "run_name": output_dir.name,
         "include_num_input_tokens_seen": "all",
     }
 
@@ -238,9 +238,8 @@ def run_stage(
         config = recorded_config(config, paths)
     start = {"path": paths.model_path, "revision": paths.model_revision}
     logger.info("starting model", extra=start)
-    if config.tracking.enabled and not o_cpu:
-        os.environ.setdefault("MLFLOW_EXPERIMENT_NAME", config.tracking.experiment)
-        os.environ.setdefault("MLFLOW_TAGS", json.dumps(tracking_tags(config.stage)))
+    if config.tracking.enabled:
+        start_tracking(paths.output_dir, config.tracking.experiment, tracking_tags(config.stage))
 
     tokenizer = load_tokenizer(paths.model_path, paths.model_revision)
     model = load_base_model(config, paths.model_path, paths.model_revision, o_cpu)

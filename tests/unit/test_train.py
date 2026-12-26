@@ -135,7 +135,7 @@ def test_stage_args_map_objectives(root: Path) -> None:
         assert args["bf16"] is True
         assert args["gradient_checkpointing_kwargs"] == {"use_reentrant": False}
         assert args["include_num_input_tokens_seen"] == "all"
-        assert args["report_to"] == ["mlflow"]
+        assert args["report_to"] == ["mlflow"] and args["run_name"] == "out"
 
 
 def test_cpu_args_disable_gpu_features(root: Path) -> None:
