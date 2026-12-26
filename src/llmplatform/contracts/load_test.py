@@ -12,6 +12,7 @@ import httpx
 
 from llmplatform.bench.agent_bench import flush_cache
 from llmplatform.bench.client import percentile
+from llmplatform.common.loopback import http_client
 from llmplatform.contracts.confidence import read_answers
 from llmplatform.contracts.evaluation import EvaluationSet
 from llmplatform.contracts.predict import (
@@ -42,7 +43,7 @@ class AdapterServer:
 
     def __init__(self, base_url: str, client: httpx.Client | None = None) -> None:
         self.base_url = base_url.rstrip("/")
-        self.client = client or httpx.Client(timeout=REQUEST_TIMEOUT_SECONDS)
+        self.client = client or http_client(timeout=REQUEST_TIMEOUT_SECONDS)
 
     def loaded(self) -> dict[str, str]:
         """Return the path of every loaded model by name."""
@@ -128,7 +129,7 @@ class ContractService:
         self.base_url = base_url.rstrip("/")
         self.max_new_tokens = max_new_tokens
         self.concurrency = concurrency
-        self.client = client or httpx.Client(
+        self.client = client or http_client(
             timeout=REQUEST_TIMEOUT_SECONDS, limits=httpx.Limits(max_connections=None)
         )
         self._lock = threading.Lock()

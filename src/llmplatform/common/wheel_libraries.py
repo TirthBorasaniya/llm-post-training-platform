@@ -20,6 +20,7 @@ from typing import Any
 import httpx
 
 from llmplatform.common.io import atomic_write_text
+from llmplatform.common.loopback import http_client
 from llmplatform.common.paths import repo_root
 
 # ============= Constants =============
@@ -194,7 +195,7 @@ def main(argv: list[str] | None = None) -> int:
     """Update the record and list the packages that do not fit; the status is then 1."""
     argparse.ArgumentParser(description=__doc__).parse_args(argv)
     root = repo_root()
-    with httpx.Client(follow_redirects=True, timeout=60.0) as client:
+    with http_client(follow_redirects=True, timeout=60.0) as client:
         record = update_record(root, client)
     write_record(root / RECORD_RELPATH, record)
     unfit = unfit_pins(sorted(record), record, 12)

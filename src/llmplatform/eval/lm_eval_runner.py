@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from llmplatform.common.loopback import exempt_loopback
 from llmplatform.eval.config import BenchmarksConfig, TaskSpec
 
 logger = logging.getLogger(__name__)
@@ -171,6 +172,7 @@ def run_task(
     """Run one task and return its primary metric; a ``base_url`` selects the chat API path."""
     task_dir = Path(output_dir) / task.name
     if base_url:
+        exempt_loopback()
         command = build_api_command(
             task, config, served_model_name or model_path, base_url, task_dir, limit
         )

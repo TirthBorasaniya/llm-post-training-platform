@@ -24,6 +24,7 @@ from llmplatform.common.chat_api import post_chat
 from llmplatform.common.config import ConfigModel, load_config
 from llmplatform.common.hashing import sha256_json
 from llmplatform.common.io import iter_jsonl, read_json, write_json
+from llmplatform.common.loopback import http_client
 from llmplatform.common.paths import repo_root
 from llmplatform.common.rate_limit import RateLimiter, RateLimits
 from llmplatform.contracts.answers import ask
@@ -343,7 +344,7 @@ class LargeModelRun:
             }
         )
         self._api_key = api_key
-        self._client = client or httpx.Client(timeout=provider.request_timeout_seconds)
+        self._client = client or http_client(timeout=provider.request_timeout_seconds)
         self._clock = clock
         self._sleep = sleep
         history = [(float(row["at"]), int(row["tokens"])) for row in outputs.budget.rows()]

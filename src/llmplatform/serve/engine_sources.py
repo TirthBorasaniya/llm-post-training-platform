@@ -15,6 +15,7 @@ from pathlib import Path
 
 import httpx
 
+from llmplatform.common.loopback import http_client
 from llmplatform.common.paths import repo_root
 
 # ============= Constants =============
@@ -118,7 +119,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     root = repo_root()
     destination = Path(args.destination) if args.destination else root / DEFAULT_DESTINATION
-    with httpx.Client(timeout=TIMEOUT_SECONDS, follow_redirects=True) as client:
+    with http_client(timeout=TIMEOUT_SECONDS, follow_redirects=True) as client:
         for name in PACKAGES:
             count = fetch(client, root, name, destination)
             print(f"{name} {pinned_version(root, name)}: {count or 'already present'}")

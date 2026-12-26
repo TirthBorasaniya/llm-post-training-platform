@@ -34,6 +34,16 @@ export TOKENIZERS_PARALLELISM=false
 export MLFLOW_TRACKING_URI="${MLFLOW_TRACKING_URI:-file:$REPO_DIR/mlruns}"
 export NUM_GPUS="${LLMPLATFORM_GPUS:-1}"
 
+# job bodies send requests to servers on this node; a proxy of the cluster cannot reach them
+no_proxy="${no_proxy:-${NO_PROXY:-}}"
+NO_PROXY="${NO_PROXY:-$no_proxy}"
+for host in 127.0.0.1 localhost ::1; do
+  case ",$no_proxy," in *",$host,"*) ;; *) no_proxy="${no_proxy:+$no_proxy,}$host" ;; esac
+  case ",$NO_PROXY," in *",$host,"*) ;; *) NO_PROXY="${NO_PROXY:+$NO_PROXY,}$host" ;; esac
+done
+unset host
+export no_proxy NO_PROXY
+
 # run a command inside a named environment: a virtual environment, else an Apptainer image
 run_in_env() {
   local env_name="$1"

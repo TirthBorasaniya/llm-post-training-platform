@@ -270,6 +270,8 @@ def run_case(base: Path, case: JobCase) -> JobRun:
         "SHIM_JOB": case.name,
         "SHIM_QUANTIZATION": case.quantization,
         "SHIM_FAIL": case.failing,
+        # as on a cluster whose nodes reach the internet through a proxy, without any exception
+        **dict.fromkeys(("http_proxy", "https_proxy"), "http://proxy.invalid:3128"),
         **dict.fromkeys(("GROQ_API_KEY", "HF_TOKEN", "HF_NAMESPACE"), "unused"),
     }
     command = ["bash", "scripts/run_job.sh", case.job, "--gpus", str(case.gpus)]

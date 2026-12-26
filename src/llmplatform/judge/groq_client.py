@@ -13,6 +13,7 @@ import httpx
 from llmplatform.common.chat_api import post_chat
 from llmplatform.common.hashing import sha256_json
 from llmplatform.common.io import atomic_write_text
+from llmplatform.common.loopback import http_client
 from llmplatform.eval.config import JudgeConfig
 from llmplatform.judge.prompts import RETRY_SUFFIX, build_messages
 
@@ -68,7 +69,7 @@ class JudgeClient:
         self.config = config
         self.cache_dir = Path(cache_dir)
         self._api_key = api_key
-        self._client = client or httpx.Client(timeout=config.request_timeout_seconds)
+        self._client = client or http_client(timeout=config.request_timeout_seconds)
         self._sleep = sleep
 
     def cache_key(self, prompt: str, response_a: str, response_b: str) -> str:

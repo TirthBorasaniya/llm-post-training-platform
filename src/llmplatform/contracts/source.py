@@ -10,6 +10,7 @@ from typing import Any
 import httpx
 
 from llmplatform.common.hashing import sha256_bytes, sha256_file
+from llmplatform.common.loopback import http_client
 from llmplatform.contracts.config import SourceSection
 
 # ============= Constants =============
@@ -49,7 +50,7 @@ def fetch(source: SourceSection, folder: Path, client: httpx.Client | None = Non
     """Return the verified archive in ``folder``, downloading it when it is not there."""
     path = folder / ARCHIVE_NAME
     if not path.is_file():
-        http = client or httpx.Client(timeout=DOWNLOAD_TIMEOUT_SECONDS, follow_redirects=True)
+        http = client or http_client(timeout=DOWNLOAD_TIMEOUT_SECONDS, follow_redirects=True)
         response = http.get(source.url)
         response.raise_for_status()
         if sha256_bytes(response.content) != source.sha256:

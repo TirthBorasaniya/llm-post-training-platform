@@ -34,7 +34,13 @@ def value_of(arguments: list[str], flag: str) -> str:
 
 def main(tool: str) -> int:
     arguments = sys.argv[1:]
-    row = {"job": os.environ.get("SHIM_JOB", ""), "kind": tool, "env": "", "argv": arguments}
+    row = {
+        "job": os.environ.get("SHIM_JOB", ""),
+        "kind": tool,
+        "env": "",
+        "argv": arguments,
+        "no_proxy": [os.environ.get(name, "") for name in ("no_proxy", "NO_PROXY")],
+    }
     with open(os.environ["SHIM_LOG"], "a", encoding="utf-8") as handle:
         handle.write(json.dumps(row) + "\n")
     if tool == "vllm":

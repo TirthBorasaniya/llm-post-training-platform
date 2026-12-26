@@ -4,15 +4,18 @@ import argparse
 import logging
 import os
 import signal
+import socket
 import subprocess
 import sys
 import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, BinaryIO
+from urllib.parse import urlsplit
 
 import httpx
 
+from llmplatform.common.loopback import exempt_loopback, http_client
 from llmplatform.serve.adapter_kernels import prepare_adapters
 from llmplatform.serve.engines import (
     DisaggregationSpec,
@@ -28,6 +31,12 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_READY_TIMEOUT_SECONDS = 1800.0
 POLL_INTERVAL_SECONDS = 3.0
+HEALTH_TIMEOUT_SECONDS = 5.0
+# a server that runs answers its health check long before this
+UNREACHABLE_AFTER_SECONDS = 45.0
+# written to the log when a server starts to accept requests: vLLM and SGLang, then llama.cpp
+STARTED_MESSAGES = (b"Application startup complete", b"server is listening")
+PROXY_VARIABLES = ("http_proxy", "https_proxy", "all_proxy", "no_proxy")
 TERMINATE_GRACE_SECONDS = 30.0
 PLACEHOLDER_BASE_URL = "{base_url}"
 PLACEHOLDER_OPENAI_URL = "{openai_url}"
@@ -41,6 +50,52 @@ class ServerStartError(RuntimeError):
     """Raised when a server exits early or never becomes healthy."""
 
 
+def health_problem(client: httpx.Client, url: str) -> tuple[str | None, bool]:
+    """
+    Ask for the health of a server once.
+
+    Returns
+    -------
+    problem : str or None
+        What went wrong, or ``None`` for a healthy server.
+    loading : bool
+        Whether the server answered that it is not ready yet, which SGLang and llama.cpp do.
+    """
+    try:
+        status = client.get(url).status_code
+    except httpx.TransportError as error:
+        return f"{type(error).__name__}: {error}", False
+    if status == httpx.codes.OK:
+        return None, False
+    return f"status {status}", status == httpx.codes.SERVICE_UNAVAILABLE
+
+
+def port_is_open(url: str) -> bool:
+    """Return whether something accepts connections at the address of ``url``, without HTTP."""
+    address = urlsplit(url)
+    try:
+        socket.create_connection((address.hostname, address.port), timeout=1.0).close()
+    except OSError:
+        return False
+    return True
+
+
+def log_says_started(path: Path, start: int) -> bool:
+    """Return whether the log of a server, read from ``start``, says that it accepts requests."""
+    with open(path, "rb") as handle:
+        handle.seek(start)
+        text = handle.read()
+    return any(message in text for message in STARTED_MESSAGES)
+
+
+def proxy_note() -> str:
+    """Name the proxy variables that are set; their values can hold a password."""
+    names = [
+        name for name in PROXY_VARIABLES if os.environ.get(name) or os.environ.get(name.upper())
+    ]
+    return f"proxy variables set: {', '.join(names) or 'none'}"
+
+
 def wait_for_health(
     url: str,
     timeout: float,
@@ -48,7 +103,8 @@ def wait_for_health(
     client: httpx.Client | None = None,
     sleep: Callable[[float], None] = time.sleep,
     clock: Callable[[], float] = time.monotonic,
-    interval: float = POLL_INTERVAL_SECONDS,
+    interval: float | None = None,
+    is_up: Callable[[], bool] | None = None,
 ) -> None:
     """
     Poll ``url`` until it answers 200.
@@ -61,19 +117,33 @@ def wait_for_health(
         Seconds to wait before giving up.
     process : Popen, optional
         Server process; its early exit aborts the wait immediately.
+    is_up : callable, optional
+        Tells whether the server runs, by a sign other than the health check. When it runs and the
+        check still fails for ``UNREACHABLE_AFTER_SECONDS``, requests do not reach it, and waiting
+        longer would not help. The default looks for an open port.
     """
-    http = client or httpx.Client(timeout=5.0)
+    http = client or http_client(timeout=HEALTH_TIMEOUT_SECONDS)
+    up = is_up or (lambda: port_is_open(url))
     deadline = clock() + timeout
+    up_since: float | None = None
+    problem: str | None = "no check was made"
     while clock() < deadline:
         if process is not None and process.poll() is not None:
             raise ServerStartError(f"server exited with status {process.returncode} before ready")
-        try:
-            if http.get(url).status_code == 200:
-                return
-        except httpx.TransportError:
-            pass
-        sleep(interval)
-    raise ServerStartError(f"server not healthy after {timeout:.0f} s at {url}")
+        problem, loading = health_problem(http, url)
+        if problem is None:
+            return
+        if loading or not up():
+            up_since = None
+        elif up_since is None:
+            up_since = clock()
+        elif clock() - up_since >= UNREACHABLE_AFTER_SECONDS:
+            raise ServerStartError(
+                f"server is up but unreachable: {url} gave {problem} for "
+                f"{clock() - up_since:.0f} s; {proxy_note()}"
+            )
+        sleep(POLL_INTERVAL_SECONDS if interval is None else interval)
+    raise ServerStartError(f"server not healthy after {timeout:.0f} s at {url}: {problem}")
 
 
 # ============= Process =============
@@ -99,11 +169,18 @@ class ManagedProcess:
         self._log_handle: BinaryIO | None = None
 
     def start(self) -> None:
-        """Launch the process in its own session and wait until it is healthy."""
+        """
+        Launch the process in its own session and wait until it is healthy.
+
+        This machine is added to the proxy exceptions first, for the server and for every program
+        that this process starts to send requests to it.
+        """
+        exempt_loopback()
         self.log_path.parent.mkdir(parents=True, exist_ok=True)
         logger.info("starting process", extra={"command": " ".join(self.command)})
         log_handle = open(self.log_path, "ab")  # noqa: SIM115 - closed in stop()
         self._log_handle = log_handle
+        log_start = log_handle.tell()
         self.process = subprocess.Popen(
             self.command,
             stdout=log_handle,
@@ -112,7 +189,14 @@ class ManagedProcess:
             start_new_session=True,
         )
         try:
-            wait_for_health(self.health_url, self.ready_timeout, self.process)
+            wait_for_health(
+                self.health_url,
+                self.ready_timeout,
+                self.process,
+                is_up=lambda: (
+                    port_is_open(self.health_url) or log_says_started(self.log_path, log_start)
+                ),
+            )
         except ServerStartError:
             self.stop()
             raise

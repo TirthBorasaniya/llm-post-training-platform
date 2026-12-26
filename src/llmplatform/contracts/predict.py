@@ -12,6 +12,7 @@ from typing import Any
 import httpx
 
 from llmplatform.common.io import iter_jsonl
+from llmplatform.common.loopback import http_client
 from llmplatform.contracts.answers import locate, parse_answer, window_prompt
 from llmplatform.contracts.source import Contract, Span
 from llmplatform.contracts.windows import Window, merge_spans
@@ -113,7 +114,7 @@ def server_answerer(
     client: httpx.Client | None = None,
 ) -> Answerer:
     """Return an answerer that queries an OpenAI-compatible chat server in parallel."""
-    http = client or httpx.Client(timeout=REQUEST_TIMEOUT_SECONDS)
+    http = client or http_client(timeout=REQUEST_TIMEOUT_SECONDS)
     url = f"{base_url.rstrip('/')}/chat/completions"
 
     def one(prompt: str) -> dict[str, Any]:

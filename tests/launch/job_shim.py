@@ -40,6 +40,7 @@ def record(kind: str, environment: str, command: list[str]) -> None:
         "kind": kind,
         "env": environment,
         "argv": command,
+        "no_proxy": [os.environ.get(name, "") for name in ("no_proxy", "NO_PROXY")],
     }
     with open(os.environ["SHIM_LOG"], "a", encoding="utf-8") as handle:
         handle.write(json.dumps(row) + "\n")

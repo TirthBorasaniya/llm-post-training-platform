@@ -157,3 +157,19 @@ def test_server_commands_use_declared_flags(
     declared = server_flags(engine, engine_source)
     for command in commands:
         assert used_flags(command) <= declared, command
+
+
+def test_every_job_reaches_its_servers_around_a_proxy(job_runs: dict[str, JobRun]) -> None:
+    """The jobs run with a proxy set and no exception, and start programs that send requests."""
+    calls = [
+        call
+        for run in job_runs.values()
+        for call in run.calls
+        # the submission reads the compute config before a job body runs
+        if call["env"] != "none" and call["argv"][:2] != ["-m", "llmplatform.common.compute"]
+    ]
+    clients = {"vllm", "sglang.benchmark.serving", "lm_eval"}
+    assert clients <= {call["kind"] for call in calls}
+    for call in calls:
+        for value in call["no_proxy"]:
+            assert {"127.0.0.1", "localhost", "::1"} <= set(value.split(",")), call

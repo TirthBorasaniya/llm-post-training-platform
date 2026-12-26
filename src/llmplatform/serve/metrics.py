@@ -5,6 +5,8 @@ from collections.abc import Iterable
 
 import httpx
 
+from llmplatform.common.loopback import http_client
+
 # ============= Constants =============
 
 SAMPLE_PATTERN = re.compile(
@@ -73,7 +75,7 @@ def metric_names(metric_dict: dict[str, list[Sample]], prefix: str) -> list[str]
 
 def scrape(url: str, client: httpx.Client | None = None) -> dict[str, list[Sample]]:
     """Fetch and parse a metrics endpoint."""
-    http = client or httpx.Client(timeout=SCRAPE_TIMEOUT_SECONDS)
+    http = client or http_client(timeout=SCRAPE_TIMEOUT_SECONDS)
     response = http.get(url)
     response.raise_for_status()
     return parse_prometheus_text(response.text)
