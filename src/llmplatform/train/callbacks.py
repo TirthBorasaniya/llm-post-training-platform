@@ -7,9 +7,10 @@ from typing import Any
 
 from transformers import TrainerCallback
 
+from llmplatform.common.hardware import BYTES_PER_GIB
+
 # ============= Constants =============
 
-BYTES_PER_GIB = 1 << 30
 STEP_METRICS_FILENAME = "step_metrics.jsonl"
 
 

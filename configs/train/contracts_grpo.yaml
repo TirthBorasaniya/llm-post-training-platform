@@ -20,8 +20,9 @@ optim:
   warmup_ratio: 0.05
   num_train_epochs: 1
   max_steps: -1
-  # batch sizes count completions: 8 prompts with 8 completions each per optimizer step; two at a
-  # time leave room for the generation engine on a 16 GB GPU and give the same update as eight
+  # batch sizes count completions: 8 prompts with 8 completions each per optimizer step. Two at a
+  # time fit next to the generation engine on a 16 GB GPU; the job raises this to what the GPU has
+  # room for, with fewer accumulation steps and the same update
   per_device_train_batch_size: 2
   gradient_accumulation_steps: 32
   weight_decay: 0.0

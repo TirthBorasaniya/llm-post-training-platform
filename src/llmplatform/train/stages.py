@@ -23,6 +23,7 @@ from llmplatform.train.config import (
     TrainConfig,
     require_start_model,
 )
+from llmplatform.train.micro_batch import recorded_config
 from llmplatform.train.qlora import build_lora_config, load_base_model, load_tokenizer
 
 logger = logging.getLogger(__name__)
@@ -233,6 +234,8 @@ def run_stage(
         logger.info("stage already complete", extra={"output_dir": str(paths.output_dir)})
         return adapter_dir
     require_start_model(paths)
+    if config.grpo is not None:
+        config = recorded_config(config, paths)
     start = {"path": paths.model_path, "revision": paths.model_revision}
     logger.info("starting model", extra=start)
     if config.tracking.enabled and not o_cpu:

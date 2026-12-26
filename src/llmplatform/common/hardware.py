@@ -11,6 +11,7 @@ from pydantic import BaseModel
 
 NVIDIA_SMI_QUERY = ["--query-gpu=name,driver_version,memory.total", "--format=csv,noheader,nounits"]
 NO_GPU_LABEL = "none"
+BYTES_PER_GIB = 1 << 30
 SMI_TIMEOUT_SECONDS = 20
 
 

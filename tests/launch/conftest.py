@@ -115,6 +115,13 @@ JOB_CASES = [
         backend="slurm",
     ),
     JobCase("contracts-grpo", "contracts_train", 1, ("--stage", "contracts_grpo")),
+    JobCase(
+        "contracts-grpo-no-trial",
+        "contracts_train",
+        1,
+        ("--stage", "contracts_grpo"),
+        failing="train.py micro-batch",
+    ),
     JobCase("contracts-predict", "contracts_predict", 1, ("--run", "contracts_sft")),
     JobCase(
         "contracts-predict-test",

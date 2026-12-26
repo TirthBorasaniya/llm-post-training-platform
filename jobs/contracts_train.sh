@@ -28,6 +28,11 @@ ARGS=(--config "configs/train/$STAGE.yaml" --output-dir "$CKPT_ROOT/${RUN:-$STAG
 
 log_hardware
 log "training environment: $ENV_NAME"
+if [ "$STAGE" = contracts_grpo ]; then
+  # the configured micro-batch works on every GPU, only slower, so training goes on without a trial
+  run_in_env "$ENV_NAME" python scripts/train.py micro-batch "${ARGS[@]}" ||
+    log "the micro-batch trial failed; training with the configured micro-batch"
+fi
 if [ "$NUM_GPUS" -gt 1 ]; then
   run_in_env "$ENV_NAME" accelerate launch --multi_gpu --num_processes "$NUM_GPUS" \
     scripts/train.py fit "${ARGS[@]}" ${FIT[@]+"${FIT[@]}"}

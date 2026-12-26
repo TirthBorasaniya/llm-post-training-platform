@@ -44,6 +44,19 @@ def test_check_job_runs_every_path_with_valid_settings(
     assert all("--no-resume" in arguments for _, arguments in calls)
 
 
+@pytest.mark.parametrize("name", ["contracts-grpo", "contracts-grpo-no-trial"])
+def test_grpo_tries_micro_batches_first_and_trains_in_any_case(
+    job_runs: dict[str, JobRun], name: str
+) -> None:
+    commands = [argv[1:] for argv in job_runs[name].commands("python") if "--config" in argv]
+    assert [argv[0] for argv in commands] == ["micro-batch", "fit", "merge"]
+    # the choice belongs to these settings and this folder
+    assert commands[0][1:] == commands[1][1:]
+    # SFT has no engine to share the GPU with
+    sft = job_runs["contracts-sft"].commands("python")
+    assert not [argv for argv in sft if "micro-batch" in argv]
+
+
 def outputs(run: JobRun) -> list[str]:
     """Return the output folder of every training call, below the checkpoints."""
     return [

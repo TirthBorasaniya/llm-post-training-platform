@@ -10,6 +10,7 @@ from llmplatform.common.io import read_json
 from llmplatform.common.paths import repo_root
 from llmplatform.contracts.guard import guard_report
 from llmplatform.train.config import TrainConfig, load_train_config
+from llmplatform.train.micro_batch import read_record
 from llmplatform.train.scaling import DISCARD_STEPS, compute_point, read_step_metrics
 
 # ============= Constants =============
@@ -89,6 +90,7 @@ def speed_report(
         }
         if config.grpo is not None:
             runs[name]["guard"] = guard_report(folders[name], config.grpo.probe)
+            runs[name]["micro_batch"] = read_record(folders[name])
     return {
         "gpus": gpus,
         "training": runs,
@@ -104,6 +106,23 @@ def limit_hours(time_limit: str) -> float:
     days, _, clock = time_limit.rpartition("-")
     hours, minutes, seconds = map(int, clock.split(":"))
     return int(days or 0) * 24 + hours + minutes / 60 + seconds / SECONDS_PER_HOUR
+
+
+def micro_batch_note(record: Mapping[str, Any] | None) -> str:
+    """Describe the trial that chose the micro-batch."""
+    if record is None:
+        return "no micro-batch trial finished, so the configured size was used"
+    chosen, sizes = record["micro_batch"], record["peak_gib"]
+    text = f"micro-batch {chosen}, peak {sizes[str(chosen)]:.1f} of {record['budget_gib']:.1f} GiB"
+    if "seconds" not in record:
+        return text
+    tried = max(map(int, sizes))
+    return (
+        f"{text}; size {tried} takes {record['seconds']:.1f} s per step for forward and backward, "
+        f"size {record['configured']} {record['configured_seconds']:.1f} s, and the gradient "
+        f"differs by {record['size_difference']:.2%} ({record['order_difference']:.2%} from the "
+        "order alone)"
+    )
 
 
 def run_plan(
@@ -132,6 +151,8 @@ def run_plan(
             reasons.append(f"{name}: a loss or gradient is not a number")
         elif "grpo" not in name and run["last_loss"] >= run["first_loss"]:
             reasons.append(f"{name}: the loss did not fall")
+        if "micro_batch" in run:
+            notes.append(f"{name}: {micro_batch_note(run['micro_batch'])}")
         if guard := run.get("guard"):
             first, last = guard["first"], guard["last"]
             notes.append(

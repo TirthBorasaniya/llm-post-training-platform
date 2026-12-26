@@ -965,6 +965,21 @@ def test_run_plan_tells_a_collapse_from_a_start_that_is_too_weak(tmp_path: Path)
     assert not stop and "would refuse this start" in text
 
 
+def test_run_plan_shows_the_micro_batch_trial(tmp_path: Path) -> None:
+    from llmplatform.contracts.speed import run_plan
+
+    write_check(tmp_path, [2.0, 1.0], [1.0, 0.5])
+    text, _ = run_plan(check_report(tmp_path)["training"], 80.0, "07:55:00")
+    assert "contracts_grpo: no micro-batch trial finished" in text
+    record = {"micro_batch": 64, "configured": 2, "budget_gib": 72.0, "seconds": 8.0}
+    record |= {"peak_gib": {"2": 6.0, "64": 50.0}, "configured_seconds": 21.0}
+    record |= {"size_difference": 0.012, "order_difference": 0.011}
+    (tmp_path / "contracts_grpo/micro_batch.json").write_text(json.dumps(record))
+    text, _ = run_plan(check_report(tmp_path)["training"], 80.0, "07:55:00")
+    assert "micro-batch 64, peak 50.0 of 72.0 GiB" in text
+    assert "8.0 s per step" in text and "size 2 21.0 s" in text and "1.20% (1.10%" in text
+
+
 @pytest.mark.parametrize(("same", "stops"), [(0.9, False), (0.1, True)])
 def test_run_plan_stops_when_the_engine_has_other_weights(
     tmp_path: Path, same: float, stops: bool
