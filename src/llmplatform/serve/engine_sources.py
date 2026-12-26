@@ -35,13 +35,17 @@ TIMEOUT_SECONDS = 300.0
 
 
 def pinned_version(root: Path, name: str) -> str:
-    """Return the version of ``name`` pinned in its requirement source."""
+    """
+    Return the version of ``name`` pinned in its requirement source.
+
+    A build such as ``+cu129`` is left out, because all builds of a version have the same source.
+    """
     source = PACKAGES[name][0]
     pattern = re.compile(rf"^{re.escape(name)}(?:\[[^\]]*\])?==(\S+)$", re.MULTILINE)
     match = pattern.search((root / source).read_text(encoding="utf-8"))
     if match is None:
         raise ValueError(f"{name} is not pinned in {source}")
-    return match.group(1)
+    return match.group(1).partition("+")[0]
 
 
 # ============= Unpacking =============

@@ -88,9 +88,13 @@ def server_flags(engine: str, source: Callable[[str], Path]) -> set[str]:
     """Return the flags the pinned server of an engine declares."""
     if engine == "vllm":
         base = source("vllm")
-        flags = declared_flags(
-            [base / "engine/arg_utils.py", base / "entrypoints/common/cli_args.py"]
+        # the file with the options of the API server moves between versions
+        (frontend,) = (
+            path
+            for path in (base / "entrypoints").rglob("cli_args.py")
+            if "class BaseFrontendArgs" in path.read_text(encoding="utf-8")
         )
+        flags = declared_flags([base / "engine/arg_utils.py", frontend])
         # vLLM pairs every --enable-x option with --disable-x
         return flags | {flag.replace("--enable-", "--disable-", 1) for flag in flags}
     base = source("sglang") / "srt"

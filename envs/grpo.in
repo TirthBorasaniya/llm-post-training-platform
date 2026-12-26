@@ -1,4 +1,9 @@
 # GRPO with vLLM generation in the training process; TRL 1.17 supports vLLM up to 0.32
+# builds for CUDA 12, which also run on drivers older than 580; vLLM has none after 0.32.0
+--find-links https://download.pytorch.org/whl/cu129/torch/
+--find-links https://download.pytorch.org/whl/cu129/torchaudio/
+--find-links https://download.pytorch.org/whl/cu129/torchvision/
+--find-links https://wheels.vllm.ai/0.32.0/cu129/vllm/
 accelerate==1.15.0
 datasets==5.1.0
 httpx==0.28.1
@@ -7,5 +12,8 @@ peft==0.21.2
 pydantic==2.14.2
 pydantic-settings==2.16.2
 pyyaml==6.0.3
+torch==2.13.0+cu129
+torchaudio==2.11.0+cu129
+torchvision==0.28.0+cu129
 trl==1.17.1
-vllm==0.32.0
+vllm==0.32.0+cu129
