@@ -980,6 +980,35 @@ def test_run_plan_shows_the_micro_batch_trial(tmp_path: Path) -> None:
     assert "8.0 s per step" in text and "size 2 21.0 s" in text and "1.20% (1.10%" in text
 
 
+def test_run_plan_lists_the_parts_of_a_step_by_size(tmp_path: Path) -> None:
+    from llmplatform.contracts.speed import run_plan
+
+    write_check(tmp_path, [2.0, 1.0], [1.0, 0.5])
+    rows = [
+        {"step": step, "seconds": 14.0, "parts": {"generation": 4.0, "backward": 9.0}}
+        for step in range(1, 61)
+    ]
+    path = tmp_path / "contracts_grpo/step_profile.jsonl"
+    path.write_text("\n".join(map(json.dumps, rows)))
+    text, _ = run_plan(check_report(tmp_path)["training"], 80.0, "07:55:00")
+    assert "a step takes 14.0 s: backward 9.0, generation 4.0, other 1.0" in text
+
+
+def test_run_plan_names_the_length_of_the_answers(tmp_path: Path) -> None:
+    """A model that answers "none" to everything makes GRPO look faster than it will be."""
+    from llmplatform.contracts.speed import run_plan
+
+    write_check(tmp_path, [2.0, 1.0], [1.0, 0.5])
+    assert check_report(tmp_path)["training"]["contracts_grpo"]["answer_tokens"] is None
+    path = tmp_path / "contracts_grpo/checkpoint-60/trainer_state.json"
+    state = json.loads(path.read_text())
+    state["log_history"][0]["completions/mean_length"] = 40.0
+    state["log_history"][1]["completions/mean_length"] = 44.0
+    path.write_text(json.dumps(state))
+    text, _ = run_plan(check_report(tmp_path)["training"], 80.0, "07:55:00")
+    assert "answers have 42 tokens" in text
+
+
 @pytest.mark.parametrize(("same", "stops"), [(0.9, False), (0.1, True)])
 def test_run_plan_stops_when_the_engine_has_other_weights(
     tmp_path: Path, same: float, stops: bool

@@ -3,6 +3,7 @@
 import platform
 import shutil
 import subprocess
+import time
 from importlib import metadata
 
 from pydantic import BaseModel
@@ -31,6 +32,18 @@ class HardwareRecord(BaseModel):
     cuda: str | None = None
     gpu_memory_gb: float | None = None
     cpu: str = ""
+
+
+# ============= Timing =============
+
+
+def gpu_time() -> float:
+    """Return the time once the GPU has finished the work it was given, for timing its parts."""
+    import torch
+
+    if torch.cuda.is_available():
+        torch.cuda.synchronize()
+    return time.perf_counter()
 
 
 # ============= Detection =============

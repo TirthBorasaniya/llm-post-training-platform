@@ -1,12 +1,11 @@
 """Find the GRPO micro-batch that fits the GPU, and show that it gives the same update."""
 
 import logging
-import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
-from llmplatform.common.hardware import BYTES_PER_GIB
+from llmplatform.common.hardware import BYTES_PER_GIB, gpu_time
 from llmplatform.common.hashing import sha256_file, sha256_json
 from llmplatform.common.io import read_json, write_json
 from llmplatform.train.config import StagePaths, TrainConfig
@@ -152,10 +151,10 @@ class Trial:
         self.model.train()
         self.model.zero_grad()
         torch.manual_seed(seed)
-        started = _now()
+        started = gpu_time()
         for _ in range(steps or count):
             trainer.training_step(self.model, self.rows, None)
-        seconds = _now() - started
+        seconds = gpu_time() - started
         trainer._metrics["train"].clear()
         return seconds
 
@@ -174,14 +173,6 @@ class Trial:
 
 def _length_reward(completions: Sequence[Any], **_: Any) -> list[float]:
     return [len(str(completion)) % 7 / 6 for completion in completions]
-
-
-def _now() -> float:
-    import torch
-
-    if torch.cuda.is_available():
-        torch.cuda.synchronize()
-    return time.perf_counter()
 
 
 def difference(first: Any, second: Any) -> float:

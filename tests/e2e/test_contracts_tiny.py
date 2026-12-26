@@ -22,6 +22,7 @@ from llmplatform.smoke.contracts import (
     score_small,
     train_stage,
 )
+from llmplatform.train.step_profile import PROFILE_FILENAME
 from tests.e2e import engine_stub
 
 pytestmark = pytest.mark.slow
@@ -66,8 +67,12 @@ def test_shared_window_format_trains(data: SmallData) -> None:
     assert (merged / "model.safetensors").is_file()
 
 
-def test_grpo_trains_and_reports_both_kinds_of_case(data: SmallData, sft: Path) -> None:
-    merged = train_stage(data, "contracts_grpo", sft, GRPO_OVERRIDES)
+@pytest.fixture(scope="module")
+def grpo(data: SmallData, sft: Path) -> Path:
+    return train_stage(data, "contracts_grpo", sft, GRPO_OVERRIDES)
+
+
+def test_grpo_trains_and_reports_both_kinds_of_case(data: SmallData, grpo: Path) -> None:
     output = data.root / "checkpoints/contracts_grpo"
     assert [row["step"] for row in read_jsonl(output / PROBE_FILENAME)] == [
         0,
@@ -80,7 +85,7 @@ def test_grpo_trains_and_reports_both_kinds_of_case(data: SmallData, sft: Path) 
             assert f"extraction/{kind}_{name}" in logged
     ledger = json.loads((output / "ledger.json").read_text())
     assert len(ledger["segments"]) == 1
-    assert evaluate(data, merged, "grpo")["overall"]["questions"] == 40
+    assert evaluate(data, grpo, "grpo")["overall"]["questions"] == 40
 
 
 def test_a_collapse_to_none_is_stopped(data: SmallData, sft: Path) -> None:
@@ -185,3 +190,21 @@ def test_the_engine_gets_every_weight_once_per_step(
     # Qwen 2.5 ships a repetition penalty, which works against quoting
     assert all(call["repetition_penalty"] == 1.0 for call in generations)
     assert {(call["prompts"], call["max_tokens"]) for call in greedy} == {(20, 24)}
+
+
+@pytest.mark.parametrize("name", ["engine", "contracts_grpo"])
+def test_every_step_is_split_into_its_parts(
+    data: SmallData, grpo: Path, engine_run: tuple[Path, list[dict]], name: str
+) -> None:
+    rows = read_jsonl(data.root / "checkpoints" / name / PROFILE_FILENAME)
+    assert [row["step"] for row in rows] == list(range(1, GRPO_STEPS + 1))
+    expected = {"batching", "generation", "rewards", "forward", "backward", "optimizer"}
+    if name == "engine":
+        # the trainer scores the samples of an engine again; a probe at an even step has sent
+        # the weights that the next step needs
+        expected |= {"scoring"}
+        assert ["sending weights" in row["parts"] for row in rows] == [False, True] * 3
+    for row in rows:
+        assert set(row["parts"]) - {"sending weights"} == expected
+        assert all(value >= 0 for value in row["parts"].values())
+        assert 0.5 * row["seconds"] < sum(row["parts"].values()) <= row["seconds"]

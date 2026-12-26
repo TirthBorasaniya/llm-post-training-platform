@@ -15,7 +15,7 @@ from llmplatform.common.io import read_jsonl
 from llmplatform.contracts.probe import ProbeCallback
 from llmplatform.contracts.reward import make_reward
 from llmplatform.distill.accounting import LEDGER_FILENAME, GpuLedger, LedgerCallback
-from llmplatform.train.callbacks import StepMetricsCallback
+from llmplatform.train.callbacks import StepMetricsCallback, StepProfileCallback
 from llmplatform.train.config import (
     PREFERENCE_STAGES,
     GrpoSection,
@@ -250,7 +250,7 @@ def run_stage(
     ledger = GpuLedger(paths.output_dir / LEDGER_FILENAME)
     callbacks: list[Any] = [StepMetricsCallback(paths.output_dir), LedgerCallback(ledger)]
     extra: dict[str, Any] = {}
-    probe = None
+    probe = profile = None
     if config.grpo is not None:
         probe = ProbeCallback(
             read_jsonl(paths.data_path.with_name(config.grpo.probe.file)),
@@ -261,7 +261,9 @@ def run_stage(
         )
         # a resumed job of a refused run stops here, before it loads the generation engine
         probe.require_start()
-        callbacks.append(probe)
+        # the profile ends a step before the probe starts
+        profile = StepProfileCallback(paths.output_dir)
+        callbacks += [profile, probe]
         extra["reward_funcs"] = [
             make_reward(config.grpo.present_weight, config.grpo.num_generations)
         ]
@@ -274,8 +276,10 @@ def run_stage(
         callbacks=callbacks,
         **extra,
     )
-    if probe is not None and args.use_vllm:
-        probe.use_engine(trainer)
+    if probe is not None and profile is not None:
+        if args.use_vllm:
+            probe.use_engine(trainer)
+        profile.attach(trainer)
     resume = latest_checkpoint(paths.output_dir) if o_resume else None
     if resume is not None:
         logger.info("resuming", extra={"checkpoint": str(resume)})

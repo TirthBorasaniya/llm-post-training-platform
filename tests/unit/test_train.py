@@ -284,3 +284,52 @@ def test_accelerate_config_is_zero2(root: Path) -> None:
     assert data["distributed_type"] == "DEEPSPEED"
     assert data["deepspeed_config"]["zero_stage"] == 2
     assert data["mixed_precision"] == "bf16"
+
+
+# ============= Step profile =============
+
+
+def test_time_inside_an_inner_part_counts_only_there() -> None:
+    from llmplatform.train.step_profile import PartClock
+
+    clock = PartClock(iter([0.0, 1.0, 4.0, 5.0, 7.0, 10.0]).__next__)
+    # from 0 to 10, from 1 to 7, and from 4 to 5
+    with clock.part("step"), clock.part("generation"), clock.part("sending weights"):
+        pass
+    assert clock.seconds == {"sending weights": 1.0, "generation": 5.0, "step": 4.0}
+
+
+def test_a_timed_method_keeps_its_result_and_its_errors() -> None:
+    from llmplatform.train.step_profile import PartClock
+
+    class Worker:
+        def work(self, value: int) -> int:
+            if value < 0:
+                raise ValueError("negative")
+            return 2 * value
+
+    clock, worker = PartClock(iter(range(100)).__next__), Worker()
+    clock.wrap(worker, "work", lambda: "work")
+    assert worker.work(4) == 8
+    with pytest.raises(ValueError, match="negative"):
+        worker.work(-1)
+    assert clock.seconds == {"work": 2.0} and clock._inner == []
+
+
+def test_profile_averages_the_steps_after_the_warm_up(tmp_path: Path) -> None:
+    from llmplatform.train.step_profile import PROFILE_FILENAME, read_profile
+
+    assert read_profile(tmp_path, 10) is None
+    rows = [{"step": 10, "seconds": 90.0, "parts": {"backward": 80.0}}]
+    # weights are not sent in a step after a probe, which has sent them already
+    rows += [{"step": 11, "seconds": 9.0, "parts": {"backward": 5.0, "sending weights": 2.0}}]
+    # a run that was killed and started again
+    rows += [{"step": 12, "seconds": 50.0, "parts": {"backward": 50.0}}]
+    rows += [{"step": 12, "seconds": 7.0, "parts": {"backward": 5.0}}]
+    (tmp_path / PROFILE_FILENAME).write_text("\n".join(map(json.dumps, rows)))
+    assert read_profile(tmp_path, 10) == {
+        "step": 8.0,
+        "backward": 5.0,
+        "sending weights": 1.0,
+        "other": 2.0,
+    }

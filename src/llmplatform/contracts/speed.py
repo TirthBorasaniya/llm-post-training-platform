@@ -12,6 +12,7 @@ from llmplatform.contracts.guard import guard_report
 from llmplatform.train.config import TrainConfig, load_train_config
 from llmplatform.train.micro_batch import read_record
 from llmplatform.train.scaling import DISCARD_STEPS, compute_point, read_step_metrics
+from llmplatform.train.step_profile import read_profile
 
 # ============= Constants =============
 
@@ -22,6 +23,7 @@ RUNS = {
     "contracts_grpo": ("contracts_grpo", "contracts_grpo.jsonl"),
 }
 SECONDS_PER_HOUR = 3600.0
+LENGTH_KEY = "completions/mean_length"
 # a full run is given this much more time than its projection
 TIME_MARGIN = 1.25
 LARGEST_MEMORY_SHARE = 0.9
@@ -43,16 +45,27 @@ def optimizer_steps(config: TrainConfig, rows: int, gpus: int) -> int:
     return math.ceil(math.ceil(samples / batch) * optim.num_train_epochs)
 
 
+def read_log(output: Path) -> list[dict[str, Any]]:
+    """Return the values the trainer logged up to the newest checkpoint."""
+    checkpoint = latest_checkpoint(output)
+    if checkpoint is None:
+        raise ValueError(f"{output} has no checkpoint")
+    return list(read_json(checkpoint / STATE_FILENAME)["log_history"])
+
+
+def answer_tokens(output: Path) -> float | None:
+    """Return the mean length of the answers sampled by a GRPO run, which its speed depends on."""
+    lengths = [row[LENGTH_KEY] for row in read_log(output) if LENGTH_KEY in row]
+    return sum(lengths) / len(lengths) if lengths else None
+
+
 def training_health(output: Path) -> dict[str, Any]:
     """
     Return the first and last logged loss and whether all values were finite.
 
     The trainer replaces a loss that is not a number in its log, so the gradient norm is read too.
     """
-    checkpoint = latest_checkpoint(output)
-    if checkpoint is None:
-        raise ValueError(f"{output} has no checkpoint")
-    history = read_json(checkpoint / STATE_FILENAME)["log_history"]
+    history = read_log(output)
     losses = [float(row["loss"]) for row in history if "loss" in row]
     norms = [float(row["grad_norm"]) for row in history if row.get("grad_norm") is not None]
     finite = bool(losses) and all(map(math.isfinite, [*losses, *norms]))
@@ -91,6 +104,8 @@ def speed_report(
         if config.grpo is not None:
             runs[name]["guard"] = guard_report(folders[name], config.grpo.probe)
             runs[name]["micro_batch"] = read_record(folders[name])
+            runs[name]["step_seconds"] = read_profile(folders[name], DISCARD_STEPS)
+            runs[name]["answer_tokens"] = answer_tokens(folders[name])
     return {
         "gpus": gpus,
         "training": runs,
@@ -153,6 +168,15 @@ def run_plan(
             reasons.append(f"{name}: the loss did not fall")
         if "micro_batch" in run:
             notes.append(f"{name}: {micro_batch_note(run['micro_batch'])}")
+        if parts := run.get("step_seconds"):
+            largest = sorted(((value, part) for part, value in parts.items()), reverse=True)
+            shares = [f"{part} {value:.1f}" for value, part in largest if part != "step"]
+            notes.append(f"{name}: a step takes {parts['step']:.1f} s: {', '.join(shares)}")
+        if run.get("answer_tokens"):
+            notes.append(
+                f"{name}: its answers have {run['answer_tokens']:.0f} tokens on average; "
+                "a full run with longer ones is slower"
+            )
         if guard := run.get("guard"):
             first, last = guard["first"], guard["last"]
             notes.append(
