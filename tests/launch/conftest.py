@@ -119,6 +119,7 @@ JOB_CASES = [
     ),
     JobCase("contracts-checkpoints", "contracts_checkpoints", 1, ("--run", "contracts_sft")),
     JobCase("contracts-load", "contracts_load", 1, ("--release", "v1", "--next", "v2")),
+    JobCase("contracts-test", "contracts_test", 1, ("--release", "v2"), backend="slurm"),
 ]
 FAILURE_CASES = [
     JobCase("quantize-helper-fails", "quantize", quantization="awq", failing="list gpu-models"),
@@ -220,8 +221,9 @@ def write_trained_run(platform: Path) -> None:
         release |= {"confidence": confidence, "split_sha256": "s", "adapter_files": {}}
         release |= {"large_model": "large", "large_settings_sha256": "s"}
         folder = platform / "releases" / name
-        folder.mkdir(parents=True)
+        (folder / "adapter").mkdir(parents=True)
         (folder / "release.json").write_text(json.dumps(release))
+        (folder / "adapter/adapter_config.json").write_text(json.dumps({"r": rank}))
 
 
 def run_case(base: Path, case: JobCase) -> JobRun:

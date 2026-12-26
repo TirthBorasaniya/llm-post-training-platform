@@ -1,5 +1,6 @@
 """Checkpoints of a tiny trained model are served as adapters, scored, and released on a CPU."""
 
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -7,14 +8,19 @@ from typing import Any
 import httpx
 import pytest
 
-from llmplatform.common.hashing import sha256_file
+from llmplatform.common.hashing import sha256_file, sha256_text
 from llmplatform.common.io import read_json, read_jsonl, write_json, write_jsonl
 from llmplatform.common.render import render_block
 from llmplatform.contracts import cli as contracts_cli
 from llmplatform.contracts import predict, release_cli
 from llmplatform.contracts.adapters import lineage, root_model, served_adapter
 from llmplatform.contracts.answers import format_answer
-from llmplatform.contracts.checkpoints import checkpoints_of, score_checkpoints
+from llmplatform.contracts.checkpoints import (
+    check_answers,
+    checkpoints_of,
+    score_checkpoints,
+    tie_answers,
+)
 from llmplatform.contracts.cli import ledger_path, predictions_path
 from llmplatform.contracts.confidence import ConfidenceModel
 from llmplatform.contracts.handoff import SmallCost
@@ -22,11 +28,14 @@ from llmplatform.contracts.large_model import load_large_model_config
 from llmplatform.contracts.predict import hf_answerer, questions_of, server_answerer
 from llmplatform.contracts.release_config import load_release_config
 from llmplatform.contracts.releases import Evidence, ReleaseStore, build_release
+from llmplatform.contracts.source import Corpus
+from llmplatform.contracts.split import Split, SplitRow
 from llmplatform.smoke.contracts import (
     GRPO_OVERRIDES,
     QUESTIONS,
     SFT_OVERRIDES,
     SmallData,
+    evaluate,
     evaluation_set,
     prepare,
     train_stage,
@@ -322,6 +331,101 @@ def test_load_test_switches_and_rolls_back_between_trained_versions(
     assert switch["same_answers_after_rollback"] == 1.0
     assert store.current() is None  # the release in use was not touched
     assert "Contracts per minute" in render_block("contracts_load", commands)
+
+
+def large_rows(data: SmallData) -> list[dict[str, Any]]:
+    """Return the answers of a large model that finds every clause."""
+    return [
+        {"title": item.title, "window": 0, "start": 0, "end": len(item.text), "clause": name}
+        | {"answer": format_answer([item.text[a:b] for a, b in spans])}
+        for item in data.validation
+        for name, spans in item.clauses.items()
+    ]
+
+
+def test_sealed_test_scores_the_release_with_its_adapter_and_hand_off(
+    commands: Path, data: SmallData, sft: Path, monkeypatch: pytest.MonkeyPatch, root: Path
+) -> None:
+    monkeypatch.setenv("RELEASE_ROOT", str(commands.parent / "releases"))
+    rows = tuple(
+        SplitRow(item.title, sha256_text(item.text), "test", i, "synthetic")
+        for i, item in enumerate(data.validation)
+    )
+    corpus = Corpus(data.validation, QUESTIONS, frozenset())
+    monkeypatch.setattr(release_cli, "_load", lambda: (data.config, corpus, Split("x", rows)))
+    monkeypatch.setattr(
+        release_cli, "_cut", lambda split, tokenizer: replace(split, windows=data.windows)
+    )
+    split_sha256 = sha256_file(root / data.config.split.file)
+    store, adapter = ReleaseStore(commands.parent / "releases"), sft / "checkpoint-150"
+
+    def build(name: str, threshold: float, released: str) -> None:
+        proof = Evidence(
+            f"system-{name}",
+            sha256_file(adapter / "adapter_model.safetensors"),
+            {"candidate_sha256": "a", "released": released, "split_sha256": split_sha256}
+            | {"verdict": "pass", "to_accept": []},
+            {"answers_sha256": "a", "split_sha256": split_sha256}
+            | {"confidence": ConfidenceModel.constant(0.7).to_dict()}
+            | {"chosen": {"threshold": threshold}}
+            | {"large_model": "large", "large_settings_sha256": "settings"},
+        )
+        build_release(store, name, adapter, proof, split_sha256)
+
+    def run(command: str, name: str) -> int:
+        url = ["--base-url", URL] if command == "test-answers" else []
+        return release_cli.main([command, "--release", name, *url])
+
+    serve_locally(monkeypatch, TinyServer(data.base, ANSWER_TOKENS, {"v1": adapter, "v2": adapter}))
+    build("v1", 0.0, "base_1_5b")
+    with pytest.raises(SystemExit, match="not in use"):
+        run("test-answers", "v1")
+    store.activate("v1")
+    with pytest.raises(SystemExit, match="answer the test questions first"):
+        run("test", "v1")
+    assert run("test-answers", "v1") == 0 and run("test", "v1") == 0
+    result = read_json(commands / "contracts/test/v1-release.json")
+    alone = result["metrics"]
+    expected = evaluate(data, sft / "merged", "sealed")["overall"]
+    assert alone["overall"]["f1"] == expected["f1"] and alone["split"] == "test"
+    assert alone["handoff"]["share"] == 0.0
+    # the record names the machine that answered, not the one that scored
+    assert result["environment"]["hardware"]["provider_label"] == "unspecified"
+    for command in ("test-answers", "test"):
+        with pytest.raises(SystemExit, match="already opened"):
+            run(command, "v1")
+
+    # every answer has a confidence of 0.7, so this release hands off all of them
+    build("v2", 0.8, "system-v1")
+    store.activate("v2")
+    assert run("test-answers", "v2") == 0
+    folder = predictions_path(commands.parent / "data", "large", "test").parent
+    with pytest.raises(SystemExit, match="does not exist"):
+        run("test", "v2")
+    write_jsonl(folder / "large.jsonl", large_rows(data))
+    write_json(folder / "large.settings.json", {"sha256": "changed"})
+    with pytest.raises(SystemExit, match="other settings"):
+        run("test", "v2")
+    assert not (commands / "contracts/test/v2-release.json").exists()
+    write_json(folder / "large.settings.json", {"sha256": "settings"})
+    assert run("test", "v2") == 0
+    handed = read_json(commands / "contracts/test/v2-release.json")["metrics"]
+    assert handed["overall"]["f1"]["value"] == 1.0 and handed["handoff"]["share"] == 1.0
+    assert handed["handoff"]["small_only"]["f1"] == expected["f1"]
+    assert contracts_cli.main(["summary", "--split", "test"]) == 0
+    table = render_block("contracts_test", commands)
+    assert "| v2-release | 1.000" in table and "100.0% of the window questions go to large" in table
+
+
+def test_sealed_test_refuses_answers_of_another_adapter(
+    commands: Path, data: SmallData, sft: Path, tmp_path: Path
+) -> None:
+    output = tmp_path / "v1.jsonl"
+    tie_answers(output, sft / "checkpoint-150")
+    write_jsonl(output, [])
+    with pytest.raises(RuntimeError, match="another adapter"):
+        check_answers(output, sft / "checkpoint-50")
+    check_answers(output, sft / "checkpoint-150")
 
 
 def test_server_options_name_the_checkpoints(

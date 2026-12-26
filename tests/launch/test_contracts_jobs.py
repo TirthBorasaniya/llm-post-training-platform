@@ -107,6 +107,21 @@ def test_load_test_serves_both_releases_with_adapters_loaded_at_run_time(
     )
 
 
+def test_sealed_test_is_answered_by_the_adapter_of_the_release(
+    job_runs: dict[str, JobRun],
+) -> None:
+    run = job_runs["contracts-test"]
+    (server,) = run.commands("server")
+    assert server[2].endswith("/hub/base")  # the base model, not a merged one
+    ((name, path),) = (item.split("=") for item in server[server.index("--lora-modules") + 1 :])
+    assert name == "v2" and path.endswith("/releases/v2/adapter")
+    assert server[server.index("--max-lora-rank") + 1] == "64"
+    (client,) = (argv for argv in run.commands("python") if argv[1:2] == ["test-answers"])
+    assert client[client.index("--release") + 1] == "v2"
+    # scoring opens the split and stays a separate command
+    assert not [argv for argv in run.commands("python") if argv[1:2] in (["test"], ["score"])]
+
+
 @pytest.mark.parametrize("use_vllm", [True, False])
 def test_grpo_arguments_exist_in_the_pinned_trainer(root: Path, use_vllm: bool) -> None:
     config = load_train_config(

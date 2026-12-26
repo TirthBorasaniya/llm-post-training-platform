@@ -10,9 +10,9 @@ from typing import Any
 
 from llmplatform.common.compute import hardware_record, load_compute
 from llmplatform.common.config import config_ref
-from llmplatform.common.hardware import package_versions
+from llmplatform.common.hardware import HardwareRecord, package_versions
 from llmplatform.common.hashing import sha256_file
-from llmplatform.common.io import read_json, read_jsonl
+from llmplatform.common.io import read_json, read_jsonl, write_json
 from llmplatform.common.logging_utils import configure_logging
 from llmplatform.common.models import fetch_model, load_models
 from llmplatform.common.paths import repo_root, results_dir
@@ -22,9 +22,11 @@ from llmplatform.contracts.cli import (
     _load,
     _roots,
     _tokenizer,
+    check_test_is_sealed,
     ledger_path,
     predictions_path,
     result_path,
+    write_score,
 )
 from llmplatform.contracts.confidence import WindowAnswers, read_answers
 from llmplatform.contracts.config import load_contracts_config
@@ -46,7 +48,13 @@ from llmplatform.contracts.release_config import (
     HandoffSection,
     load_release_config,
 )
-from llmplatform.contracts.releases import Evidence, ReleaseError, ReleaseStore, build_release
+from llmplatform.contracts.releases import (
+    Evidence,
+    Release,
+    ReleaseError,
+    ReleaseStore,
+    build_release,
+)
 from llmplatform.contracts.scoring import ContractInfo, Predictions
 from llmplatform.contracts.source import Contract
 from llmplatform.contracts.split import SplitName, contracts_in
@@ -57,6 +65,10 @@ logger = logging.getLogger(__name__)
 
 # every decision before a release is made on this split; the test split is only for the release
 SPLIT: SplitName = "validation"
+TEST: SplitName = "test"
+# name of the release as a whole in the results of the test split
+RELEASE_SYSTEM = "release"
+HARDWARE_SUFFIX = ".hardware.json"
 CHECKPOINTS = "checkpoints"
 GATE = "gate"
 HANDOFF = "handoff"
@@ -66,16 +78,21 @@ STACKED_DIRNAME = "stacked"
 # ============= Inputs =============
 
 
-def _validation() -> EvaluationSet:
-    """Return the validation contracts without windows, which only answering needs."""
+def _contracts_of(split_name: SplitName) -> EvaluationSet:
+    """Return the contracts of a split without windows, which only answering needs."""
     config, corpus, split = _load()
     return EvaluationSet(
-        contracts_in(corpus, split, SPLIT),
+        contracts_in(corpus, split, split_name),
         {},
         corpus.questions,
         {row.title: ContractInfo(row.group, row.type) for row in split.rows},
         config.scoring,
     )
+
+
+def _validation() -> EvaluationSet:
+    """Return the contracts on which everything before a release is decided."""
+    return _contracts_of(SPLIT)
 
 
 def _cut(data: EvaluationSet, tokenizer: str | None) -> EvaluationSet:
@@ -86,11 +103,13 @@ def _cut(data: EvaluationSet, tokenizer: str | None) -> EvaluationSet:
     return replace(data, windows=windows)
 
 
-def _answers(name: str, contracts: Sequence[Contract]) -> tuple[Predictions, str]:
-    """Return the saved validation answers of a system and their checksum."""
-    path = predictions_path(_roots()[1], name, SPLIT)
+def _answers(
+    name: str, contracts: Sequence[Contract], split: SplitName = SPLIT
+) -> tuple[Predictions, str]:
+    """Return the saved answers of a system to a split and their checksum."""
+    path = predictions_path(_roots()[1], name, split)
     if not path.is_file():
-        raise SystemExit(f"{path} does not exist; answer the validation questions first")
+        raise SystemExit(f"{path} does not exist; answer the {split} questions first")
     return collect(contracts, read_jsonl(path))[0], sha256_file(path)
 
 
@@ -360,11 +379,16 @@ def cmd_releases(args: argparse.Namespace) -> int:
 
 
 def cmd_release_args(args: argparse.Namespace) -> int:
-    """Print the server options that let the load test switch between two releases."""
-    from llmplatform.contracts.adapters import server_rank
+    """Print the server options for one release, or for two that the load test switches between."""
+    from llmplatform.contracts.adapters import server_options, server_rank
 
     store = _release_store()
-    releases = [store.load(name) for name in (args.release, args.next)]
+    release = store.load(args.release)
+    if args.next is None:
+        model = model_directory(release.base_model, _roots()[0])
+        print("\n".join(server_options(model, {release.name: release.adapter})))
+        return 0
+    releases = [release, store.load(args.next)]
     flags = ["--enable-lora", "--max-lora-rank", str(server_rank([item.rank for item in releases]))]
     # both releases answer in one batch while the old one finishes
     flags += ["--max-loras", "2", "--max-cpu-loras", "4"]
@@ -405,6 +429,83 @@ def cmd_load_test(args: argparse.Namespace) -> int:
         },
     )
     return int(any(item["failed"] for item in [*report["levels"], switch]))
+
+
+def _release_to_test(name: str) -> Release:
+    """
+    Return the release in use, unless its test is already open.
+
+    A release that was only packaged is refused, so the test split cannot be used to choose one.
+    """
+    check_test_is_sealed(TEST, RELEASE_SYSTEM, name)
+    store = _release_store()
+    try:
+        release = store.current()
+        if release is None or release.name != name:
+            raise ReleaseError(f"release {name} is not in use; activate it first")
+        store.verify(release)
+    except ReleaseError as error:
+        raise SystemExit(f"error: {error}") from error
+    if release.split_sha256 != sha256_file(repo_root() / load_contracts_config().split.file):
+        raise SystemExit(f"release {name} was made with another split file")
+    return release
+
+
+def cmd_test_answers(args: argparse.Namespace) -> int:
+    """Answer the test questions with the adapter of the release in use, without scoring them."""
+    from llmplatform.contracts.checkpoints import BATCH_SIZE, tie_answers
+    from llmplatform.contracts.predict import run_predictions, server_answerer
+
+    release = _release_to_test(args.release)
+    data = _cut(_contracts_of(TEST), args.tokenizer)
+    output = predictions_path(_roots()[1], release.name, TEST)
+    tie_answers(output, release.adapter)
+    # scoring may run on another machine, and the results file names this one
+    write_json(output.with_suffix(HARDWARE_SUFFIX), hardware_record(load_compute()).model_dump())
+    limit = load_contracts_config().training.max_answer_tokens
+    answerer = server_answerer(args.base_url, release.name, limit, args.concurrency)
+    count = run_predictions(
+        data.contracts, data.windows, data.questions, answerer, output, BATCH_SIZE
+    )
+    logger.info("answered the test questions", extra={"release": release.name, "new": count})
+    return 0
+
+
+def cmd_test(args: argparse.Namespace) -> int:
+    """Score the release in use on the test split: its adapter, confidence, and hand-off."""
+    from llmplatform.contracts.checkpoints import check_answers
+    from llmplatform.contracts.sealed_test import release_predictions
+
+    release = _release_to_test(args.release)
+    data = _contracts_of(TEST)
+    checksum = _answers(release.name, data.contracts, TEST)[1]
+    output = predictions_path(_roots()[1], release.name, TEST)
+    large = None
+    if release.threshold > 0 and release.large_model:
+        large = _answers(release.large_model, data.contracts, TEST)[0]
+        if _large_settings(release.large_model, TEST) != release.large_settings_sha256:
+            raise SystemExit(
+                f"{release.large_model} answered the test questions with other settings than those "
+                "the threshold was chosen with"
+            )
+    try:
+        adapter_sha256 = check_answers(output, release.adapter)
+        predictions, report = release_predictions(
+            data, release, read_jsonl(output), large, load_release_config().handoff.bins
+        )
+    except (RuntimeError, ValueError) as error:
+        raise SystemExit(f"error: {error}") from error
+    config, _, split = _load()
+    write_score(
+        RELEASE_SYSTEM,
+        TEST,
+        release.name,
+        predictions,
+        (config, data.contracts, split),
+        HardwareRecord.model_validate(read_json(output.with_suffix(HARDWARE_SUFFIX))),
+        {"adapter_sha256": adapter_sha256, "predictions_sha256": checksum, **report},
+    )
+    return 0
 
 
 def cmd_summary(args: argparse.Namespace) -> int:
@@ -458,15 +559,23 @@ def main(argv: list[str] | None = None) -> int:
     change.add_argument("--activate", metavar="NAME", default=None)
     change.add_argument("--rollback", action="store_true")
     releases.set_defaults(func=cmd_releases)
-    release_args = sub.add_parser("release-args", help="print the server options for two releases")
+    release_args = sub.add_parser("release-args", help="print the server options for a release")
     release_args.set_defaults(func=cmd_release_args)
     load = sub.add_parser("load-test", help="measure the load, switch the release, and roll back")
     load.add_argument("--base-url", required=True)
     load.add_argument("--tokenizer", default=None, help="tokenizer path, else the Hub")
     load.set_defaults(func=cmd_load_test)
-    for command in (release_args, load):
-        command.add_argument("--release", required=True, help="release that is served first")
-        command.add_argument("--next", required=True, help="release to switch to")
+    answers = sub.add_parser("test-answers", help="answer the test questions with a release")
+    answers.add_argument("--base-url", required=True, help="server of the release's adapter")
+    answers.add_argument("--concurrency", type=int, default=64)
+    answers.add_argument("--tokenizer", default=None, help="tokenizer path, else the Hub")
+    answers.set_defaults(func=cmd_test_answers)
+    test = sub.add_parser("test", help="score a release on the test split, once")
+    test.set_defaults(func=cmd_test)
+    for command in (release_args, load, answers, test):
+        command.add_argument("--release", required=True, help="name of the release")
+    release_args.add_argument("--next", default=None, help="release that the load test switches to")
+    load.add_argument("--next", required=True, help="release to switch to")
     summary = sub.add_parser("summary", help="combine the results for the README")
     summary.set_defaults(func=cmd_summary)
     args = parser.parse_args(argv)

@@ -136,7 +136,7 @@ Run `make eval CHECKPOINT=<name>`, `make generate CHECKPOINT=<name>`, and `make 
 
 <!-- results:contracts_validation:end -->
 
-The 102 test contracts are the official CUAD test set. They are opened once per released version with `SPLIT=test RELEASE=<name>`.
+The 102 test contracts are the official CUAD test set. They are opened once per released version, and only for the release in use. `make contracts-test RELEASE=<name>` answers the test questions with the release's adapter on the base model. `make contracts-test-score RELEASE=<name>` then applies the confidence model and the threshold of the release, takes the handed-off answers from the large model, and scores the result. Nothing is fitted on these contracts.
 
 <!-- results:contracts_test:start -->
 <!-- results:contracts_test:end -->

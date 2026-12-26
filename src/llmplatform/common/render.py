@@ -349,6 +349,13 @@ def render_contracts(result: dict[str, Any]) -> str:
                 f"{api['pricing']['retrieved']}. {api['contracts_split']} of {api['contracts']} "
                 "contracts were split into parts to fit its limits."
             )
+        if handoff := entry.get("handoff"):
+            receiver = f" go to {handoff['large_model']}" if handoff["share"] else " are handed off"
+            text += (
+                f" {name} is the release as served: {handoff['share']:.1%} of the window questions"
+                f"{receiver}. Its adapter alone has an F1 of "
+                f"{num(handoff['small_only']['f1']['value'])}."
+            )
     headers = [
         "System",
         "F1",

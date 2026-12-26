@@ -413,7 +413,7 @@ def cmd_summary(args: argparse.Namespace) -> int:
             "split_sha256": metrics["split_sha256"],
             "git_sha": data["git_sha"],
             "run_id": data["run_id"],
-            **({"api": metrics["api"]} if "api" in metrics else {}),
+            **{key: metrics[key] for key in ("api", "handoff") if key in metrics},
         }
     if not systems:
         raise SystemExit(f"no results for the {args.split} split")

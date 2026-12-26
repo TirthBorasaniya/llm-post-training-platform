@@ -28,7 +28,8 @@ LIMIT ?=
 	chart-check up down logs loadtest k8s-up k8s-load k8s-report k8s-down \
 	contracts-data contracts-baselines contracts-check contracts-train contracts-predict \
 	contracts-checkpoints contracts-gate contracts-handoff contracts-package contracts-load \
-	contracts-large contracts-summary contracts-release-summary demo smoke results results-check
+	contracts-test contracts-test-score contracts-large contracts-summary contracts-release-summary \
+	demo smoke results results-check
 
 # ============= Development =============
 
@@ -234,6 +235,14 @@ contracts-package:
 # load test with a switch and a rollback; make contracts-load RELEASE=v1 NEXT=v2
 contracts-load:
 	$(RUN) contracts_load --gpus 1 -- --release $(RELEASE) --next $(NEXT)
+
+# test questions for the release in use, on a GPU; make contracts-test RELEASE=v1
+contracts-test:
+	$(RUN) contracts_test --gpus 1 -- --release $(RELEASE)
+
+# scores those answers with the hand-off, once per release, no GPU
+contracts-test-score:
+	uv run python scripts/contracts_release.py test --release $(RELEASE)
 
 # tables of the release steps; needs the results of at least one of them
 contracts-release-summary:

@@ -78,3 +78,4 @@ jobs:
   contracts_predict: { gpus: 1, short: true }
   contracts_checkpoints: { gpus: 1, short: true }
   contracts_load: { gpus: 1, short: true }
+  contracts_test: { gpus: 1, short: true }

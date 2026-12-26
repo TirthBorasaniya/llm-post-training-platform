@@ -107,20 +107,27 @@ def step_costs(run: Path) -> dict[int, StepCost]:
 # ============= Scoring =============
 
 
-def tie_answers(output: Path, adapter: Path) -> str:
+def check_answers(output: Path, adapter: Path) -> str:
     """
-    Record which adapter gives the answers in ``output`` and return its checksum.
+    Return the checksum of the adapter that gave the saved answers in ``output``.
 
     Raises ``RuntimeError`` when the file holds answers of other weights, such as those of an
     earlier run with the same name.
     """
     checksum = sha256_file(adapter / ADAPTER_WEIGHTS)
     record = output.with_suffix(SOURCE_SUFFIX)
+    known = read_json(record)["adapter_sha256"] if record.is_file() else None
+    if known != checksum:
+        raise RuntimeError(f"{output} has answers of another adapter; move it away first")
+    return checksum
+
+
+def tie_answers(output: Path, adapter: Path) -> str:
+    """Record which adapter gives the answers in ``output``, unless it already holds others'."""
     if output.is_file():
-        known = read_json(record)["adapter_sha256"] if record.is_file() else None
-        if known != checksum:
-            raise RuntimeError(f"{output} has answers of another adapter; move it away first")
-    write_json(record, {"adapter_sha256": checksum})
+        return check_answers(output, adapter)
+    checksum = sha256_file(adapter / ADAPTER_WEIGHTS)
+    write_json(output.with_suffix(SOURCE_SUFFIX), {"adapter_sha256": checksum})
     return checksum
 
 

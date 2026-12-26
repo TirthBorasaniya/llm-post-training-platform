@@ -82,6 +82,20 @@ class Combiner:
                     self.large[rows[home]].append(span)
         self._known: dict[tuple[int, bytes], list[int]] = {}
 
+    def _spans(self, rows: Sequence[int], handed: np.ndarray) -> list[Span]:
+        """Return the merged answer to one question from the windows in ``rows``."""
+        return merge_spans(
+            [
+                span
+                for row in rows
+                for span in (self.large[row] if handed[row] else self.answers.spans[row])
+            ]
+        )
+
+    def predictions(self, handed: np.ndarray) -> dict[tuple[str, str], list[Span]]:
+        """Return the combined answer to every question of every contract."""
+        return {question: self._spans(rows, handed) for question, rows in self._rows.items()}
+
     def counts(self, handed: np.ndarray) -> np.ndarray:
         """Return the counts of ``evaluation.question_counts`` for the combined answers."""
         result = [
@@ -98,13 +112,8 @@ class Combiner:
         # neighboring thresholds change few questions, so most counts are known
         key = number, handed[rows].tobytes()
         if key not in self._known:
-            spans = [
-                span
-                for row in rows
-                for span in (self.large[row] if handed[row] else self.answers.spans[row])
-            ]
             self._known[key] = count_question(
-                merge_spans(spans), marked, self.data.scoring.min_overlap
+                self._spans(rows, handed), marked, self.data.scoring.min_overlap
             )
         return self._known[key]
 
