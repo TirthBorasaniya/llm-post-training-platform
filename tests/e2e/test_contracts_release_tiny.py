@@ -1,5 +1,9 @@
 """Checkpoints of a tiny trained model are served as adapters, scored, and released on a CPU."""
 
+import shutil
+import signal
+import subprocess
+import sys
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -41,7 +45,9 @@ from llmplatform.smoke.contracts import (
     train_stage,
 )
 from llmplatform.smoke.tiny_server import TinyServer
-from llmplatform.train.merge import MERGED_MARKER
+from llmplatform.train import cli as train_cli
+from llmplatform.train.config import StagePaths, require_start_model
+from llmplatform.train.merge import merge_adapter
 
 pytestmark = pytest.mark.slow
 
@@ -117,12 +123,87 @@ def logits(base: Path, adapter: Path, text: str) -> Any:
         return model(**tokenizer(text, return_tensors="pt")).logits
 
 
+# ============= Merging =============
+
+# merges like a job, and is killed when half of the last file is on the disk
+KILLED_MERGE = """
+import os
+import signal
+import sys
+from pathlib import Path
+
+from transformers import PreTrainedTokenizerBase
+
+from llmplatform.train.merge import MERGED_MARKER, merge_adapter
+
+save = PreTrainedTokenizerBase.save_pretrained
+
+
+def save_half(self, folder, **options):
+    save(self, folder, **options)
+    last = Path(folder) / MERGED_MARKER
+    last.write_bytes(last.read_bytes()[: last.stat().st_size // 2])
+    os.kill(os.getpid(), signal.SIGKILL)
+
+
+PreTrainedTokenizerBase.save_pretrained = save_half
+base, adapter, output = sys.argv[1:]
+merge_adapter(base, adapter, output, None, "float32")
+"""
+
+
+def assert_same_model(merged: Path, expected: Path) -> None:
+    """Compare two models file by file, and their weights up to rounding."""
+    from safetensors.torch import load_file
+    from torch.testing import assert_close
+
+    assert {path.name for path in merged.iterdir()} == {path.name for path in expected.iterdir()}
+    for path in expected.iterdir():
+        if path.suffix == ".safetensors":
+            # rounding differs between math libraries by about 1e-7, the adapter adds 1e-1 or more
+            assert_close(load_file(merged / path.name), load_file(path), rtol=0, atol=1e-5)
+        else:
+            assert sha256_file(merged / path.name) == sha256_file(path)
+
+
+def test_a_merge_that_was_killed_does_not_count_as_done(
+    data: SmallData, sft: Path, tmp_path: Path
+) -> None:
+    merged = tmp_path / "run/merged"
+    arguments = [str(data.base), str(sft / "adapter"), str(merged)]
+    done = subprocess.run([sys.executable, "-c", KILLED_MERGE, *arguments], capture_output=True)
+    assert done.returncode == -signal.SIGKILL, done.stderr.decode()[-2000:]
+    paths = StagePaths(str(merged), None, tmp_path, tmp_path)
+    with pytest.raises(FileNotFoundError, match="missing or incomplete"):
+        require_start_model(paths)
+    # the next job merges again, and nothing of the killed one is left
+    merge_adapter(str(data.base), sft / "adapter", merged, None, "float32")
+    require_start_model(paths)
+    assert_same_model(merged, sft / "merged")
+    assert [path.name for path in merged.parent.iterdir()] == ["merged"]
+
+
+def test_half_a_model_from_an_earlier_version_is_merged_again(
+    root: Path, data: SmallData, sft: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """That version wrote into the folder itself, so a stopped merge left part of a model there."""
+    monkeypatch.setenv("CKPT_ROOT", str(tmp_path))
+    shutil.copytree(data.base, tmp_path / "start/merged")
+    run = tmp_path / "run"
+    shutil.copytree(sft / "adapter", run / "adapter")
+    (run / "merged").mkdir()
+    (run / "merged/config.json").write_text("{")
+    command = ["merge", "--config", str(root / "configs/train/contracts_sft.yaml"), "--cpu"]
+    command += ["--set", "model.init=run:start", "--output-dir", str(run)]
+    assert train_cli.main(command) == 0
+    assert_same_model(run / "merged", sft / "merged")
+    # a later job of the chain leaves the finished model alone and does not need the adapter
+    (run / "adapter").rename(run / "moved")
+    assert train_cli.main(command) == 0
+    assert_same_model(run / "merged", sft / "merged")
+
+
 # ============= Checkpoints =============
-
-
-def test_the_marker_of_a_finished_merge_is_its_last_file(sft: Path) -> None:
-    files = sorted((sft / "merged").iterdir(), key=lambda path: path.stat().st_mtime_ns)
-    assert files[-1].name == MERGED_MARKER
 
 
 def test_every_checkpoint_of_a_run_is_scored(data: SmallData, sft: Path, tmp_path: Path) -> None:

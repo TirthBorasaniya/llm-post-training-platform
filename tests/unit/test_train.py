@@ -267,15 +267,20 @@ def test_a_merge_that_stopped_halfway_is_done_again(
 ) -> None:
     from llmplatform.train import cli, merge
 
+    merged = tmp_path / "merged"
     calls = []
-    monkeypatch.setattr(merge, "merge_adapter", lambda *args: calls.append(args))
+
+    def write_model(*args: object) -> None:
+        calls.append(args)
+        merged.mkdir()  # fails when the part of a model is still there
+        (merged / "tokenizer.json").touch()
+
+    monkeypatch.setattr(merge, "merge_adapter", write_model)
     command = ["merge", "--config", str(root / "configs/train/contracts_sft.yaml")]
     command += ["--output-dir", str(tmp_path)]
-    # the model config is the first file of a merge and the tokenizer the last
-    (tmp_path / "merged").mkdir()
-    (tmp_path / "merged/config.json").touch()
+    merged.mkdir()
+    (merged / "config.json").touch()
     assert cli.main(command) == 0 and len(calls) == 1
-    (tmp_path / "merged/tokenizer.json").touch()
     assert cli.main(command) == 0 and len(calls) == 1
 
 

@@ -338,3 +338,10 @@ Context: The check job switched tracking off, and so did every test with a tiny 
 Decision: The check changes the number of steps, the distance between checkpoints, and for GRPO the starting model and the guard, which need a finished SFT run. A launch test compares every other setting, the environment, and the MLflow variables of its training calls with those of the full runs. Another test trains tiny models through the command of the job scripts, with tracking as the configs have it and the pinned MLflow, and compares the stored values with the trainer's own log.
 Alternatives: A separate tracking step in the check (rejected: a second path can work while the real one fails), a review of the differences by hand (rejected: that was the state before).
 Consequences: The speeds of the check include tracking. A new setting that the check has to change needs an entry in the test.
+
+## D-048: A merged model gets its name when it is complete
+Status: accepted (2026-12-26), changes D-040
+Context: A merge counted as finished once the last file that the library writes was there. A merge that was killed while it wrote that file counted as well, and the next job would have failed to load half a tokenizer. The test of the rule compared the times of the files. Linux keeps them in steps of a few milliseconds, and the last two files are written less than one apart, so the test failed in CI by chance.
+Decision: The files are written to `merged.partial`, and the folder is renamed to `merged` when all of them are there. A test kills a merge halfway through its last file, checks that it does not count as done, and compares the model of the next merge with that of an undisturbed one.
+Alternatives: A marker file of its own (rejected: models that are already merged have none), the order in which the library writes its files (rejected: it does not cover a file that is cut off, and an update can change it).
+Consequences: A killed merge leaves `merged.partial` until the next one replaces it. Models that were merged before still count as finished. Part of a model that an earlier version left in `merged` is removed and merged again.

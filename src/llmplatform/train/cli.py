@@ -3,6 +3,7 @@
 import argparse
 import logging
 import os
+import shutil
 from pathlib import Path
 
 from llmplatform.common.checkpoints import is_complete
@@ -95,6 +96,9 @@ def cmd_merge(args: argparse.Namespace) -> int:
     if (destination / MERGED_MARKER).is_file():
         logger.info("merged checkpoint already exists", extra={"path": str(destination)})
         return 0
+    if destination.exists():
+        # part of a model from a stopped merge that wrote into the folder itself
+        shutil.rmtree(destination)
     merge_adapter(
         paths.model_path,
         paths.output_dir / ADAPTER_DIRNAME,
