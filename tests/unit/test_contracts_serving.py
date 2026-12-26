@@ -8,6 +8,7 @@ import subprocess
 import sys
 import threading
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -70,6 +71,8 @@ def evidence(adapter: Path, system: str, threshold: float = 0.4, **gate: Any) ->
             "split_sha256": SPLIT_SHA,
             "confidence": model,
             "chosen": {"threshold": threshold},
+            "large_model": "large",
+            "large_settings_sha256": "settings",
         },
     )
 
@@ -129,6 +132,22 @@ def test_the_adapter_must_be_the_one_that_was_judged(store: ReleaseStore, tmp_pa
     other = write_adapter(tmp_path / "other", "other weights")
     with pytest.raises(ReleaseError, match="adapter"):
         build_release(store, "v3", other, evidence(judged, "x"), SPLIT_SHA)
+
+
+def test_a_release_names_the_large_model_its_threshold_was_chosen_with(
+    store: ReleaseStore, tmp_path: Path
+) -> None:
+    release = store.load("v2")
+    assert (release.large_model, release.large_settings_sha256) == ("large", "settings")
+    adapter = write_adapter(tmp_path / "next", "new weights")
+    proof = evidence(adapter, "x", threshold=0.0)
+    alone = {key: value for key, value in proof.handoff.items() if "large" not in key}
+    build_release(store, "v3", adapter, replace(proof, handoff=alone), SPLIT_SHA)
+    assert store.load("v3").large_model is None
+    # without a large model there is nobody to hand an answer to
+    alone["chosen"] = {"threshold": 0.4}
+    with pytest.raises(ReleaseError, match="large model"):
+        build_release(store, "v4", adapter, replace(proof, handoff=alone), SPLIT_SHA)
 
 
 def test_the_gate_must_compare_with_the_release_in_use(store: ReleaseStore, tmp_path: Path) -> None:

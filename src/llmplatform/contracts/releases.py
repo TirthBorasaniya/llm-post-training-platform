@@ -35,7 +35,12 @@ class ReleaseError(RuntimeError):
 
 @dataclass(frozen=True)
 class Release:
-    """One version: the adapter and everything that was fitted or decided for it."""
+    """
+    One version: the adapter and everything that was fitted or decided for it.
+
+    ``large_model`` and the checksum of its settings name the model whose answers the threshold was
+    chosen with. Both are ``None`` for a release that hands off nothing.
+    """
 
     name: str
     path: Path
@@ -44,6 +49,8 @@ class Release:
     rank: int
     confidence: ConfidenceModel
     threshold: float
+    large_model: str | None
+    large_settings_sha256: str | None
     split_sha256: str
 
     @property
@@ -93,6 +100,8 @@ class ReleaseStore:
             rank=int(data["rank"]),
             confidence=ConfidenceModel.from_dict(data["confidence"]),
             threshold=float(data["threshold"]),
+            large_model=data["large_model"],
+            large_settings_sha256=data["large_settings_sha256"],
             split_sha256=data["split_sha256"],
         )
 
@@ -167,6 +176,8 @@ def check_evidence(
         raise ReleaseError("the gate and the confidence are based on different answers")
     if {gate["split_sha256"], proof.handoff["split_sha256"]} != {split_sha256}:
         raise ReleaseError("the gate or the confidence was made with another split file")
+    if proof.handoff["chosen"]["threshold"] > 0 and not proof.handoff.get("large_model"):
+        raise ReleaseError("the threshold hands off answers, but no large model is recorded")
     if gate["verdict"] != PASS:
         raise ReleaseError(f"the gate blocks {proof.system}: {', '.join(gate['blocks'])}")
     if in_use is not None and gate["released"] != in_use.system:
@@ -227,6 +238,8 @@ def build_release(
             },
             "confidence": proof.handoff["confidence"],
             "threshold": proof.handoff["chosen"]["threshold"],
+            "large_model": proof.handoff.get("large_model"),
+            "large_settings_sha256": proof.handoff.get("large_settings_sha256"),
             "split_sha256": split_sha256,
             "compared_with": proof.gate["released"],
             "accepted_drops": [name for name in proof.gate["to_accept"] if name in accepted],

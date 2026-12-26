@@ -218,6 +218,7 @@ def write_trained_run(platform: Path) -> None:
     for name, rank in (("v1", 32), ("v2", 64)):
         release = {"system": name, "base_model": str(base), "rank": rank, "threshold": 0.5}
         release |= {"confidence": confidence, "split_sha256": "s", "adapter_files": {}}
+        release |= {"large_model": "large", "large_settings_sha256": "s"}
         folder = platform / "releases" / name
         folder.mkdir(parents=True)
         (folder / "release.json").write_text(json.dumps(release))

@@ -94,6 +94,14 @@ def _answers(name: str, contracts: Sequence[Contract]) -> tuple[Predictions, str
     return collect(contracts, read_jsonl(path))[0], sha256_file(path)
 
 
+def _large_settings(name: str, split: SplitName) -> str:
+    """Return the fingerprint of the settings that made the large model's answers on a split."""
+    path = predictions_path(_roots()[1], name, split).with_suffix(".settings.json")
+    if not path.is_file():
+        raise SystemExit(f"{path} does not exist; it records the settings of the large model")
+    return str(read_json(path)["sha256"])
+
+
 def _served_adapters(run: Path) -> dict[str, Path]:
     """Return the adapter to serve for every checkpoint of a run."""
     from llmplatform.contracts.adapters import served_adapter
@@ -256,6 +264,7 @@ def _large_report(
     return {
         "large_model": config.name,
         "large_sha256": checksum,
+        "large_settings_sha256": _large_settings(config.name, SPLIT),
         "pricing": config.provider.pricing.model_dump(),
         **handoff_report(data, answers, large, prices, _small_cost(name), settings),
     }

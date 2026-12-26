@@ -8,7 +8,7 @@ import httpx
 import pytest
 
 from llmplatform.common.hashing import sha256_file
-from llmplatform.common.io import read_json, read_jsonl, write_jsonl
+from llmplatform.common.io import read_json, read_jsonl, write_json, write_jsonl
 from llmplatform.common.render import render_block
 from llmplatform.contracts import cli as contracts_cli
 from llmplatform.contracts import predict, release_cli
@@ -236,6 +236,7 @@ def test_handoff_command_uses_the_token_probabilities_of_a_server(
             | {"prompt_tokens": 100, "completion_tokens": 40}
         )
     write_jsonl(folder / f"{config.name}.jsonl", rows)
+    write_json(folder / f"{config.name}.settings.json", {"sha256": "settings"})
     write_jsonl(ledger_path(commands.parent / "data"), calls)
     corpus = SimpleNamespace(contracts=data.validation)
     monkeypatch.setattr(release_cli, "_load", lambda: (None, corpus, None))
@@ -245,7 +246,7 @@ def test_handoff_command_uses_the_token_probabilities_of_a_server(
     monkeypatch.setattr(release_cli, "_small_cost", lambda name: SmallCost(100.0, 2.0))
     assert release_cli.main(["handoff", "--name", "sft/checkpoint-150"]) == 0
     metrics = read_json(commands / "contracts/handoff/sft/checkpoint-150.json")["metrics"]
-    assert metrics["large_only_f1"] == 1.0
+    assert metrics["large_only_f1"] == 1.0 and metrics["large_settings_sha256"] == "settings"
     assert metrics["small_only_f1"] == pytest.approx(points[-1]["overall"]["f1"]["value"] or 0.0)
     assert release_cli.main(["summary"]) == 0
     table = render_block("contracts_handoff", commands)
@@ -296,7 +297,7 @@ def test_load_test_switches_and_rolls_back_between_trained_versions(
             {"candidate_sha256": "a", "released": "x", "split_sha256": "s"}
             | {"verdict": "pass", "to_accept": []},
             {"answers_sha256": "a", "split_sha256": "s", "confidence": model}
-            | {"chosen": {"threshold": 0.8}},
+            | {"chosen": {"threshold": 0.8}, "large_model": "large"},
         )
         build_release(store, name, adapter, proof, "s")
     server = TinyServer(data.base, ANSWER_TOKENS)
