@@ -201,7 +201,7 @@ contracts-train:
 	$(RUN) contracts_train --gpus $(GPUS) --chain $(CHAIN) -- --stage $(STAGE) \
 		$(if $(RUN_NAME),--run $(RUN_NAME)) $(if $(SEED),--set seed=$(SEED))
 
-# make contracts-predict RUN_NAME=contracts_sft [SPLIT=test RELEASE=v1]
+# make contracts-predict RUN_NAME=contracts_sft, or RUN_NAME=base_1_5b SPLIT=test RELEASE=v1
 contracts-predict:
 	$(RUN) contracts_predict --gpus 1 -- --run $(RUN_NAME) \
 		$(if $(SPLIT),--split $(SPLIT)) $(if $(RELEASE),--release $(RELEASE))

@@ -2,7 +2,8 @@
 # Serve a model with vLLM, answer every clause question of a split, and score the answers.
 # Usage: jobs/contracts_predict.sh --run NAME [--split validation|test] [--release NAME]
 # NAME is a run of jobs/contracts_train.sh or a model of configs/models.yaml, such as base_1_5b.
-# The test split needs --release and is opened once per release. A stopped job continues.
+# The test split needs --release and is opened once per release, here only for untrained models;
+# jobs/contracts_test.sh tests a release. A stopped job continues.
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 cd "$REPO_DIR"

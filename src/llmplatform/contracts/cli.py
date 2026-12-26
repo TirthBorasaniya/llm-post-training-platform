@@ -100,6 +100,24 @@ def check_test_is_sealed(split: str, name: str, release: str | None) -> None:
         raise SystemExit(f"the test split was already opened for {name} in release {release}")
 
 
+def check_test_system(split: str, name: str) -> None:
+    """
+    Allow only models that were not trained here on the test split.
+
+    A trained model is tested as a release, with its adapter and hand-off, by the release commands.
+    """
+    from llmplatform.contracts.large_model import load_large_model_config
+
+    if split != "test":
+        return
+    spec = load_models().models.get(name)
+    if name != load_large_model_config().name and (spec is None or spec.kind != "hub"):
+        raise SystemExit(
+            f"{name} is not a reference model; test a trained model as a release with "
+            "scripts/contracts_release.py"
+        )
+
+
 def write_score(
     name: str,
     split_name: str,
@@ -203,6 +221,7 @@ def cmd_predict(args: argparse.Namespace) -> int:
     from llmplatform.contracts.predict import hf_answerer, run_predictions, server_answerer
     from llmplatform.contracts.windows import cut_all
 
+    check_test_system(args.split, args.name)
     check_test_is_sealed(args.split, args.name, args.release)
     config, corpus, split = _load()
     contracts = contracts_in(corpus, split, args.split)
@@ -310,6 +329,7 @@ def cmd_score(args: argparse.Namespace) -> int:
     from llmplatform.contracts.large_model import api_usage, load_large_model_config
     from llmplatform.contracts.predict import collect
 
+    check_test_system(args.split, args.name)
     check_test_is_sealed(args.split, args.name, args.release)
     config, corpus, split = _load()
     contracts = contracts_in(corpus, split, args.split)

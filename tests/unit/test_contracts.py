@@ -609,6 +609,26 @@ def test_test_split_is_opened_once_per_release(
     cli.check_test_is_sealed("test", "none", "v2")
 
 
+@pytest.mark.parametrize("name", ["contracts_sft", "contracts_sft/checkpoint-500", "v1"])
+@pytest.mark.parametrize("command", ["predict", "score"])
+def test_a_trained_model_reaches_the_test_split_only_as_a_release(
+    monkeypatch: pytest.MonkeyPatch, command: str, name: str
+) -> None:
+    """Its merged weights or its adapter alone would open the split for something not served."""
+
+    def load() -> None:
+        raise AssertionError("the test contracts were read")
+
+    monkeypatch.setattr(cli, "_load", load)
+    server = ["--base-url", "http://h/v1"] if command == "predict" else []
+    with pytest.raises(SystemExit, match="contracts_release.py"):
+        cli.main([command, "--name", name, "--split", "test", "--release", "v1", *server])
+    # untrained and hosted models are references and stay allowed
+    for reference in ("base_1_5b", "gpt_oss_120b"):
+        with pytest.raises(AssertionError, match="were read"):
+            cli.main([command, "--name", reference, "--split", "test", "--release", "v1", *server])
+
+
 def test_split_checksum_is_the_file_checksum(root: Path) -> None:
     path = root / load_contracts_config().split.file
     assert len(sha256_file(path)) == 64 and path.stat().st_size < 200_000
