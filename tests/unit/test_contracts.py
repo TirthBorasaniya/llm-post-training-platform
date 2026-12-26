@@ -735,7 +735,8 @@ def check_report(folder: Path) -> dict[str, Any]:
     from llmplatform.contracts.speed import RUNS, speed_report
 
     files = {file: {"rows": 1600} for _, file in RUNS.values()}
-    return speed_report(folder, {"files": files}, {"new_answers": 500, "seconds": 10.0}, 1)
+    folders = {name: folder / name for name in RUNS}
+    return speed_report(folders, {"files": files}, {"new_answers": 500, "seconds": 10.0}, 1)
 
 
 def test_speed_report_projects_the_full_runs(tmp_path: Path) -> None:
@@ -756,6 +757,69 @@ def test_a_check_with_broken_gradients_is_not_finite(tmp_path: Path) -> None:
     assert report["training"]["contracts_sft"]["finite"] is False
     # results files hold valid JSON, which has no NaN
     json.dumps(report, allow_nan=False)
+
+
+def finish_part(folder: Path, o_merged: bool = True) -> None:
+    (folder / "merged").mkdir(parents=True)
+    (folder / "DONE").write_text("done\n")
+    # a merge writes the model config first and the tokenizer last
+    (folder / "merged" / ("tokenizer.json" if o_merged else "config.json")).touch()
+
+
+def test_a_finished_part_is_taken_over_only_on_the_same_gpu_type(tmp_path: Path) -> None:
+    from llmplatform.contracts.check_parts import claim_folder, is_finished
+
+    h200 = {"gpu": "H200", "inputs_sha256": "a"}
+    first = claim_folder(tmp_path, "contracts_sft", h200, "sha1")
+    assert first == tmp_path / "contracts_sft" and not is_finished(first)
+    finish_part(first)
+    assert claim_folder(tmp_path, "contracts_sft", h200, "sha2") == first and is_finished(first)
+    # the speed was measured with the code of the first check
+    assert json.loads((first / "part.json").read_text())["git_sha"] == "sha1"
+    other = claim_folder(tmp_path, "contracts_sft", {**h200, "gpu": "A100"}, "sha2")
+    assert other == tmp_path / "contracts_sft-2" and not is_finished(other)
+    changed = claim_folder(tmp_path, "contracts_sft", {**h200, "inputs_sha256": "b"}, "sha2")
+    assert changed == tmp_path / "contracts_sft-3"
+    assert claim_folder(tmp_path, "contracts_sft", h200, "sha3") == first
+
+
+def test_an_interrupted_part_is_measured_again(tmp_path: Path) -> None:
+    from llmplatform.contracts.check_parts import claim_folder, is_finished
+
+    key = {"gpu": "H200", "inputs_sha256": "a"}
+    folder = claim_folder(tmp_path, "contracts_grpo", key, "sha1")
+    (folder / "checkpoint-50").mkdir()
+    assert claim_folder(tmp_path, "contracts_grpo", key, "sha2") == folder
+    assert not is_finished(folder)
+    assert json.loads((folder / "part.json").read_text())["git_sha"] == "sha2"
+    finish_part(folder, o_merged=False)
+    assert not is_finished(folder)
+    answers = claim_folder(tmp_path, "answers", key, "sha2")
+    (answers / "DONE").touch()
+    assert is_finished(answers)
+
+
+def test_a_part_finished_before_records_existed_is_kept(tmp_path: Path) -> None:
+    from llmplatform.contracts.check_parts import claim_folder, is_finished
+
+    finish_part(tmp_path / "contracts_sft")
+    key = {"gpu": "H200", "inputs_sha256": "a"}
+    folder = claim_folder(tmp_path, "contracts_sft", key, "sha2")
+    assert folder == tmp_path / "contracts_sft" and is_finished(folder)
+    assert json.loads((folder / "part.json").read_text()) == {**key, "git_sha": None}
+
+
+def test_the_key_of_a_part_follows_its_files_and_settings(tmp_path: Path) -> None:
+    from llmplatform.contracts.check_parts import part_key
+
+    pins = tmp_path / "train.txt"
+    pins.write_text("torch==1\n")
+    key = part_key("H200", [pins], ["--set", "seed=42"])
+    assert part_key("H200", [pins], ["--set", "seed=42"]) == key
+    assert part_key("H200", [pins], ["--set", "seed=43"]) != key
+    assert part_key("A100", [pins], ["--set", "seed=42"]) != key
+    pins.write_text("torch==2\n")
+    assert part_key("H200", [pins], ["--set", "seed=42"]) != key
 
 
 def test_run_plan_gives_jobs_and_a_verdict(tmp_path: Path) -> None:

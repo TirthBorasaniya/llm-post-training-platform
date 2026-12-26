@@ -8,6 +8,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+from llmplatform.common.checkpoints import mark_complete
 from llmplatform.common.compute import hardware_record, load_compute
 from llmplatform.common.config import config_ref
 from llmplatform.common.hardware import HardwareRecord, package_versions
@@ -16,7 +17,7 @@ from llmplatform.common.io import read_json, read_jsonl, write_json, write_jsonl
 from llmplatform.common.logging_utils import configure_logging
 from llmplatform.common.models import load_models, resolve_model, revision_of
 from llmplatform.common.paths import repo_root, results_dir
-from llmplatform.common.results import build_results, write_results
+from llmplatform.common.results import build_results, read_code_version, write_results
 from llmplatform.common.settings import read_secret
 from llmplatform.contracts.config import CONFIG_RELPATH, ContractsConfig, load_contracts_config
 from llmplatform.contracts.scoring import ContractInfo, Predictions, score
@@ -375,19 +376,39 @@ def cmd_baselines(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_check_part(args: argparse.Namespace) -> int:
+    """Print whether a part of the check job is finished and its folder, or mark it finished."""
+    from llmplatform.contracts.check_parts import claim_folder, is_finished, part_key
+
+    ckpt_root = _roots()[0]
+    if args.finish:
+        mark_complete(ckpt_root / args.finish)
+        return 0
+    key = part_key(hardware_record(load_compute()).gpu_model, args.input, args.arguments)
+    folder = claim_folder(ckpt_root / "check", args.name, key, read_code_version()[0])
+    print("finished" if is_finished(folder) else "open", folder.relative_to(ckpt_root))
+    return 0
+
+
 def cmd_speed(args: argparse.Namespace) -> int:
     """Turn the short runs of the check job into speeds and projected hours."""
-    from llmplatform.contracts.speed import speed_report
+    from llmplatform.contracts.check_parts import PART_FILENAME
+    from llmplatform.contracts.speed import RUNS, speed_report
 
     root = repo_root()
     ckpt_root, data_root = _roots()
     hardware = hardware_record(load_compute())
+    folders = {name: ckpt_root / folder for name, folder in zip(RUNS, args.runs, strict=True)}
+    answers = predictions_path(data_root, args.answers, "validation")
     report = speed_report(
-        ckpt_root / "check",
+        folders,
         read_json(data_root / DATA_SUBDIR / "manifest.json"),
-        read_json(predictions_path(data_root, "check", "validation").with_suffix(".timing.json")),
+        read_json(answers.with_suffix(".timing.json")),
         hardware.gpu_count or 1,
     )
+    # parts of an earlier check were measured with the code of that time
+    for name, folder in folders.items():
+        report["training"][name]["git_sha"] = read_json(folder / PART_FILENAME)["git_sha"]
     result = build_results(
         "contracts_speed",
         report,
@@ -483,7 +504,15 @@ def main(argv: list[str] | None = None) -> int:
     scored.set_defaults(func=cmd_score)
     baselines = sub.add_parser("baselines", help="score the baselines without a language model")
     baselines.set_defaults(func=cmd_baselines)
+    part = sub.add_parser("check-part", help="find or claim the folder of a part of the check job")
+    part.add_argument("--name", default=None)
+    part.add_argument("--input", type=Path, action="append", default=[], help="file it depends on")
+    part.add_argument("--finish", default=None, metavar="FOLDER", help="mark a part as finished")
+    part.add_argument("arguments", nargs="*", help="settings it depends on, after --")
+    part.set_defaults(func=cmd_check_part)
     speed = sub.add_parser("speed", help="summarize the short runs of the check job")
+    speed.add_argument("--runs", nargs=3, required=True, help="folders of the SFT and GRPO runs")
+    speed.add_argument("--answers", required=True, help="name of the timed answers")
     speed.set_defaults(func=cmd_speed)
     plan = sub.add_parser("plan", help="read the check job's result: go on or stop, and jobs")
     plan.set_defaults(func=cmd_plan)
@@ -498,6 +527,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.command == "predict" and not (args.base_url or args.model_path):
         parser.error("predict needs --base-url or --model-path")
+    if args.command == "check-part" and not (args.name or args.finish):
+        parser.error("check-part needs --name or --finish")
     return int(args.func(args))
 
 

@@ -60,16 +60,17 @@ def training_health(output: Path) -> dict[str, Any]:
 
 
 def speed_report(
-    check_dir: Path, manifest: Mapping[str, Any], timing: Mapping[str, float], gpus: int
+    folders: Mapping[str, Path], manifest: Mapping[str, Any], timing: Mapping[str, float], gpus: int
 ) -> dict[str, Any]:
     """
     Return the measured speed, peak memory, and projected hours of every run.
 
-    ``seconds_per_step`` includes one GRPO probe per 50 steps, the rate of a full run.
+    ``folders`` holds the output of each run in ``RUNS``. ``seconds_per_step`` includes one GRPO
+    probe per 50 steps, the rate of a full run.
     """
     runs = {}
     for name, (stage, file) in RUNS.items():
-        rows = read_step_metrics(check_dir / name / "step_metrics.jsonl")
+        rows = read_step_metrics(folders[name] / "step_metrics.jsonl")
         point = compute_point(rows, gpus)
         by_step = {int(row["step"]): float(row["time_s"]) for row in rows}
         seconds = (by_step[max(by_step)] - by_step[DISCARD_STEPS]) / point.steps_measured
@@ -81,7 +82,7 @@ def speed_report(
             "peak_memory_gib_per_gpu": point.peak_memory_gib_per_gpu,
             "full_run_steps": steps,
             "projected_hours": steps * seconds / SECONDS_PER_HOUR,
-            **training_health(check_dir / name),
+            **training_health(folders[name]),
         }
     return {
         "gpus": gpus,

@@ -37,6 +37,35 @@ def test_check_job_runs_every_path_with_valid_settings(
     assert [config.data.format for config in configs[:2]] == ["completion", "answers"]
     assert {config.optim.max_steps for config in configs} == {60}
     assert configs[2].model.init == "base_1_5b"
+    # the steps of a speed measurement come from one process
+    assert all("--no-resume" in arguments for _, arguments in calls)
+
+
+def outputs(run: JobRun) -> list[str]:
+    """Return the output folder of every training call, below the checkpoints."""
+    return [
+        arguments[arguments.index("--output-dir") + 1].split("/checkpoints/")[1]
+        for _, arguments in fits(run)
+    ]
+
+
+def test_check_job_continues_after_the_finished_parts(job_runs: dict[str, JobRun]) -> None:
+    first, again = job_runs["contracts-check"], job_runs["contracts-check-again"]
+    parts = ["check/contracts_sft", "check/contracts_sft_shared", "check/contracts_grpo"]
+    assert outputs(first) == parts and outputs(again) == parts[2:]
+    merges = [argv for argv in again.commands("python") if "merge" in argv]
+    assert len(merges) == 1
+    for run in (first, again):
+        (server,) = run.commands("server")
+        assert server[2].endswith("/check/contracts_sft/merged")
+        (speed,) = (argv for argv in run.commands("python") if argv[1:2] == ["speed"])
+        # both report all parts, wherever they were measured
+        assert speed[speed.index("--runs") + 1 : speed.index("--answers")] == parts
+        (predict,) = (argv for argv in run.commands("python") if argv[1:2] == ["predict"])
+        name = predict[predict.index("--name") + 1]
+        assert name == speed[-1] == server[server.index("--served-model-name") + 1]
+        finish = [argv[-1] for argv in run.commands("python") if "--finish" in argv]
+        assert finish == ["check/answers"]
 
 
 def test_seed_runs_get_their_own_directory(root: Path, job_runs: dict[str, JobRun]) -> None:

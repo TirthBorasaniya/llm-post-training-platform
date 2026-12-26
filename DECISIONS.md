@@ -282,3 +282,10 @@ Context: A package can install and still not load. The GPU test covered PyTorch 
 Decision: After installing an environment, the setup job imports the modules that its jobs and servers load, by the names in `src/llmplatform/common/entry_points.py`. It reports the first cause of every failure, checks the remaining environments, and then fails. The names include what vLLM and SGLang load in the processes they start later. None of the imports needs a GPU. A test compares the names with every third-party import in the platform code.
 Alternatives: Running the jobs with `--help` (rejected: they import their libraries only when they start work), a tiny training run during setup (rejected: vLLM needs a GPU for it).
 Consequences: The setup job takes longer by the import time of each environment. A new import inside a function needs an entry, or the test fails.
+
+## D-040: The check job keeps its finished parts
+Status: accepted (2026-12-26)
+Context: The check job measures two SFT formats, GRPO, and serving. After a failure in a later part, a second run skipped finished training only by its completion marker. It would have reused a speed from another GPU type or from other settings, continued GRPO with the clock of another process, and replaced the serving time with one for zero answers.
+Decision: Every part records the GPU type and a hash of its settings, training config, data manifest, and pins. A rerun takes over a finished part with the same record and measures the others in a new folder. A part that did not finish starts over, because a speed needs the steps of one process. The result names the commit each training speed was measured with. A merge counts as finished only after its last file.
+Alternatives: One job per part (rejected: a wait in the queue for each), folders named by a hash (rejected: unreadable paths for the same effect).
+Consequences: Speeds in one result can come from different commits. Parts that finished before the record existed are taken as measured on the GPU type of the rerun, and their commit is unknown.

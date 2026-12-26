@@ -2,7 +2,8 @@
 # Run every clause extraction path for a few steps and project the time of the full runs.
 # Usage: jobs/contracts_check.sh
 # Run this first on a new machine. It writes results/contracts_speed.json and no model to keep;
-# "python scripts/contracts.py plan" reads the result.
+# "python scripts/contracts.py plan" reads the result. Run again, it takes over the finished parts
+# that were measured on the same GPU type with the same settings, data, and pins.
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 cd "$REPO_DIR"
@@ -12,19 +13,49 @@ STEPS=60
 SHARED=(--set data.file=contracts/contracts_sft_shared.jsonl --set data.format=answers
   --set lengths.max_length=4096)
 SHORT=(--set "optim.max_steps=$STEPS" --set checkpointing.save_steps=25 --set tracking.enabled=false)
-[ -f "$DATA_ROOT/contracts/manifest.json" ] || die "run the contracts_data job first"
+MANIFEST="$DATA_ROOT/contracts/manifest.json"
+[ -f "$MANIFEST" ] || die "run the contracts_data job first"
+RUNS=()
+
+# set RUN to the folder of a part and STATE to "finished" or "open"
+# usage: claim NAME ENVIRONMENT [--input FILE ...] -- SETTING ...
+claim() {
+  local name="$1" pins="envs/$2.txt" line
+  shift 2
+  line="$(run_in_env core python scripts/contracts.py check-part --name "$name" \
+    --input "$pins" --input "$MANIFEST" "$@")"
+  STATE="${line%% *}" RUN="${line#* }"
+  log "part $name: $STATE, $RUN"
+}
+
+# usage: train_part NAME STAGE ENVIRONMENT SETTING ...
+train_part() {
+  local name="$1" stage="$2" env_name="$3"
+  shift 3
+  claim "$name" "$env_name" --input "configs/train/$stage.yaml" -- "$@"
+  RUNS+=("$RUN")
+  [ "$STATE" = finished ] ||
+    bash jobs/contracts_train.sh --stage "$stage" --run "$RUN" --fresh "$@"
+}
 
 log_hardware
 require_price
-bash jobs/contracts_train.sh --stage contracts_sft --run check/contracts_sft "${SHORT[@]}"
-bash jobs/contracts_train.sh --stage contracts_sft --run check/contracts_sft_shared \
-  "${SHARED[@]}" "${SHORT[@]}"
+train_part contracts_sft contracts_sft train "${SHORT[@]}"
+train_part contracts_sft_shared contracts_sft train "${SHARED[@]}" "${SHORT[@]}"
 # from the base model, because no SFT model exists yet, and without the stop rule
-bash jobs/contracts_train.sh --stage contracts_grpo --run check/contracts_grpo \
+train_part contracts_grpo contracts_grpo "$(pick_env grpo train)" \
   --set model.init=base_1_5b --set grpo.probe.max_recall_drop=1.0 "${SHORT[@]}"
-MODEL="$CKPT_ROOT/check/contracts_sft/merged"
-run_in_env serve-vllm python -m llmplatform.serve.launch --engine vllm --model "$MODEL" \
-  --served-model-name check --max-model-len 4096 --mem-fraction 0.85 --log logs/contracts_check.log \
-  -- python scripts/contracts.py predict --name check --base-url '{openai_url}' \
-  --tokenizer "$MODEL" --limit 8
-run_in_env core python scripts/contracts.py speed
+
+SERVER=(--max-model-len 4096 --mem-fraction 0.85)
+CONTRACTS=8
+claim answers serve-vllm -- "${RUNS[0]}" "${SERVER[@]}" "$CONTRACTS"
+ANSWERS="check-$(basename "$RUN")"
+if [ "$STATE" = open ]; then
+  MODEL="$CKPT_ROOT/${RUNS[0]}/merged"
+  run_in_env serve-vllm python -m llmplatform.serve.launch --engine vllm --model "$MODEL" \
+    --served-model-name "$ANSWERS" "${SERVER[@]}" --log logs/contracts_check.log \
+    -- python scripts/contracts.py predict --name "$ANSWERS" --base-url '{openai_url}' \
+    --tokenizer "$MODEL" --limit "$CONTRACTS"
+  run_in_env core python scripts/contracts.py check-part --finish "$RUN"
+fi
+run_in_env core python scripts/contracts.py speed --runs "${RUNS[@]}" --answers "$ANSWERS"

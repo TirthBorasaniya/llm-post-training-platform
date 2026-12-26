@@ -48,6 +48,7 @@ class JobCase:
     quantization: str = "fp8"
     failing: str = ""  # a recorded command containing this text exits with an error
     partition: str | None = "gpu"
+    finished: tuple[str, ...] = ()  # training parts that an earlier check job completed
 
 
 @dataclass
@@ -100,6 +101,11 @@ JOB_CASES = [
     JobCase("setup-envs", "setup_envs", 0, ("core", "train", "grpo", "serve-vllm")),
     JobCase("contracts-data", "contracts_data", 0),
     JobCase("contracts-check", "contracts_check"),
+    JobCase(
+        "contracts-check-again",
+        "contracts_check",
+        finished=("contracts_sft", "contracts_sft_shared"),
+    ),
     JobCase("contracts-sft", "contracts_train", 1, ("--stage", "contracts_sft")),
     JobCase(
         "contracts-sft-seed",
@@ -248,6 +254,10 @@ def run_case(base: Path, case: JobCase) -> JobRun:
     (platform / "data/contracts").mkdir(parents=True)
     (platform / "data/contracts/manifest.json").write_text("{}")
     write_trained_run(platform)
+    for name in case.finished:
+        (platform / "checkpoints/check" / name / "merged").mkdir(parents=True)
+        (platform / "checkpoints/check" / name / "DONE").touch()
+        (platform / "checkpoints/check" / name / "merged/tokenizer.json").touch()
     env = {
         "PATH": f"{base / 'tools'}:{os.environ['PATH']}",
         "HOME": str(base),
