@@ -81,6 +81,19 @@ def test_the_pinned_version_still_needs_the_settings(engine_source: Callable[[st
     assert "NUM_STAGES = 1" not in text
 
 
+def test_the_kernel_installer_exists_in_the_pinned_version(
+    root: Path, engine_source: Callable[[str], Path]
+) -> None:
+    cli = engine_source("vllm") / "entrypoints/cli"
+    assert (
+        "python -m vllm.entrypoints.cli.main download-kernels"
+        in (root / "jobs/setup_envs.sh").read_text()
+    )
+    assert 'name = "download-kernels"' in (cli / "download_kernels.py").read_text()
+    main = (cli / "main.py").read_text()
+    assert "download_kernels" in main and '__name__ == "__main__"' in main
+
+
 def test_the_gpu_check_uses_the_interface_of_the_pinned_version(
     root: Path, engine_source: Callable[[str], Path]
 ) -> None:

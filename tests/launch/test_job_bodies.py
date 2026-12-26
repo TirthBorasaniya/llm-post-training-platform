@@ -44,6 +44,12 @@ def test_setup_stops_before_installing_on_an_old_driver(job_runs: dict[str, JobR
     assert [argv[-1].rsplit("/", 1)[-1] for argv in installs] == [
         f"{name}.txt" for name in ("core", "train", "grpo", "serve-vllm")
     ]
+    kernels = [
+        call["env"]
+        for call in job_runs["setup-envs"].calls
+        if call["kind"] == "python" and call["argv"][-1] == "download-kernels"
+    ]
+    assert kernels == ["grpo", "serve-vllm"]
 
 
 def test_configuration_error_stops_the_submission(job_runs: dict[str, JobRun]) -> None:

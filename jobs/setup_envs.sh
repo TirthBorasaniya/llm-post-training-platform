@@ -42,11 +42,19 @@ create_env() {
   [ -f "$req" ] || die "missing requirement file $req"
   if command -v uv >/dev/null 2>&1; then
     uv venv --python "$PYTHON_VERSION" --allow-existing "$dest"
-    uv pip install --python "$dest/bin/python" -r "$req"
+    # also removes packages of earlier pins; libraries of two CUDA versions must not mix
+    uv pip sync --python "$dest/bin/python" "$req"
   else
-    "python$PYTHON_VERSION" -m venv "$dest"
+    "python$PYTHON_VERSION" -m venv --clear "$dest"
     "$dest/bin/python" -m pip install -r "$req"
   fi
+}
+
+# FlashInfer publishes its kernels separately; without them vLLM compiles or skips them when a
+# server starts, which takes minutes and can fail on a node without a compiler
+install_kernels() {
+  run_in_env "$1" python -m vllm.entrypoints.cli.main download-kernels ||
+    log "environment $1 has no finished FlashInfer kernels; servers start more slowly"
 }
 
 # pull the official container for a serving environment when pip install fails
@@ -61,6 +69,9 @@ pull_image() {
 for name in "${TARGETS[@]}"; do
   log "creating environment $name"
   if create_env "$name"; then
+    case "$name" in
+      grpo | serve-vllm | *-vllm) install_kernels "$name" ;;
+    esac
     log "environment $name ready (virtual environment)"
   elif [ "$USE_FALLBACK" -eq 1 ] && pull_image "$name"; then
     log "environment $name ready (apptainer image)"

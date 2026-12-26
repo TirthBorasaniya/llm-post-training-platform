@@ -145,3 +145,12 @@ def test_the_setup_job_installs_nothing_on_an_old_driver(root: Path, tmp_path: P
     assert "train needs CUDA 12.6 and driver 525 or newer" in completed.stderr
     assert "510.47.03" in completed.stderr and "Traceback" not in completed.stderr
     assert completed.stderr.rstrip().endswith("nothing was installed")
+
+
+def test_the_setup_job_replaces_packages_of_an_earlier_install(root: Path, tmp_path: Path) -> None:
+    """Installing over it would leave the CUDA 13 libraries next to those of CUDA 12."""
+    completed, calls = run_setup(root, tmp_path, "570.86.15", "core", "train")
+    assert completed.returncode == 0, completed.stderr
+    installs = [call for call in calls if call.startswith("pip")]
+    assert [call.split()[:2] for call in installs] == [["pip", "sync"]] * 2
+    assert installs[1].endswith("envs/train.txt")
