@@ -2,6 +2,7 @@
 
 import argparse
 import logging
+import os
 from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
@@ -45,6 +46,7 @@ from llmplatform.contracts.release_config import (
     HandoffSection,
     load_release_config,
 )
+from llmplatform.contracts.releases import Evidence, ReleaseError, ReleaseStore, build_release
 from llmplatform.contracts.scoring import ContractInfo, Predictions
 from llmplatform.contracts.source import Contract
 from llmplatform.contracts.split import SplitName, contracts_in
@@ -295,6 +297,59 @@ def cmd_handoff(args: argparse.Namespace) -> int:
     return 0
 
 
+def _release_store() -> ReleaseStore:
+    """Return the directory of releases under the storage root."""
+    work = Path(os.environ.get("PLATFORM_ROOT", "~/llmplatform")).expanduser()
+    return ReleaseStore(Path(os.environ.get("RELEASE_ROOT", work / "releases")))
+
+
+def cmd_package(args: argparse.Namespace) -> int:
+    """Write the release folder of a checkpoint that passed the gate."""
+    run, _, checkpoint = args.system.rpartition("/")
+    adapters = _served_adapters(_roots()[0] / run) if run else {}
+    if checkpoint not in adapters:
+        raise SystemExit(f"{args.system} is not a checkpoint; name it RUN/checkpoint-STEP")
+    source = predictions_path(_roots()[1], args.system, SPLIT).with_suffix(".source.json")
+    paths = source, result_path(GATE, args.system), result_path(HANDOFF, args.system)
+    for path in paths:
+        if not path.is_file():
+            raise SystemExit(f"{path} does not exist; score, gate, and hand-off come first")
+    answers, gate, handoff = (read_json(path) for path in paths)
+    proof = Evidence(args.system, answers["adapter_sha256"], gate["metrics"], handoff["metrics"])
+    split_sha256 = sha256_file(repo_root() / load_contracts_config().split.file)
+    try:
+        release = build_release(
+            _release_store(), args.name, adapters[checkpoint], proof, split_sha256, args.accept
+        )
+    except ReleaseError as error:
+        raise SystemExit(f"error: {error}") from error
+    print(f"release {release.name}: {release.system}, threshold {release.threshold:.4f}")
+    return 0
+
+
+def cmd_releases(args: argparse.Namespace) -> int:
+    """List the releases, or change the one in use."""
+    store = _release_store()
+    try:
+        if args.activate:
+            store.activate(args.activate)
+        elif args.rollback:
+            store.rollback()
+        current, previous = store.current(), store.previous()
+    except ReleaseError as error:
+        raise SystemExit(f"error: {error}") from error
+    marks = {
+        release.name: mark
+        for release, mark in ((current, "in use"), (previous, "earlier"))
+        if release is not None
+    }
+    for name in store.names():
+        release = store.load(name)
+        mark = marks.get(name, "")
+        print(f"{name:12} {release.system:36} threshold {release.threshold:.4f}  {mark}".rstrip())
+    return 0
+
+
 def cmd_summary(args: argparse.Namespace) -> int:
     """Combine the results of the release steps into the files the README shows."""
     from llmplatform.contracts.checkpoints import compare_runs
@@ -336,6 +391,16 @@ def main(argv: list[str] | None = None) -> int:
     handoff.add_argument("--name", required=True, help="system, such as RUN/checkpoint-500")
     handoff.add_argument("--no-large", action="store_true", help="fit the confidence only")
     handoff.set_defaults(func=cmd_handoff)
+    package = sub.add_parser("package", help="write the release folder of a checkpoint")
+    package.add_argument("--name", required=True, help="version, such as v1")
+    package.add_argument("--system", required=True, help="RUN/checkpoint-STEP that passed the gate")
+    package.add_argument("--accept", action="append", default=[], help="listed drop to accept")
+    package.set_defaults(func=cmd_package)
+    releases = sub.add_parser("releases", help="list the releases, or change the one in use")
+    change = releases.add_mutually_exclusive_group()
+    change.add_argument("--activate", metavar="NAME", default=None)
+    change.add_argument("--rollback", action="store_true")
+    releases.set_defaults(func=cmd_releases)
     summary = sub.add_parser("summary", help="combine the results for the README")
     summary.set_defaults(func=cmd_summary)
     args = parser.parse_args(argv)

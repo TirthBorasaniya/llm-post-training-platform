@@ -27,8 +27,8 @@ LIMIT ?=
 	serve-bench benchmark agent-traces agent-bench speculative disagg \
 	chart-check up down logs loadtest k8s-up k8s-load k8s-report k8s-down \
 	contracts-data contracts-baselines contracts-check contracts-train contracts-predict \
-	contracts-checkpoints contracts-gate contracts-handoff contracts-large contracts-summary \
-	contracts-release-summary demo smoke results results-check
+	contracts-checkpoints contracts-gate contracts-handoff contracts-package contracts-large \
+	contracts-summary contracts-release-summary demo smoke results results-check
 
 # ============= Development =============
 
@@ -225,6 +225,11 @@ contracts-gate:
 # SYSTEM=<run>/checkpoint-<step>, with NO_LARGE=1 while the large model has not answered
 contracts-handoff:
 	uv run python scripts/contracts_release.py handoff --name $(SYSTEM) $(if $(NO_LARGE),--no-large)
+
+# release folder of a checkpoint that passed the gate; make contracts-package RELEASE=v1
+# SYSTEM=<run>/checkpoint-<step>
+contracts-package:
+	uv run python scripts/contracts_release.py package --name $(RELEASE) --system $(SYSTEM)
 
 # tables of the release steps; needs the results of at least one of them
 contracts-release-summary:

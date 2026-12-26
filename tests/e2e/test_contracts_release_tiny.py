@@ -70,6 +70,19 @@ def commands(data: SmallData, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
     return tmp_path / "results"
 
 
+def serve_locally(monkeypatch: pytest.MonkeyPatch, server: TinyServer) -> None:
+    """Send the requests of the commands to an in-process server."""
+
+    def local_answerer(url: str, name: str, limit: int, concurrency: int) -> predict.Answerer:
+        return server_answerer(url, name, limit, 2, server.client())
+
+    monkeypatch.setattr(predict, "server_answerer", local_answerer)
+
+
+def _adapters_of(data: SmallData, run: str) -> dict[str, Path]:
+    return {path.name: path for path in checkpoint_paths(data.root / "checkpoints" / run)}
+
+
 def checkpoint_paths(run: Path) -> list[Path]:
     return [item.path for item in checkpoints_of(run)]
 
@@ -140,13 +153,7 @@ def test_every_checkpoint_of_a_run_is_scored(data: SmallData, sft: Path, tmp_pat
 def test_commands_write_the_curve_and_the_comparison(
     commands: Path, data: SmallData, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    adapters = {path.name: path for path in checkpoint_paths(data.root / "checkpoints/fast")}
-    server = TinyServer(data.base, ANSWER_TOKENS, adapters)
-
-    def local_answerer(url: str, name: str, limit: int, concurrency: int) -> predict.Answerer:
-        return server_answerer(url, name, limit, 2, server.client())
-
-    monkeypatch.setattr(predict, "server_answerer", local_answerer)
+    serve_locally(monkeypatch, TinyServer(data.base, ANSWER_TOKENS, _adapters_of(data, "fast")))
     assert release_cli.main(["checkpoints", "--run", "fast", "--base-url", URL]) == 0
     result = read_json(commands / "contracts/checkpoints/fast.json")
     assert [item["step"] for item in result["metrics"]["points"]] == [2, 4]
@@ -239,6 +246,35 @@ def test_handoff_command_uses_the_token_probabilities_of_a_server(
     assert release_cli.main(["summary"]) == 0
     table = render_block("contracts_handoff", commands)
     assert "| chosen |" in table and "| 100% | 100.0% | 1.000" in table
+
+
+def test_a_checkpoint_becomes_a_release(
+    commands: Path, data: SmallData, sft: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("RELEASE_ROOT", str(commands.parent / "releases"))
+    adapters = _adapters_of(data, sft.name) | _adapters_of(data, "fast")
+    server = TinyServer(data.base, ANSWER_TOKENS, adapters)
+    serve_locally(monkeypatch, server)
+    system = f"{sft.name}/checkpoint-150"
+    package = ["package", "--name", "v1", "--system", system]
+    with pytest.raises(SystemExit, match="score, gate, and hand-off come first"):
+        release_cli.main(package)
+    # a model that writes no valid answer has no confidence to fit
+    assert release_cli.main(["checkpoints", "--run", "fast", "--base-url", URL]) == 0
+    with pytest.raises(SystemExit, match="no answers to fit"):
+        release_cli.main(["handoff", "--name", "fast/checkpoint-2", "--no-large"])
+    assert release_cli.main(["checkpoints", "--run", sft.name, "--base-url", URL]) == 0
+    assert release_cli.main(["gate", "--candidate", system, "--released", system]) == 0
+    assert release_cli.main(["handoff", "--name", system, "--no-large"]) == 0
+    assert release_cli.main(package) == 0
+    assert release_cli.main(["releases", "--activate", "v1"]) == 0
+    release = release_cli._release_store().current()
+    assert release is not None and release.system == system
+    assert release.base_model == str(data.base) and release.threshold == 0.0
+    with pytest.raises(SystemExit, match="no earlier release"):
+        release_cli.main(["releases", "--rollback"])
+    with pytest.raises(SystemExit, match="is not a checkpoint"):
+        release_cli.main(["package", "--name", "v2", "--system", sft.name])
 
 
 def test_server_options_name_the_checkpoints(

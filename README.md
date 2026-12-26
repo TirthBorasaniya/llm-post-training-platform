@@ -37,7 +37,7 @@ flowchart LR
 | Quantization | `src/llmplatform/quantize`, `cards`, `publish` | FP8 or AWQ, GGUF, model cards, Hub upload |
 | Serving | `src/llmplatform/serve`, `bench`, `cost` | Server launchers, benchmark grid, agent traces, cost model |
 | Acceleration | `src/llmplatform/speculative`, `disagg` | Draft export, speculative runs, prefill and decode disaggregation |
-| Contract extraction | `src/llmplatform/contracts`, `configs/contracts` | CUAD split, windows, reward, scoring, baselines, checkpoint scores, release gate, hand-off to a large model |
+| Contract extraction | `src/llmplatform/contracts`, `configs/contracts` | CUAD split, windows, reward, scoring, baselines, checkpoint scores, release gate, hand-off to a large model, releases |
 | Deployment | `charts/llm-serve`, `k8s`, `k6` | Helm chart, kind assets, load profile |
 | Demo | `space/` | Gradio comparison of the distilled and base students |
 
@@ -157,6 +157,8 @@ The 102 test contracts are the official CUAD test set. They are opened once per 
 
 <!-- results:contracts_handoff:start -->
 <!-- results:contracts_handoff:end -->
+
+`make contracts-package SYSTEM=<run>/checkpoint-<step> RELEASE=<name>` writes a release: one folder with the adapter, its confidence model, the threshold, and the checksum of the split. It refuses an adapter that the gate blocks or that is not the one the gate judged. `python scripts/contracts_release.py releases` lists the releases and switches between them with `--activate` and `--rollback`. A switch replaces one file, so all parts change together, even if the process is killed.
 
 ### Data-parallel scaling
 
