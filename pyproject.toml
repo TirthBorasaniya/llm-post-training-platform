@@ -23,10 +23,13 @@ dependencies = [
 # training, distillation, and tiny-model smoke tests on one machine
 ml = [
     "accelerate==1.15.0",
+    "alembic==1.20.1",
     "datasets==5.1.0",
     "huggingface-hub==2.4.0",
+    "mlflow-skinny==3.18.0",
     "peft==0.21.2",
     "safetensors==0.8.0",
+    "sqlalchemy==2.1.10",
     "tokenizers==0.23.3",
     "torch==2.15.0",
     "transformers==5.22.1",
