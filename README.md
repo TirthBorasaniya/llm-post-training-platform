@@ -130,9 +130,9 @@ Run `make eval CHECKPOINT=<name>`, `make generate CHECKPOINT=<name>`, and `make 
 
 | System | F1 | Recall, clause present | Accuracy, clause absent | Questions fully right | Code |
 |---|---|---|---|---|---|
-| always_none | 0.000 (0.000 to 0.000) | 0.000 (0.000 to 0.000) | 1.000 (1.000 to 1.000) | 0.642 | `07475e1` |
 | word_ranker | 0.223 (0.201 to 0.248) | 0.160 (0.141 to 0.180) | 0.901 (0.885 to 0.917) | 0.652 | `07475e1` |
 | word_ranker_always_quotes | 0.146 (0.131 to 0.162) | 0.175 (0.155 to 0.199) | 0.000 (0.000 to 0.000) | 0.081 | `07475e1` |
+| always_none | 0.000 (0.000 to 0.000) | 0.000 (0.000 to 0.000) | 1.000 (1.000 to 1.000) | 0.642 | `07475e1` |
 
 <!-- results:contracts_validation:end -->
 

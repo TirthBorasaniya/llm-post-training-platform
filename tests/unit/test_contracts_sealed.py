@@ -37,9 +37,12 @@ def test_combined_answers_have_the_counts_that_chose_the_threshold() -> None:
 def test_a_release_without_hand_off_is_its_adapter() -> None:
     data = make_split(20, 1)
     rows = small_rows(data, 2, 0.4)
-    predictions, report = release_predictions(data, release_with(0.0), rows, None, 10)
+    release = release_with(0.0)
+    predictions, report = release_predictions(data, release, rows, None, 10)
     assert predictions == collect(data.contracts, rows)[0]
     assert report["handoff"]["share"] == 0.0 and "large_only" not in report["handoff"]
+    # the README finds the cost and the training time of the release by this name
+    assert report["handoff"]["system"] == release.system
 
 
 def test_the_frozen_confidence_and_threshold_decide_what_is_handed_off() -> None:

@@ -16,6 +16,8 @@ BLOCK_PATTERN = re.compile(
     re.DOTALL,
 )
 SCANNED_FILES = ("README.md", "docs/DATA.md")
+# name of a release as it is served in the results of the test split, after the release's own name
+RELEASE_SUFFIX = "-release"
 
 
 # ============= Formatting =============
@@ -320,9 +322,15 @@ def _with_interval(rate: dict[str, Any]) -> str:
     return f"{num(rate['value'])} ({num(rate['low'])} to {num(rate['high'])})"
 
 
+def _f1(entry: dict[str, Any]) -> float:
+    """Return the F1 of a system for sorting; an undefined one comes last."""
+    return float(entry["overall"]["f1"]["value"] or 0.0)
+
+
 def render_contracts(result: dict[str, Any]) -> str:
-    """Clause extraction table, with present and absent questions apart."""
-    systems = result["metrics"]["systems"]
+    """Clause extraction table, best F1 first, with present and absent questions apart."""
+    ordered = sorted(result["metrics"]["systems"].items(), key=lambda item: -_f1(item[1]))
+    systems = dict(ordered)
     rows = [
         [
             name,
@@ -381,8 +389,16 @@ def render_contracts_speed(result: dict[str, Any]) -> str:
         for name, run in metrics["training"].items()
     ]
     headers = ["Run", "Tokens/s", "Peak GiB per GPU", "Steps in full", "Projected hours"]
-    answers = f"Serving answered {num(metrics['answers_per_second'], 0)} questions per second."
-    return f"{caption(result)}\n\n{table(headers, rows)}\n\n{answers}"
+    text = f"Serving answered {num(metrics['answers_per_second'], 0)} questions per second."
+    for name, run in metrics["training"].items():
+        trial = run.get("micro_batch")
+        if trial and "seconds" in trial:
+            text += (
+                f" The gradient of one {name} step took {num(trial['configured_seconds'], 1)} s in "
+                f"micro-batches of {trial['configured']} and {num(trial['seconds'], 1)} s in "
+                f"micro-batches of {max(map(int, trial['peak_gib']))}, for the same completions."
+            )
+    return f"{caption(result)}\n\n{table(headers, rows)}\n\n{text}"
 
 
 def render_contracts_checkpoints(result: dict[str, Any]) -> str:
@@ -518,9 +534,85 @@ def render_contracts_load(result: dict[str, Any]) -> str:
     return f"{caption(result)}\n\n{table(headers, rows)}\n\n{within} {change}"
 
 
+def _metrics(path: Path) -> dict[str, Any]:
+    """Return the metrics of a results file, or nothing when it does not exist."""
+    return dict(read_json(path)["metrics"]) if path.is_file() else {}
+
+
+def contract_headline(results_root: Path) -> list[str]:
+    """
+    Return the main numbers of the newest contract release that was scored on the test split.
+
+    Validation scores do not appear here. The model was chosen by them, so they are too high for it.
+    """
+    tested = _metrics(results_root / "contracts_test.json").get("systems", {})
+    releases = [key for key in tested if key.endswith(RELEASE_SUFFIX)]
+    if not releases:
+        return []
+    # a run id starts with the time of the run
+    name = max(releases, key=lambda key: str(tested[key]["run_id"]))
+    release, version = tested[name], name.removesuffix(RELEASE_SUFFIX)
+    overall, handoff = release["overall"], release["handoff"]
+    lines = [
+        f"- Release {version} on {release['contracts']} test contracts: F1 "
+        f"{_with_interval(overall['f1'])}, recall {num(overall['present_recall']['value'])} on "
+        f"clauses that are present, accuracy {num(overall['absent_accuracy']['value'])} on clauses "
+        "that are absent."
+    ]
+    others = {
+        key.removeprefix(f"{version}-"): entry
+        for key, entry in tested.items()
+        if key.startswith(f"{version}-") and key != name
+    }
+    if others:
+        ordered = sorted(others.items(), key=lambda item: -_f1(item[1]))
+        scores = ", ".join(
+            f"{key} {num(entry['overall']['f1']['value'])}" for key, entry in ordered
+        )
+        lines.append(f"- F1 of other systems on the same contracts: {scores}.")
+    large = handoff["large_model"]
+    if handoff["share"]:
+        lines.append(f"- It hands {handoff['share']:.1%} of the window questions to {large}.")
+    cost = _metrics(results_root / "contracts_handoff.json").get("systems", {})
+    if "shares" in cost.get(handoff["system"], {}):
+        lines.append(_cost_line(cost[handoff["system"]]))
+    run, _, checkpoint = handoff["system"].rpartition("/checkpoint-")
+    curves = _metrics(results_root / "contracts_checkpoints.json").get("runs", {})
+    for point in curves.get(run, {}).get("points", []):
+        if str(point["step"]) == checkpoint:
+            lines.append(f"- Its last training stage took {num(point['gpu_hours'], 2)} GPU hours.")
+    load = results_root / "contracts_load.json"
+    metrics = _metrics(load)
+    if metrics.get("release") == version and metrics["contracts_per_minute_within_limit"]:
+        hardware = read_json(load)["environment"]["hardware"]
+        machine = f"One {hardware['gpu_model']}" if hardware["gpu_count"] else "A CPU"
+        lines.append(
+            f"- {machine} serves "
+            f"{num(metrics['contracts_per_minute_within_limit'], 0)} contracts per minute with a "
+            f"p95 of at most {num(metrics['p95_limit_seconds'], 0)} s per contract."
+        )
+    return lines
+
+
+def _cost_line(system: dict[str, Any]) -> str:
+    """Return what a contract costs with the chosen hand-off and when a dedicated GPU pays."""
+    chosen, large = system["chosen"], system["large_model"]
+    volume = chosen["break_even_contracts_per_day"]
+    pays = (
+        f"A dedicated GPU never costs less than {large} alone."
+        if volume is None
+        else f"A dedicated GPU costs less than {large} alone from {num(volume, 0)} contracts per "
+        "day on."
+    )
+    return (
+        f"- At list prices a contract costs ${chosen['usd_per_contract']:.4f} on a fully used GPU "
+        f"and ${system['large_only_usd_per_contract']:.4f} with {large} alone. {pays}"
+    )
+
+
 def render_headline(results_root: Path) -> str:
     """Compact list of the main numbers from whichever results exist."""
-    lines = []
+    lines = contract_headline(results_root)
     e3 = results_root / "e3_distillation.json"
     if e3.is_file():
         metrics = read_json(e3)["metrics"]

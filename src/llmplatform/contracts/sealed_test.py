@@ -56,6 +56,7 @@ def release_predictions(
         return summarize(counts, weights, data.scoring.confidence)
 
     handoff = {
+        "system": release.system,
         "large_model": release.large_model,
         "threshold": release.threshold,
         "share": float(handed.mean()),
