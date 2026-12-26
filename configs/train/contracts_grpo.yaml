@@ -63,4 +63,6 @@ grpo:
     # 600 present windows noise reaches it in under 0.3 percent of runs
     max_none_rise: 0.10
     enforce: true
+    compare_windows: 0
+    # used without vLLM only
     batch_size: 32

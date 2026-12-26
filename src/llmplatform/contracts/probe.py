@@ -2,7 +2,8 @@
 
 import json
 import logging
-from collections.abc import Sequence
+import time
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -17,9 +18,42 @@ from llmplatform.contracts.guard import (
     read_history,
     stop_step,
 )
-from llmplatform.contracts.predict import generate_greedy
+from llmplatform.contracts.predict import chat_texts, generate_greedy
 
 logger = logging.getLogger(__name__)
+
+# ============= Engine =============
+
+
+def engine_answerer(
+    trainer: Any, prompts: Sequence[str], max_new_tokens: int
+) -> Callable[[], list[str]]:
+    """
+    Return a function that answers fixed prompts greedily with the trainer's vLLM.
+
+    The trainer sends its weights to vLLM only before it samples, so the copy there is one step
+    behind after an optimizer step. The function sends them first and tells the trainer, which
+    then does not send the same weights again.
+    """
+    from vllm import SamplingParams
+
+    tokenizer = trainer.processing_class
+    inputs = [
+        {"prompt_token_ids": tokenizer(text, add_special_tokens=False)["input_ids"]}
+        for text in chat_texts(tokenizer, prompts)
+    ]
+    sampling = SamplingParams(temperature=0.0, repetition_penalty=1.0, max_tokens=max_new_tokens)
+
+    def answer() -> list[str]:
+        engine, step = trainer.vllm_generation, trainer.state.global_step
+        if trainer._last_loaded_step != step:
+            engine.sync_weights()
+            trainer._last_loaded_step = step
+        outputs = engine.llm.generate(inputs, sampling_params=sampling, use_tqdm=False)
+        return [str(output.outputs[0].text) for output in outputs]
+
+    return answer
+
 
 # ============= Callback =============
 
@@ -48,6 +82,12 @@ class ProbeCallback(TrainerCallback):
         self.settings = settings
         self.max_new_tokens = max_new_tokens
         self.path = output_dir / PROBE_FILENAME
+        self.prompts = [str(row["prompt"][0]["content"]) for row in self.rows]
+        self._engine: Callable[[], list[str]] | None = None
+
+    def use_engine(self, trainer: Any) -> None:
+        """Answer through the vLLM of ``trainer`` instead of Transformers, which is far slower."""
+        self._engine = engine_answerer(trainer, self.prompts, self.max_new_tokens)
 
     # ----- rules -----
 
@@ -90,16 +130,43 @@ class ProbeCallback(TrainerCallback):
 
     # ----- events -----
 
-    def _check(self, model: Any, step: int) -> None:
+    def _generate(self, model: Any, prompts: Sequence[str]) -> list[str]:
+        """Answer with Transformers and the training model itself."""
         was_training = model.training
         model.eval()
         answers: list[str] = []
-        size = self.settings.batch_size
-        for start in range(0, len(self.rows), size):
-            prompts = [row["prompt"][0]["content"] for row in self.rows[start : start + size]]
-            answers += generate_greedy(model, self.tokenizer, prompts, self.max_new_tokens)
+        for start in range(0, len(prompts), self.settings.batch_size):
+            batch = prompts[start : start + self.settings.batch_size]
+            answers += generate_greedy(model, self.tokenizer, batch, self.max_new_tokens)
         model.train(was_training)
-        row = {"step": step, **probe_metrics(self.rows, answers)}
+        return answers
+
+    def _compare(self, model: Any, answers: Sequence[str]) -> dict[str, Any]:
+        """
+        Answer the first windows with the training model too and compare.
+
+        Different answers mean that vLLM does not have the trained weights. Some differ in any
+        case: its copy holds the adapter merged into 16-bit weights, and its kernels round
+        differently.
+        """
+        count = min(self.settings.compare_windows, len(self.rows))
+        rows, direct = self.rows[:count], self._generate(model, self.prompts[:count])
+        same = sum(ours == theirs for ours, theirs in zip(direct, answers, strict=False))
+        return {
+            "windows": count,
+            "same_answers": same / count,
+            "engine": probe_metrics(rows, answers[:count]),
+            "trainer": probe_metrics(rows, direct),
+        }
+
+    def _check(self, model: Any, step: int, o_last: bool = False) -> None:
+        started = time.perf_counter()
+        answers = self._engine() if self._engine else self._generate(model, self.prompts)
+        row: dict[str, Any] = {"step": step, **probe_metrics(self.rows, answers)}
+        row["seconds"] = time.perf_counter() - started
+        row["generator"] = "vllm" if self._engine else "transformers"
+        if self._engine and o_last and self.settings.compare_windows:
+            row["comparison"] = self._compare(model, answers)
         logger.info("probe", extra=row)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with open(self.path, "a", encoding="utf-8") as handle:
@@ -112,8 +179,9 @@ class ProbeCallback(TrainerCallback):
 
     def on_step_end(self, args: Any, state: Any, control: Any, **kwargs: Any) -> None:
         due = state.global_step % self.settings.every_steps == 0
-        if args.process_index == 0 and (due or state.global_step >= state.max_steps):
-            self._check(kwargs["model"], state.global_step)
+        last = state.global_step >= state.max_steps
+        if args.process_index == 0 and (due or last):
+            self._check(kwargs["model"], state.global_step, last)
         if self.has_collapsed():
             history = self.history()
             logger.warning("stopping: %s", drawback(history[-1], history[0], self.settings))

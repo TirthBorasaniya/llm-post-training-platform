@@ -48,6 +48,18 @@ def hf_answerer(model_path: str, max_new_tokens: int, o_cpu: bool = False) -> An
     return answer
 
 
+def chat_texts(tokenizer: Any, prompts: Sequence[str]) -> list[str]:
+    """Return every prompt as the user turn of the chat template, ready for an answer."""
+    return [
+        str(
+            tokenizer.apply_chat_template(
+                [{"role": "user", "content": prompt}], add_generation_prompt=True, tokenize=False
+            )
+        )
+        for prompt in prompts
+    ]
+
+
 def generate_greedy(
     model: Any, tokenizer: Any, prompts: Sequence[str], max_new_tokens: int
 ) -> list[str]:
@@ -59,12 +71,7 @@ def generate_greedy(
     """
     import torch
 
-    texts = [
-        tokenizer.apply_chat_template(
-            [{"role": "user", "content": prompt}], add_generation_prompt=True, tokenize=False
-        )
-        for prompt in prompts
-    ]
+    texts = chat_texts(tokenizer, prompts)
     side, tokenizer.padding_side = tokenizer.padding_side, "left"
     batch = tokenizer(texts, return_tensors="pt", padding=True, add_special_tokens=False)
     tokenizer.padding_side = side

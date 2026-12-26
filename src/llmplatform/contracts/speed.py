@@ -24,6 +24,8 @@ SECONDS_PER_HOUR = 3600.0
 # a full run is given this much more time than its projection
 TIME_MARGIN = 1.25
 LARGEST_MEMORY_SHARE = 0.9
+# rounding changes some answers; below this share vLLM has other weights than the trainer
+SMALLEST_AGREEMENT = 0.5
 # GRPO runs planned per SFT format, and the total above which the plan has to change
 GRPO_SEEDS = 3
 LARGEST_TOTAL_HOURS = 40.0
@@ -138,6 +140,14 @@ def run_plan(
                 f"{first['present_answered_none']:.3f} to {last['present_answered_none']:.3f}, "
                 f"absent accuracy {first['absent_accuracy']:.3f} to {last['absent_accuracy']:.3f}"
             )
+            if comparison := last.get("comparison"):
+                notes.append(
+                    f"{name}: a check takes {last['seconds']:.0f} s through vLLM, which answers "
+                    f"{comparison['same_answers']:.0%} of {comparison['windows']} windows as the "
+                    "training model does"
+                )
+                if comparison["same_answers"] < SMALLEST_AGREEMENT:
+                    reasons.append(f"{name}: vLLM does not answer like the training model")
             if not guard["can_learn"]:
                 notes.append(
                     f"{name}: a full run would refuse this start, it needs a recall of "

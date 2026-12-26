@@ -1,6 +1,9 @@
 """Contract extraction trains, stops a collapse, answers, and scores on a tiny CPU model."""
 
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -19,6 +22,7 @@ from llmplatform.smoke.contracts import (
     score_small,
     train_stage,
 )
+from tests.e2e import engine_stub
 
 pytestmark = pytest.mark.slow
 
@@ -111,3 +115,73 @@ def test_grpo_refuses_the_model_before_sft(data: SmallData) -> None:
     (check,) = read_jsonl(output / PROBE_FILENAME)
     assert check["step"] == 0 and check["present_recall"] < 0.2
     assert not list(output.glob("checkpoint-*")) and not (output / "adapter").exists()
+
+
+# ============= vLLM =============
+
+RUN_STAGE = """
+import sys
+from pathlib import Path
+from llmplatform.train.config import StagePaths, load_train_config
+from llmplatform.train.stages import run_stage
+
+config, start, data, output, *overrides = sys.argv[1:]
+paths = StagePaths(start, None, Path(data), Path(output))
+run_stage(load_train_config(config, overrides), paths, o_cpu=True)
+"""
+
+
+@pytest.fixture(scope="module")
+def engine_run(
+    data: SmallData, sft: Path, root: Path, tmp_path_factory: pytest.TempPathFactory
+) -> tuple[Path, list[dict]]:
+    """GRPO through the trainer's own vLLM code; returns the run and the calls of the engine."""
+    folder = tmp_path_factory.mktemp("engine")
+    engine_stub.install(folder)
+    output, log = data.root / "checkpoints/engine", folder / "calls.jsonl"
+    command = [sys.executable, "-c", RUN_STAGE, str(root / "configs/train/contracts_grpo.yaml")]
+    command += [str(sft), str(data.root / "contracts/contracts_grpo.jsonl"), str(output)]
+    # a high learning rate, so that a model one step behind gives other answers
+    changes = ["grpo.use_vllm=true", "grpo.probe.compare_windows=20", "optim.learning_rate=1e-2"]
+    changes += ["grpo.probe.enforce=false"]
+    environment = {
+        **os.environ,
+        "PYTHONPATH": f"{folder}:{root / 'src'}",
+        "ENGINE_STUB_LOG": str(log),
+    }
+    done = subprocess.run(
+        [*command, *GRPO_OVERRIDES, *changes], env=environment, capture_output=True, text=True
+    )
+    assert done.returncode == 0, done.stderr[-3000:]
+    return output, read_jsonl(log)
+
+
+def test_probe_answers_come_from_the_engine_with_the_weights_of_the_step(
+    engine_run: tuple[Path, list[dict]],
+) -> None:
+    output, calls = engine_run
+    checks = read_jsonl(output / PROBE_FILENAME)
+    assert [check["step"] for check in checks] == [0, *range(2, GRPO_STEPS + 1, 2)]
+    assert {check["generator"] for check in checks} == {"vllm"}
+    assert all(check["seconds"] > 0 for check in checks)
+    # training moved the answers, and the engine moved with it
+    assert checks[0]["absent_accuracy"] != checks[-1]["absent_accuracy"]
+    comparison = checks[-1]["comparison"]
+    assert comparison["windows"] == 20 and comparison["same_answers"] == 1.0
+    assert comparison["engine"] == comparison["trainer"]
+    assert not any("comparison" in check for check in checks[:-1])
+
+
+def test_the_engine_gets_every_weight_once_per_step(
+    engine_run: tuple[Path, list[dict]],
+) -> None:
+    _, calls = engine_run
+    syncs = [call for call in calls if call["kind"] == "sync"]
+    # before the first step and after each one, although checks and samples both need them
+    assert len(syncs) == GRPO_STEPS + 1 and all(call["complete"] for call in syncs)
+    generations = [call for call in calls if call["kind"] == "generate"]
+    greedy = [call for call in generations if call["temperature"] == 0.0]
+    assert len(greedy) == 4 and len(generations) == 4 + GRPO_STEPS
+    # Qwen 2.5 ships a repetition penalty, which works against quoting
+    assert all(call["repetition_penalty"] == 1.0 for call in generations)
+    assert {(call["prompts"], call["max_tokens"]) for call in greedy} == {(20, 24)}

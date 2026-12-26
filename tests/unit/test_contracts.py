@@ -657,6 +657,7 @@ GUARD = SimpleNamespace(
     patience=2,
     max_none_rise=0.10,
     enforce=True,
+    compare_windows=0,
     batch_size=4,
 )
 
@@ -670,7 +671,7 @@ def probe(
     callback = ProbeCallback([], None, tmp_path, SimpleNamespace(**{**vars(GUARD), **changes}), 8)
     values = iter(zip(recalls, none or [0.2] * len(recalls), strict=True))
 
-    def check(model: Any, step: int) -> None:
+    def check(model: Any, step: int, last: bool = False) -> None:
         recall, share = next(values)
         row = {"step": step, "present_recall": recall, "present_answered_none": share}
         with open(callback.path, "a") as handle:
@@ -962,6 +963,20 @@ def test_run_plan_tells_a_collapse_from_a_start_that_is_too_weak(tmp_path: Path)
     weak = {**grpo, "guard": {**collapsed["guard"], "can_learn": False}}
     text, stop = run_plan({**training, "contracts_grpo": weak}, 80.0, "07:55:00")
     assert not stop and "would refuse this start" in text
+
+
+@pytest.mark.parametrize(("same", "stops"), [(0.9, False), (0.1, True)])
+def test_run_plan_stops_when_the_engine_has_other_weights(
+    tmp_path: Path, same: float, stops: bool
+) -> None:
+    from llmplatform.contracts.speed import run_plan
+
+    write_check(tmp_path, [2.0, 1.0], [1.0, 0.5])
+    training = check_report(tmp_path)["training"]
+    comparison = {"windows": 64, "same_answers": same}
+    training["contracts_grpo"]["guard"]["last"].update(seconds=31.0, comparison=comparison)
+    text, stop = run_plan(training, 80.0, "07:55:00")
+    assert stop is stops and f"31 s through vLLM, which answers {same:.0%} of 64 windows" in text
 
 
 def test_the_report_of_the_check_needs_no_training_library() -> None:

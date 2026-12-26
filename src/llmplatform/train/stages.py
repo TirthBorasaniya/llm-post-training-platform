@@ -271,6 +271,8 @@ def run_stage(
         callbacks=callbacks,
         **extra,
     )
+    if probe is not None and args.use_vllm:
+        probe.use_engine(trainer)
     resume = latest_checkpoint(paths.output_dir) if o_resume else None
     if resume is not None:
         logger.info("resuming", extra={"checkpoint": str(resume)})

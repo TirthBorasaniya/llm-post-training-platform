@@ -46,7 +46,8 @@ train_part contracts_sft_shared contracts_sft train "${SHARED[@]}" "${SHORT[@]}"
 # finds almost no clause, which teaches GRPO nothing but "none". The guard only records, because a
 # speed needs all steps; the plan says what it would have done
 train_part contracts_grpo contracts_grpo "$(pick_env grpo train)" \
-  --set "model.init=run:${RUNS[0]}" --set grpo.probe.enforce=false "${SHORT[@]}"
+  --set "model.init=run:${RUNS[0]}" --set grpo.probe.enforce=false \
+  --set grpo.probe.compare_windows=64 "${SHORT[@]}"
 
 SERVER=(--max-model-len 4096 --mem-fraction 0.85)
 CONTRACTS=8

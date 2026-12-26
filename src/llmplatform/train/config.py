@@ -107,6 +107,8 @@ class ProbeSection(_Section):
     max_none_rise: float
     # off only for runs that measure speed: the checks are recorded and nothing is stopped
     enforce: bool
+    # with vLLM, windows that the training model answers too at the last check, for comparison
+    compare_windows: int
     batch_size: int
 
 
