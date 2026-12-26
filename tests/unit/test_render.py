@@ -256,3 +256,134 @@ def test_each_renderer_handles_its_schema(tmp_path: Path) -> None:
     assert "| sft | `a/b` | 100 | 50 |" in outputs["data_manifest"]
     assert render_block("headline", results).count("\n") >= 0
     assert table(["a"], [["1"]]) == "| a |\n|---|\n| 1 |"
+
+
+# ============= Contract extraction =============
+
+
+LARGE_ONLY = {"large_only_usd_per_contract": 0.009}
+
+
+def rate(value: float) -> dict[str, float]:
+    return {"value": value, "low": value - 0.02, "high": value + 0.02}
+
+
+def system(f1: float, run_id: str = "2026-01-01", **extra: Any) -> dict[str, Any]:
+    """One entry of a summary of scored systems."""
+    overall = {
+        "f1": rate(f1),
+        "present_recall": rate(0.7),
+        "absent_accuracy": rate(0.9),
+        "question_accuracy": rate(0.8),
+        "questions": 4182,
+        "absent_share": 0.68,
+    }
+    return {
+        "contracts": 102,
+        "overall": overall,
+        "git_sha": "abc1234",
+        "run_id": run_id,
+        **extra,
+    }
+
+
+def write_release_results(results: Path, share: float = 0.05) -> None:
+    """Write the summaries of a tested release and of its hand-off, training, and load."""
+    trained = "contracts_sft/checkpoint-1906"
+    handoff = {"system": trained, "large_model": "large", "share": share, "threshold": 0.5}
+    systems = {
+        "v1-always_none": system(0.0),
+        "v1-base": system(0.1),
+        "v1-large": system(0.6),
+        "v1-release": system(
+            0.72, "2026-01-02", handoff={**handoff, "small_only": system(0.7)["overall"]}
+        ),
+        "v0-release": system(
+            0.5, "2026-01-01", handoff={**handoff, "small_only": system(0.5)["overall"]}
+        ),
+    }
+    write(results, "contracts_test.json", {"split": "test", "systems": systems})
+    chosen = {"usd_per_contract": 0.0021, "break_even_contracts_per_day": 5400.0}
+    cost = {"shares": [], "chosen": chosen, "large_model": "large"} | LARGE_ONLY
+    other = {**cost, "chosen": {**chosen, "usd_per_contract": 0.5}}
+    costs = {"contracts_grpo/checkpoint-497": other, trained: cost}
+    write(results, "contracts_handoff.json", {"systems": costs})
+    validation = {"v1-release": system(0.99, "2026-01-03", handoff=handoff)}
+    write(results, "contracts_validation.json", {"systems": validation})
+    points = [{"step": 250, "gpu_hours": 0.2}, {"step": 1906, "gpu_hours": 1.31}]
+    write(results, "contracts_checkpoints.json", {"runs": {"contracts_sft": {"points": points}}})
+    load = {"release": "v1", "contracts_per_minute_within_limit": 41.7, "p95_limit_seconds": 5}
+    write(results, "contracts_load.json", load)
+
+
+def test_headline_reports_the_newest_tested_release(tmp_path: Path) -> None:
+    results = tmp_path / "results"
+    write_release_results(results)
+    assert render_block("headline", results).splitlines() == [
+        "- Release v1 on 102 test contracts: F1 0.720 (0.700 to 0.740), recall 0.700 on clauses "
+        "that are present, accuracy 0.900 on clauses that are absent.",
+        "- F1 of other systems on the same contracts: large 0.600, base 0.100, always_none 0.000.",
+        "- It hands 5.0% of the window questions to large.",
+        "- At list prices a contract costs $0.0021 on a fully used GPU and $0.0090 with large "
+        "alone. A dedicated GPU costs less than large alone from 5400 contracts per day on.",
+        "- Its last training stage took 1.31 GPU hours.",
+        "- One Test GPU serves 42 contracts per minute with a p95 of at most 5 s per contract.",
+    ]
+
+
+def test_headline_is_empty_until_a_release_was_tested(tmp_path: Path) -> None:
+    """The model was chosen by its validation score, so that one is not shown instead."""
+    results = tmp_path / "results"
+    write_release_results(results)
+    write(results, "contracts_test.json", {"systems": {"v1-base": system(0.1)}})
+    assert render_block("headline", results) == ""
+
+
+def test_headline_leaves_out_the_load_of_another_release(tmp_path: Path) -> None:
+    results = tmp_path / "results"
+    write_release_results(results)
+    load = {"release": "v2", "contracts_per_minute_within_limit": 41.7, "p95_limit_seconds": 5}
+    write(results, "contracts_load.json", load)
+    assert "per minute" not in render_block("headline", results)
+
+
+def test_headline_leaves_out_what_was_not_measured(tmp_path: Path) -> None:
+    results = tmp_path / "results"
+    write_release_results(results, share=0.0)
+    metrics = {"release": "v1", "contracts_per_minute_within_limit": None, "p95_limit_seconds": 5}
+    write(results, "contracts_load.json", metrics)
+    never = {"usd_per_contract": 0.02, "break_even_contracts_per_day": None}
+    cost = {"shares": [], "chosen": never, "large_model": "large"} | LARGE_ONLY
+    trained = {"contracts_sft/checkpoint-1906": cost}
+    write(results, "contracts_handoff.json", {"systems": trained})
+    text = render_block("headline", results)
+    assert "hands" not in text and "per minute" not in text
+    assert "A dedicated GPU never costs less than large alone." in text
+
+
+def test_systems_are_listed_by_their_f1(tmp_path: Path) -> None:
+    results = tmp_path / "results"
+    undefined = system(0.0)
+    undefined["overall"]["f1"] = {"value": None, "low": None, "high": None}
+    systems = {"a": undefined, "b": system(0.4), "c": system(0.7)}
+    write(results, "contracts_validation.json", {"systems": systems})
+    text = render_block("contracts_validation", results)
+    assert text.index("| c |") < text.index("| b |") < text.index("| a | n/a |")
+
+
+def test_speed_table_compares_the_micro_batches_of_one_gpu(tmp_path: Path) -> None:
+    results = tmp_path / "results"
+    run: dict[str, Any] = {"tokens_per_second": 15000.0, "peak_memory_gib_per_gpu": 9.0}
+    run |= {"full_run_steps": 497, "projected_hours": 1.5}
+    trial: dict[str, Any] = {"configured": 2, "configured_seconds": 21.0, "seconds": 8.0}
+    trial |= {"peak_gib": {"2": 6.0, "16": 20.0, "64": 50.0}}
+    training = {"contracts_sft": dict(run), "contracts_grpo": {**run, "micro_batch": trial}}
+    write(results, "contracts_speed.json", {"training": training, "answers_per_second": 200.0})
+    text = render_block("contracts_speed", results)
+    assert (
+        "The gradient of one contracts_grpo step took 21.0 s in micro-batches of 2 and 8.0 s in "
+        "micro-batches of 64, for the same completions." in text
+    )
+    training["contracts_grpo"]["micro_batch"] = None
+    write(results, "contracts_speed.json", {"training": training, "answers_per_second": 200.0})
+    assert "micro-batches" not in render_block("contracts_speed", results)

@@ -14,13 +14,21 @@ CANDIDATE ?=
 REFERENCE ?=
 REPO ?= teacher
 KIND ?= cpu
+RUN_NAME ?=
+SEED ?=
+SPLIT ?=
+RELEASE ?=
+LIMIT ?=
 
 .PHONY: setup lint test check test-launch test-slow test-integration clean \
-	sync pull-results setup-envs env-info compile-envs \
+	sync pull-results setup-envs env-info compile-envs check-wheels \
 	data judge-prompts train scaling merge set-teacher eval generate eval-variant judge judge-local e1-summary \
 	distill teacher-gen sft-baseline e3 quantize gguf cards publish \
 	serve-bench benchmark agent-traces agent-bench speculative disagg \
 	chart-check up down logs loadtest k8s-up k8s-load k8s-report k8s-down \
+	contracts-data contracts-baselines contracts-check contracts-train contracts-predict \
+	contracts-checkpoints contracts-gate contracts-handoff contracts-package contracts-load \
+	contracts-test contracts-test-score contracts-large contracts-summary contracts-release-summary \
 	demo smoke results results-check
 
 # ============= Development =============
@@ -77,6 +85,11 @@ env-info:
 
 compile-envs:
 	scripts/compile_envs.sh
+	$(MAKE) check-wheels
+
+# looks inside new pins for the CUDA version they were built for; reads about 1 GB for all of them
+check-wheels:
+	uv run python -m llmplatform.common.wheel_libraries
 
 # ============= Data =============
 
@@ -174,6 +187,71 @@ speculative:
 
 disagg:
 	$(RUN) disagg --gpus 2
+
+# ============= Contract clause extraction =============
+
+contracts-data:
+	$(RUN) contracts_data
+
+# scores "always none" and a word ranker on the validation contracts; no GPU
+contracts-baselines:
+	uv run python scripts/contracts.py baselines
+	uv run python scripts/contracts.py summary
+
+contracts-check:
+	$(RUN) contracts_check --gpus 1
+
+# make contracts-train STAGE=contracts_sft [RUN_NAME=contracts_sft_s43 SEED=43 CHAIN=K]
+contracts-train:
+	$(RUN) contracts_train --gpus $(GPUS) --chain $(CHAIN) -- --stage $(STAGE) \
+		$(if $(RUN_NAME),--run $(RUN_NAME)) $(if $(SEED),--set seed=$(SEED))
+
+# make contracts-predict RUN_NAME=contracts_sft, or RUN_NAME=base_1_5b SPLIT=test RELEASE=v1
+contracts-predict:
+	$(RUN) contracts_predict --gpus 1 -- --run $(RUN_NAME) \
+		$(if $(SPLIT),--split $(SPLIT)) $(if $(RELEASE),--release $(RELEASE))
+
+# scores every checkpoint of a run; make contracts-checkpoints RUN_NAME=contracts_sft
+contracts-checkpoints:
+	$(RUN) contracts_checkpoints --gpus 1 -- --run $(RUN_NAME)
+
+# hosted large model, no GPU, needs CEREBRAS_API_KEY in .env; make contracts-large LIMIT=3 shows the price first
+contracts-large:
+	uv run python scripts/contracts.py large --env-file .env $(if $(LIMIT),--limit $(LIMIT)) \
+		$(if $(SPLIT),--split $(SPLIT)) $(if $(RELEASE),--release $(RELEASE))
+
+contracts-summary:
+	uv run python scripts/contracts.py summary $(if $(SPLIT),--split $(SPLIT))
+
+# fails when the candidate may not replace the released version; both need saved validation answers
+contracts-gate:
+	uv run python scripts/contracts_release.py gate --candidate $(CANDIDATE) --released $(RELEASED)
+
+# confidence and hand-off threshold from saved validation answers, no GPU; make contracts-handoff
+# SYSTEM=<run>/checkpoint-<step>, with NO_LARGE=1 while the large model has not answered
+contracts-handoff:
+	uv run python scripts/contracts_release.py handoff --name $(SYSTEM) $(if $(NO_LARGE),--no-large)
+
+# release folder of a checkpoint that passed the gate; make contracts-package RELEASE=v1
+# SYSTEM=<run>/checkpoint-<step>
+contracts-package:
+	uv run python scripts/contracts_release.py package --name $(RELEASE) --system $(SYSTEM)
+
+# load test with a switch and a rollback; make contracts-load RELEASE=v1 NEXT=v2
+contracts-load:
+	$(RUN) contracts_load --gpus 1 -- --release $(RELEASE) --next $(NEXT)
+
+# test questions for the release in use, on a GPU; make contracts-test RELEASE=v1
+contracts-test:
+	$(RUN) contracts_test --gpus 1 -- --release $(RELEASE)
+
+# scores those answers with the hand-off, once per release, no GPU
+contracts-test-score:
+	uv run python scripts/contracts_release.py test --release $(RELEASE)
+
+# tables of the release steps; needs the results of at least one of them
+contracts-release-summary:
+	uv run python scripts/contracts_release.py summary
 
 # ============= Kubernetes =============
 

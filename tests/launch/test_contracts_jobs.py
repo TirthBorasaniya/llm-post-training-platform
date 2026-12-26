@@ -1,0 +1,238 @@
+"""The clause extraction jobs pass the settings that the training and scoring code expects."""
+
+import re
+from collections.abc import Callable
+from dataclasses import fields
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from llmplatform.common.models import load_models
+from llmplatform.train.config import load_train_config, resolve_stage_paths
+from llmplatform.train.stages import build_stage_args, trainer_classes
+from tests.launch.conftest import SHARED_WINDOWS, JobRun
+
+pytestmark = pytest.mark.unit
+
+
+def fits(run: JobRun) -> list[tuple[str, list[str]]]:
+    """Return the environment and arguments of every training call."""
+    return [
+        (call["env"], call["argv"][call["argv"].index("fit") :])
+        for call in run.calls
+        if "fit" in call["argv"]
+    ]
+
+
+def config_of(root: Path, arguments: list[str]):
+    overrides = [arguments[i + 1] for i, item in enumerate(arguments) if item == "--set"]
+    return load_train_config(root / arguments[arguments.index("--config") + 1], overrides)
+
+
+def test_check_job_runs_every_path_with_valid_settings(
+    root: Path, job_runs: dict[str, JobRun]
+) -> None:
+    calls = fits(job_runs["contracts-check"])
+    assert [env for env, _ in calls] == ["train", "train", "grpo"]
+    configs = [config_of(root, arguments) for _, arguments in calls]
+    assert [config.data.format for config in configs[:2]] == ["completion", "answers"]
+    assert {config.optim.max_steps for config in configs} == {60}
+    # GRPO starts from the SFT model of the same check, not from the base model
+    paths = resolve_stage_paths(configs[2], load_models(), "/ckpt", "/data")
+    assert paths.model_path == "/ckpt/check/contracts_sft/merged"
+    # the steps of a speed measurement come from one process
+    assert all("--no-resume" in arguments for _, arguments in calls)
+
+
+def flat(settings: dict[str, Any], prefix: str = "") -> dict[str, Any]:
+    """Return nested settings as one level with dotted names."""
+    result: dict[str, Any] = {}
+    for name, value in settings.items():
+        if isinstance(value, dict):
+            result |= flat(value, f"{prefix}{name}.")
+        else:
+            result[f"{prefix}{name}"] = value
+    return result
+
+
+def test_check_job_differs_from_the_full_runs_only_where_it_must(
+    root: Path, job_runs: dict[str, JobRun]
+) -> None:
+    """What the check leaves out fails first in a full run, after its wait in the queue."""
+    checks = fits(job_runs["contracts-check"])
+    full = [
+        call
+        for name in ("contracts-sft", "contracts-sft-shared", "contracts-grpo")
+        for call in fits(job_runs[name])
+    ]
+    length = {"optim.max_steps", "checkpointing.save_steps"}
+    # GRPO has only a short SFT model to start from, and a speed needs all of its steps
+    start = {"model.init", "grpo.probe.enforce", "grpo.probe.compare_windows"}
+    for (check_env, check), (full_env, run), allowed in zip(
+        checks, full, (length, length, length | start), strict=True
+    ):
+        assert check_env == full_env
+        ours, theirs = (flat(config_of(root, call).model_dump()) for call in (check, run))
+        assert {name for name in ours if ours[name] != theirs[name]} <= allowed
+        assert ours["tracking.enabled"] is True
+    # and none of the jobs gives MLflow other variables than the rest
+    used = [
+        call["mlflow"] for run in job_runs.values() for call in run.calls if "fit" in call["argv"]
+    ]
+    assert used and all(variables == {} for variables in used)
+
+
+def test_the_runbook_gives_the_command_of_the_shared_window_run(root: Path) -> None:
+    text = (root / "docs/runbook.md").read_text(encoding="utf-8")
+    assert f"scripts/run_job.sh contracts_train -- {' '.join(SHARED_WINDOWS)}" in text
+
+
+@pytest.mark.parametrize("name", ["contracts-grpo", "contracts-grpo-no-trial"])
+def test_grpo_tries_micro_batches_first_and_trains_in_any_case(
+    job_runs: dict[str, JobRun], name: str
+) -> None:
+    commands = [argv[1:] for argv in job_runs[name].commands("python") if "--config" in argv]
+    assert [argv[0] for argv in commands] == ["micro-batch", "fit", "merge"]
+    # the choice belongs to these settings and this folder
+    assert commands[0][1:] == commands[1][1:]
+    # SFT has no engine to share the GPU with
+    sft = job_runs["contracts-sft"].commands("python")
+    assert not [argv for argv in sft if "micro-batch" in argv]
+
+
+def outputs(run: JobRun) -> list[str]:
+    """Return the output folder of every training call, below the checkpoints."""
+    return [
+        arguments[arguments.index("--output-dir") + 1].split("/checkpoints/")[1]
+        for _, arguments in fits(run)
+    ]
+
+
+def test_check_job_continues_after_the_finished_parts(job_runs: dict[str, JobRun]) -> None:
+    first, again = job_runs["contracts-check"], job_runs["contracts-check-again"]
+    parts = ["check/contracts_sft", "check/contracts_sft_shared", "check/contracts_grpo"]
+    assert outputs(first) == parts and outputs(again) == parts[2:]
+    merges = [argv for argv in again.commands("python") if "merge" in argv]
+    assert len(merges) == 1
+    for run in (first, again):
+        (server,) = run.commands("server")
+        assert server[2].endswith("/check/contracts_sft/merged")
+        (speed,) = (argv for argv in run.commands("python") if argv[1:2] == ["speed"])
+        # both report all parts, wherever they were measured
+        assert speed[speed.index("--runs") + 1 : speed.index("--answers")] == parts
+        (predict,) = (argv for argv in run.commands("python") if argv[1:2] == ["predict"])
+        name = predict[predict.index("--name") + 1]
+        assert name == speed[-1] == server[server.index("--served-model-name") + 1]
+        finish = [argv[-1] for argv in run.commands("python") if "--finish" in argv]
+        assert finish == ["check/answers"]
+
+
+def test_seed_runs_get_their_own_directory(root: Path, job_runs: dict[str, JobRun]) -> None:
+    run = job_runs["contracts-sft-seed"]
+    ((_, arguments),) = fits(run)
+    assert config_of(root, arguments).seed == 43
+    outputs = [
+        call["argv"][call["argv"].index("--output-dir") + 1]
+        for call in run.calls
+        if "--output-dir" in call["argv"]
+    ]
+    assert len(outputs) == 2 and all(path.endswith("/contracts_sft_s43") for path in outputs)
+
+
+def test_answers_come_from_the_served_model(job_runs: dict[str, JobRun]) -> None:
+    for name, model in (
+        ("contracts-predict", "contracts_sft"),
+        ("contracts-predict-test", "base_1_5b"),
+    ):
+        run = job_runs[name]
+        (server,) = run.commands("server")
+        assert server[server.index("--served-model-name") + 1] == model
+        predict, score = (
+            argv for argv in run.commands("python") if argv[0] == "scripts/contracts.py"
+        )
+        assert predict[predict.index("--name") + 1] == score[score.index("--name") + 1] == model
+        assert predict[predict.index("--base-url") + 1] == "http://127.0.0.1:8000/v1"
+        assert ("--release" in predict) == ("--release" in score) == (name.endswith("test"))
+
+
+def test_one_server_offers_every_checkpoint_of_a_run(job_runs: dict[str, JobRun]) -> None:
+    run = job_runs["contracts-checkpoints"]
+    (server,) = run.commands("server")
+    assert server[2].endswith("/hub/base")
+    modules = server[server.index("--lora-modules") + 1 :]
+    assert [item.split("=")[0] for item in modules] == ["checkpoint-250", "checkpoint-500"]
+    assert server[server.index("--max-lora-rank") + 1] == "32"
+    (client,) = (argv for argv in run.commands("python") if argv[1:2] == ["checkpoints"])
+    assert client[client.index("--run") + 1] == "contracts_sft"
+    assert client[client.index("--base-url") + 1] == "http://127.0.0.1:8000/v1"
+    # the windows are cut with the tokenizer of the served model
+    assert client[client.index("--tokenizer") + 1] == server[2]
+
+
+def test_load_test_serves_both_releases_with_adapters_loaded_at_run_time(
+    job_runs: dict[str, JobRun], engine_source: Callable[[str], Path]
+) -> None:
+    run = job_runs["contracts-load"]
+    (server,) = run.commands("server")
+    assert "--enable-lora" in server and "--lora-modules" not in server
+    # the largest of the two ranks, and room for both releases in one batch
+    assert server[server.index("--max-lora-rank") + 1] == "64"
+    assert server[server.index("--max-loras") + 1] == "2"
+    launch = next(argv for argv in run.commands("python") if "llmplatform.serve.launch" in argv)
+    variables = [launch[i + 1] for i, item in enumerate(launch) if item == "--env"]
+    # the server has the routes for loading adapters and for emptying its cache only with these
+    assert variables == ["VLLM_ALLOW_RUNTIME_LORA_UPDATING=True", "VLLM_SERVER_DEV_MODE=1"]
+    source = engine_source("vllm")
+    for variable in variables:
+        assert variable.split("=")[0] in (source / "envs.py").read_text()
+    routes = (source / "entrypoints/serve/lora/api_router.py").read_text()
+    assert '"/v1/load_lora_adapter"' in routes and '"/v1/unload_lora_adapter"' in routes
+    fields = (source / "entrypoints/serve/lora/protocol.py").read_text()
+    assert "lora_name: str" in fields and "lora_path: str" in fields
+    (client,) = (argv for argv in run.commands("python") if argv[1:2] == ["load-test"])
+    assert (
+        client[client.index("--release") + 1] == "v1" and client[client.index("--next") + 1] == "v2"
+    )
+
+
+def test_sealed_test_is_answered_by_the_adapter_of_the_release(
+    job_runs: dict[str, JobRun],
+) -> None:
+    run = job_runs["contracts-test"]
+    (server,) = run.commands("server")
+    assert server[2].endswith("/hub/base")  # the base model, not a merged one
+    ((name, path),) = (item.split("=") for item in server[server.index("--lora-modules") + 1 :])
+    assert name == "v2" and path.endswith("/releases/v2/adapter")
+    assert server[server.index("--max-lora-rank") + 1] == "64"
+    (client,) = (argv for argv in run.commands("python") if argv[1:2] == ["test-answers"])
+    assert client[client.index("--release") + 1] == "v2"
+    # scoring opens the split and stays a separate command
+    assert not [argv for argv in run.commands("python") if argv[1:2] in (["test"], ["score"])]
+
+
+@pytest.mark.parametrize("use_vllm", [True, False])
+def test_grpo_arguments_exist_in_the_pinned_trainer(root: Path, use_vllm: bool) -> None:
+    config = load_train_config(
+        root / "configs/train/contracts_grpo.yaml", [f"grpo.use_vllm={str(use_vllm).lower()}"]
+    )
+    args = build_stage_args(config, Path("/out"), o_report=False)
+    names = {field.name for field in fields(trainer_classes("grpo")[0])}
+    assert set(args) <= names
+    assert args["scale_rewards"] == "none" and args["repetition_penalty"] == 1.0
+    assert ("vllm_mode" in args) is use_vllm
+    batch = config.optim.per_device_train_batch_size * config.optim.gradient_accumulation_steps
+    assert config.grpo is not None and batch % config.grpo.num_generations == 0
+
+
+def test_grpo_environment_has_a_vllm_that_the_pinned_trainer_supports(root: Path) -> None:
+    import trl
+    from packaging.version import Version
+
+    source = (Path(trl.__file__).parent / "import_utils.py").read_text()
+    limits = re.search(
+        r'Version\("([\d.]+)"\) <= _vllm_base_version < Version\("([\d.]+)"\)', source
+    )
+    pinned = re.search(r"^vllm==(\S+)$", (root / "envs/grpo.txt").read_text(), flags=re.MULTILINE)
+    assert limits is not None and pinned is not None
+    assert Version(limits.group(1)) <= Version(pinned.group(1)) < Version(limits.group(2))

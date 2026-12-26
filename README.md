@@ -1,8 +1,14 @@
-# LLM Post-Training and Inference Platform
+# LLM Post-Training Platform
 
-A reproducible platform that takes an open model through alignment, distillation, quantization, and serving, with an evaluation for every stage. It aligns Qwen 2.5 7B Instruct with QLoRA SFT and DPO and compares ORPO and SimPO under identical settings, distills the aligned 7B model into Qwen 2.5 1.5B Instruct with on-policy reverse-KL distillation against a compute-matched SFT baseline, quantizes both for GPU and CPU serving, and serves them with SGLang and vLLM. The student also serves as a speculative decoding draft for the teacher. Heavy stages run on a SLURM cluster or on a single GPU machine, selected in `configs/compute.yaml`. Every number in the documentation is rendered from a results file written by a committed script.
+This platform trains a small open model to replace a large one on a narrow task, and measures what that costs. The task is clause extraction: given a contract and one of 41 clause types, quote the clause word for word or answer that the contract has none. Code can check every answer, so no model acts as the judge.
+
+It covers the path from raw contracts to a served release: a split by company, SFT and GRPO of a 1.5B model, scoring at the natural rate of missing clauses, a release gate, a confidence model that decides which answers a 120B model should give instead, and a switch and rollback between releases under load. Every result below is rendered from a file that a committed script wrote.
+
+The repository also holds stages that align, distill, quantize, and serve a 7B model. CI trains them on tiny models, and they have not been run at full size; [docs/platform.md](docs/platform.md) describes them.
 
 ## Headline results
+
+Quality is measured on 102 test contracts. They are opened once per release, after every choice has been made on other contracts. Costs use list prices.
 
 <!-- results:headline:start -->
 <!-- results:headline:end -->
@@ -11,186 +17,203 @@ A reproducible platform that takes an open model through alignment, distillation
 
 ```mermaid
 flowchart LR
-  D[Data] --> SFT[QLoRA SFT] --> PO[DPO / ORPO / SimPO]
-  PO --> MG[Merged bf16 teacher]
-  MG --> EV[lm-eval + judge win rate]
-  MG --> DS[On-policy distillation] --> ST[1.5B student]
-  MG --> GEN[Teacher completions] --> SB[SFT baseline student]
-  ST & SB --> EV
-  MG & ST --> QZ[FP8 or AWQ, GGUF Q4_K_M]
-  QZ --> HUB[Hub repositories and model cards]
-  QZ --> SV[SGLang, vLLM, Hugging Face baselines] --> BM[Serving benchmarks and cost]
-  ST -->|draft| SD[Speculative decoding of the 7B]
-  MG --> PD[Prefill and decode disaggregation]
-  QZ --> K8[Helm chart: kind CPU and single GPU node]
-  ST --> DEMO[Gradio Space]
-  EV & BM & SD & PD & K8 --> RES[(results/*.json)]
+  CUAD[CUAD contracts] --> SPLIT[Split by company]
+  SPLIT -->|309 train| SFT[SFT of a 1.5B model] --> GRPO[GRPO with an overlap reward]
+  SPLIT -->|82 validation| SCORE[Score every checkpoint]
+  SFT & GRPO --> SCORE
+  SCORE --> GATE[Release gate]
+  SCORE --> HANDOFF[Confidence and hand-off threshold]
+  LARGE[Answers of a 120B model] --> HANDOFF
+  GATE & HANDOFF --> REL[Release: adapter, confidence, threshold]
+  REL --> SERVE[vLLM: load test, switch, rollback]
+  REL --> TEST[Sealed test, once per release]
+  SPLIT -->|102 test| TEST
+  SCORE & HANDOFF & SERVE & TEST --> RES[(results/*.json)] --> TABLES[Tables in this file]
 ```
 
 | Component | Location | Role |
 |---|---|---|
-| Compute backends | `configs/compute.yaml`, `jobs/`, `slurm/`, `local/` | One set of job bodies that run under `sbatch` or directly on one machine |
-| Data | `src/llmplatform/data`, `docs/DATA.md` | Pinned datasets, filters, decontamination |
-| Alignment | `src/llmplatform/train` | QLoRA SFT, DPO, ORPO, SimPO, merging, scaling metrics |
-| Evaluation | `src/llmplatform/eval`, `src/llmplatform/judge` | lm-evaluation-harness runs, response generation, pairwise judge |
-| Distillation | `src/llmplatform/distill` | Vocabulary check, on-policy distillation, SFT baseline |
-| Quantization | `src/llmplatform/quantize`, `cards`, `publish` | FP8 or AWQ, GGUF, model cards, Hub upload |
-| Serving | `src/llmplatform/serve`, `bench`, `cost` | Server launchers, benchmark grid, agent traces, cost model |
-| Acceleration | `src/llmplatform/speculative`, `disagg` | Draft export, speculative runs, prefill and decode disaggregation |
-| Deployment | `charts/llm-serve`, `k8s`, `k6` | Helm chart, kind assets, load profile |
-| Demo | `space/` | Gradio comparison of the distilled and base students |
+| Contract extraction | `src/llmplatform/contracts`, `configs/contracts` | Split, windows, reward, scoring, baselines, checkpoint scores, release gate, hand-off, releases, load test |
+| Training | `src/llmplatform/train`, `configs/train` | SFT and GRPO with resume, collapse guard, micro-batch trial, step profile, merging |
+| Serving | `src/llmplatform/serve` | Server launchers with health checks and adapter settings |
+| Jobs and machines | `jobs/`, `slurm/`, `local/`, `configs/compute.yaml` | One set of job bodies that run under `sbatch` or directly on one machine |
+| Environments | `envs/` | One pinned environment per stage, checked for its CUDA version |
+| Results | `results/`, `scripts/render_results.py` | JSON files with code revision, hardware, and price, and the tables made from them |
+| 7B stages | `docs/platform.md` | Alignment, distillation, quantization, serving benchmarks, Helm chart, demo |
+
+`docs/architecture.md` lists the inputs and outputs of every stage.
 
 ## Quickstart
 
+Without a GPU, with [uv](https://docs.astral.sh/uv/) installed:
+
 ```bash
-make setup      # Python 3.11 environment with uv and the locked dependencies
-make up         # kind cluster serving the student GGUF with queue-depth autoscaling
-make demo       # local Gradio comparison of the distilled and base students
+make setup                # Python 3.11 environment with uv and the locked dependencies
+make check                # lint, types, and unit tests
+make smoke                # the training pipeline on tiny models
+make contracts-baselines  # downloads CUAD (18 MB) and scores the baselines on the validation contracts
 ```
 
-`make up` needs Docker, kind, helm, and kubectl, and a published GGUF: set `MODEL_REPO`, `MODEL_FILE`, and `MODEL_SHA256` (the digest recorded in `results/quantization.json`). The Kubernetes stack runs alone on the machine, and the script stops if another kind cluster or container stack is running. `make demo` needs `GGUF_REPO` and builds its own environment from `space/requirements.txt`. `make smoke` runs the CPU pipeline on tiny models, and `make check` runs lint, type checks, and unit tests.
+With one GPU that supports bf16, under SLURM or directly (`docs/compute.md`):
+
+```bash
+scripts/run_job.sh setup_envs -- core train grpo serve-vllm
+make contracts-data                                # windows and training files
+make contracts-check                               # 60 steps of every path, then projected hours
+make contracts-train STAGE=contracts_sft           # then STAGE=contracts_grpo
+make contracts-checkpoints RUN_NAME=contracts_sft  # scores every checkpoint
+```
+
+Section 7 of `docs/runbook.md` has every step up to a released and tested model.
 
 ## How it works
 
-### Compute backends
-
-`configs/compute.yaml` selects `slurm` or `local`. The slurm backend takes the partition, GPU type, time limit, and maximum GPUs per job from the file; the local backend runs the same job bodies on one machine, optionally in the container defined in `docker/Dockerfile`. Long jobs checkpoint and resume: `--chain K` submits K dependent jobs under slurm, and the local runner restarts a stopped job up to `local.max_restarts` times. Every results file records the GPU model, GPU count, provider label, and the hourly price used for cost, and refuses to be written for a GPU run while `gpu_hourly_usd` is unset. `make sync` and `make pull-results` copy the working tree and the results to and from the machine named by `REMOTE_HOST` and `REMOTE_DIR` in `.env`, and record the code version in `.sync_sha`. Python environments are separate because their pins conflict; `envs/*.in` hold the top-level pins and `scripts/compile_envs.sh` resolves them to exact files.
-
 ### Data
 
-`configs/data.yaml` pins every dataset to a commit hash. `make data` builds the SFT set, the preference set, and the distillation prompts, filters by token length, and removes any row that duplicates or nearly duplicates a judge prompt or a benchmark question, using exact matching and MinHash. `make judge-prompts` draws the 300 judge prompts with a fixed seed. Provenance and filters are documented in `docs/DATA.md`.
+The data is CUAD v1: 510 contracts with 41 clause types and 13,823 marked passages. `eval/cuad_split.json` fixes the split, with a checksum per contract. The 102 contracts of the official test set stay the test set. Of the rest, 309 are for training and 82 for validation, and 17 are left out because their companies also have a test contract. No company appears in two parts.
 
-### Alignment
+Contracts are cut into windows of 2,048 tokens that overlap by 256, and every question is asked about every window. 68% of the questions about a contract have no matching clause, and 94% of those about a window.
 
-SFT, DPO, ORPO, and SimPO share one trainer module and differ only in the objective. The base model is loaded in 4-bit NF4 with double quantization and bf16 compute, with LoRA adapters on all linear layers, and DeepSpeed ZeRO-2 shards optimizer state and gradients across data-parallel ranks (`configs/accelerate/zero2.yaml`). The preference objectives start from the merged SFT checkpoint and use identical optimizer, length, and seed settings. Adapters are merged into bf16 checkpoints that serving engines load directly.
+### Training
 
-### Evaluation and judge
+SFT trains a LoRA adapter of rank 32 on Qwen2.5-1.5B-Instruct. For each clause type it uses every training window that holds the clause and twice as many that do not, half of them from contracts that have the clause elsewhere. Two formats are compared: one question per example, and up to 12 questions about one window in one conversation, so that the window is read once.
 
-`scripts/eval.py benchmarks` runs IFEval, GSM8K (5-shot), MMLU (5-shot), ARC Challenge (25-shot), HellaSwag (10-shot), and TruthfulQA MC2 (0-shot) with lm-evaluation-harness and the chat template. `scripts/eval.py generate` writes greedy responses of at most 1,024 new tokens to the judge prompts. `scripts/eval.py judge` compares candidate and reference with `openai/gpt-oss-120b` on Groq at temperature 0. Each pair is judged twice with positions swapped: a win needs both orders to prefer the candidate, a loss needs both to prefer the reference, and anything else is a tie. The win rate is `(wins + 0.5 * ties) / n` with a 2,000-resample bootstrap interval, reported next to the mean response length. Judgments are cached on disk by the SHA-256 of the judge model, template version, prompt, and both responses.
+GRPO starts from the SFT model and samples 8 answers per prompt. Half of the prompts hold the clause. Code computes the reward:
 
-### Distillation
+| Window | Answer | Reward |
+|---|---|---|
+| Clause absent | `[]` | 1 |
+| Clause absent | anything else | 0 |
+| Clause present | quotes from the window | 1.4 times the character F1 with the marked text |
+| Clause present | `[]` | 0 |
+| Any | malformed, or a quote that is not in the window | 0 |
 
-`scripts/check_vocab.py` verifies that the teacher and student tokenizers are identical and shorter than both padded embedding sizes. When the padded sizes differ, the teacher's embeddings are resized to the student's and its logits on real tokens are compared before and after. `scripts/distill.py opd` then runs TRL's `DistillationTrainer` with reverse KL on-policy distillation, float32 student weights with bf16 autocast, time-based checkpoints, and a guard on `completions/clipped_ratio`. A GPU-hour ledger accumulates across chained jobs. The baseline generates teacher completions through SGLang and trains the student with SFT until it has spent the same GPU-hours.
+The weight on present clauses makes up for the fact that a correct quote rarely covers exactly the marked text. Rewards are not rescaled per prompt, because that would cancel the weight.
 
-### Quantization and publishing
+The reward can still drive a model to answer "none" everywhere. A fixed set of validation windows is therefore answered before the first step and every 50 steps. GRPO does not start from a model that finds under 20% of the present clauses. It ends when recall on present clauses stays more than 3 points below its start, or when "none" answers on them rise by more than 10 points, and the last good checkpoint is kept.
 
-GPUs with FP8 (Ada and Hopper) use the server's online FP8; older GPUs use AWQ 4-bit weights from llm-compressor. The teacher, the distilled student, and the base student are converted to Q4_K_M GGUF with llama.cpp and checked with five prompts. Quantized variants are evaluated on IFEval and the judge prompts. Model cards are rendered from results files and refuse to render unless the base license is Apache 2.0. Uploads create private repositories first.
+### Scoring
 
-### Serving and benchmarks
+A quote has to be in the contract word for word, apart from white space. It counts as found when the text it shares with a marked passage is at least half of the two combined. F1 counts passages over all questions. Recall on clauses that are present and accuracy on clauses that are absent are always reported next to it, because "none" everywhere is right for about two thirds of the questions and finds nothing. Training balances present and absent cases; scoring never does, and the scorer refuses a partial set of answers. Intervals are 95% and resample companies.
 
-`src/llmplatform/serve` builds SGLang, vLLM, and llama.cpp commands and runs servers as managed processes. `scripts/bench.py grid` drives `sglang.benchmark.serving` and `vllm bench serve` over input and output lengths of 512/256 and 2,048/512, concurrency 1, 4, 16, and 64, 500 prompts per cell, and three seeded repetitions, and reports medians. The Hugging Face baseline uses static batching at batch sizes 1, 8, and 32. The cost model picks the highest concurrency whose p95 time to first token is at most 500 ms and p95 inter-token latency is at most 50 ms, and computes `gpu_hour_usd / 3600 / output_tokens_per_second * 1e6`.
+### Release gate
 
-### Agent workloads
+A candidate and the released version answer the same validation contracts. The candidate has to show that it loses at most 3 points of F1, present recall, and absent accuracy. A clause type, contract type, or length group with at least 20 present cases blocks it when the F1 there falls by more than 5 points and the drop is certain after correcting for the number of groups. Other drops of that size are listed for a person to accept.
 
-`src/llmplatform/bench/agent_traces.py` builds multi-turn conversations from the real system prompts and tool schemas placed in `eval/agent_traces/source/`. Every turn repeats the previous turn's messages and extends them, so the shared prefix grows. The replay flushes the prefix cache between runs and derives the hit rate from engine counters.
+### Hand-off to the large model
 
-### Speculative decoding
+`gpt-oss-120b` answers whole contracts through a hosted API, and its answers are saved. For the small model, a logistic model turns token probabilities into the probability that an answer is right. Below a threshold, the large model's answer is used. The threshold is the cheapest one that keeps the F1 within 1 point of the better single model. Confidence and threshold are chosen on validation contracts, and never on the companies they are applied to. A random hand-off of the same size shows what the confidence adds.
 
-`scripts/export_draft.py` pads each draft's embeddings with zero rows to the target's padded size and verifies that real-token logits are unchanged and that the argmax never lands in a padded row. SGLang runs the teacher with a draft at 3, 5, and 8 verified tokens. Outputs for 50 prompts are compared with non-speculative decoding at temperature 0. The comparison is stored in the results file, and a mismatch makes the job exit with an error.
+### Releases and serving
 
-### Prefill and decode disaggregation
+A release is one folder with the adapter, its confidence model, the threshold, and the checksum of the split. It cannot be built from an adapter that the gate blocks, or from results that belong to another adapter. vLLM serves the base model and loads adapters while it runs. A switch replaces one pointer file, so all parts of a release change together, even if the process is killed. A contract that has started finishes on its release.
 
-Two GPUs on one node run a prefill server, a decode server, and the SGLang router in prefill-decode mode, with NIXL as the transfer engine. The baseline is two colocated replicas behind the same router. Mixed traffic of long prompts and chat requests arrives at fixed rates.
+### Jobs and results
 
-### Kubernetes
-
-`charts/llm-serve` deploys a llama.cpp GGUF on CPU or SGLang on one GPU with startup, readiness, and liveness probes, a checksum-verified model download, a disruption budget, a ServiceMonitor, and a KEDA trigger on queue depth (threshold 2, one to three replicas, 120 s cooldown). `make k8s-up` builds a kind cluster with pinned monitoring and KEDA charts. `docs/gpu_validation.md` describes the single-GPU procedure.
-
-### Demo
-
-`space/` is a Gradio app that serves the distilled and base students side by side through `llama-cpp-python` on the Space's CPU, with a per-session rate limit and a cap on new tokens. A free-tier Space sleeps when idle.
+Job bodies run under SLURM or on one machine, resume from the newest checkpoint, and can be chained past a time limit. The setup job imports what the jobs import and records a training run before any job waits for a GPU. The check job runs every training path for 60 steps with the settings of the full runs. Each run writes its curves to an MLflow database next to its checkpoints. Every results file holds the code revision, the checksum of its config, package versions, the GPU, and the price that costs are based on. `make results` renders the tables, and CI fails when one differs from its file.
 
 ## Evaluation
 
-No GPU experiment has been run yet, so the tables below are empty. Each experiment is one make target. Tables below are rendered by `make results` from `results/*.json`, and `make results-check` fails when a table differs from its file. Every table states the hardware it was measured on.
+A table is filled once its results file exists. Every table names its hardware or refers to the files that do.
 
-### Model quality: base, SFT, DPO, ORPO, SimPO, teacher, students, quantized variants
+### Test contracts
 
-Run `make eval CHECKPOINT=<name>`, `make generate CHECKPOINT=<name>`, and `make judge CANDIDATE=<name>` for each checkpoint in `configs/eval/e1.yaml`, `make eval-variant CHECKPOINT=<name>` for quantized variants, then `make e1-summary`.
+`make contracts-test RELEASE=<name>` answers the test questions with the adapter of the release in use. `make contracts-test-score RELEASE=<name>` applies its confidence model and threshold, takes the handed-off answers from the large model, and scores the result once. Nothing is fitted on these contracts. A row named `<release>-release` is the release as served; the other rows of a release are systems measured on the same contracts for comparison.
 
-<!-- results:e1:start -->
-<!-- results:e1:end -->
+<!-- results:contracts_test:start -->
+<!-- results:contracts_test:end -->
 
-### Data-parallel scaling
+### Validation contracts
 
-`make scaling` runs 60 DPO optimizer steps at 1, 2, 4, and 8 GPUs of one node with identical per-device batch size and discards the first 10. Efficiency is `throughput_N / (N * throughput_1)`.
+Every choice before a release is made on these 82 contracts, so the score of a chosen model is slightly too high here.
 
-<!-- results:e2:start -->
-<!-- results:e2:end -->
+| System | What it is |
+|---|---|
+| `always_none` | answers that every clause is absent |
+| `word_ranker` | quotes the sentence whose words are most typical of the clause, or answers "none" below a threshold fitted on training contracts |
+| `word_ranker_always_quotes` | the same without the threshold |
+| `base_1_5b` | the small model before training |
+| `contracts_sft`, `contracts_sft_shared` | the small model after SFT, with one question per example and with shared windows |
+| `contracts_grpo` | the small model after GRPO |
+| `gpt_oss_120b` | the large model, with a whole contract and all questions in one request |
 
-### Distillation against the compute-matched baseline
+A name that ends in `_s43` or `_s44` is the same run with another seed.
 
-`make teacher-gen`, `make distill`, `make sft-baseline`, then `make e3`. Retention is the distilled student's win rate divided by the teacher's.
+<!-- results:contracts_validation:start -->
 
-<!-- results:e3:start -->
-<!-- results:e3:end -->
+82 contracts and 3362 questions, of which 64.2% have no matching clause. Intervals are 95% and resample companies. Hardware is named in each system's results file.
 
-### Serving: SGLang, vLLM, Hugging Face, and cost
+| System | F1 | Recall, clause present | Accuracy, clause absent | Questions fully right | Code |
+|---|---|---|---|---|---|
+| word_ranker | 0.223 (0.201 to 0.248) | 0.160 (0.141 to 0.180) | 0.901 (0.885 to 0.917) | 0.652 | `07475e1` |
+| word_ranker_always_quotes | 0.146 (0.131 to 0.162) | 0.175 (0.155 to 0.199) | 0.000 (0.000 to 0.000) | 0.081 | `07475e1` |
+| always_none | 0.000 (0.000 to 0.000) | 0.000 (0.000 to 0.000) | 1.000 (1.000 to 1.000) | 0.642 | `07475e1` |
 
-`make serve-bench` runs the grid for the teacher and the student in bf16 and quantized form.
+<!-- results:contracts_validation:end -->
 
-<!-- results:e4:start -->
-<!-- results:e4:end -->
+### Training cost
 
-### Agent workloads and prefix caching
+`make contracts-checkpoints RUN_NAME=<run>` scores every checkpoint of a run as an adapter on one server, and `make contracts-release-summary` compares runs by the training time they need for the same F1.
 
-`make agent-traces` once, then `make agent-bench` for SGLang and vLLM with prefix caching on and off at concurrency 4, 16, and 64.
+<!-- results:contracts_checkpoints:start -->
+<!-- results:contracts_checkpoints:end -->
 
-<!-- results:e8:start -->
-<!-- results:e8:end -->
+`make contracts-check` measures the speed and memory of each training path and projects the length of its full run.
 
-### Speculative decoding
+<!-- results:contracts_speed:start -->
+<!-- results:contracts_speed:end -->
 
-`make speculative` measures the base student and the distilled student as drafts for the teacher at concurrency 1, 4, and 16.
+### Hand-off and cost
 
-<!-- results:e6:start -->
-<!-- results:e6:end -->
+`make contracts-handoff SYSTEM=<run>/checkpoint-<step>` fits the confidence and compares every threshold on the saved answers of both models, without new requests.
 
-### Prefill and decode disaggregation
+<!-- results:contracts_handoff:start -->
+<!-- results:contracts_handoff:end -->
 
-`make disagg` runs both setups on the same two GPUs.
+### Serving under load
 
-<!-- results:e7:start -->
-<!-- results:e7:end -->
+`make contracts-load RELEASE=<name> NEXT=<name>` serves the validation contracts with 1, 2, 4, and 8 contracts at the same time, then switches to the other release and back while requests are running.
 
-### Kubernetes autoscaling on CPU
-
-`make k8s-up`, `make k8s-load`, `make k8s-report KIND=cpu`, `make k8s-down`. The run ramps one to eight concurrent chat users over ten minutes against the llama.cpp backend on kind.
-
-<!-- results:e5_cpu:start -->
-<!-- results:e5_cpu:end -->
-
-### Kubernetes autoscaling on a GPU node
-
-`docs/gpu_validation.md` lists the commands; the results file is written with `make k8s-report KIND=gpu` and labeled with the GPU and the provider.
-
-<!-- results:e5_gpu:start -->
-<!-- results:e5_gpu:end -->
+<!-- results:contracts_load:start -->
+<!-- results:contracts_load:end -->
 
 ## Design decisions
 
-Decisions and the alternatives considered are recorded in [DECISIONS.md](DECISIONS.md): the compute abstraction, why ZeRO-2 and not ZeRO-3, objective-identical preference runs, position-swapped judging, the vocabulary alignment of the teacher, the compute-matched baseline rule, time-based checkpoints, FP8 versus AWQ, the SLO definition for disaggregation, and the results policy.
+[DECISIONS.md](DECISIONS.md) records each decision with its context, the alternatives, and the consequences. The ones that shape the results:
+
+- The official test set is kept, and training contracts of its companies are left out, because the official split has 11 companies in both halves (D-020).
+- Scores keep the natural rate of missing clauses, and only training data is balanced (D-021).
+- GRPO rewards are not rescaled, and a guard refuses a weak start and ends a collapse (D-022, D-042).
+- The gate asks for proof that a candidate is not worse overall, and blocks a slice only on a certain drop, because 82 contracts cannot show more (D-029, D-033).
+- Single answers are handed off and not whole contracts, because almost every contract has an uncertain answer (D-030).
+- The test split scores a release as it is served, once (D-034).
+
+Not part of this repository: a hosted service, a judge model for contracts, training on several machines, and legal advice.
 
 ## Limitations
 
-- The judge is a language model. Its preferences estimate quality on 300 prompts, with a bootstrap interval that reflects prompt sampling only, and win rates depend on the judge model and prompt template.
-- Quantized variants are evaluated on IFEval and the judge prompts only, not on the full benchmark suite.
-- The throughput grid uses random-token prompts, which exercise the engines but not realistic output distributions. Speculative decoding therefore uses real chat prompts instead.
-- The Hugging Face baseline measures static batches; concurrency equals batch size and all sequences of a batch share a time to first token.
-- Agent traces use synthetic assistant turns and synthetic tool results so that prefixes are identical across runs; only the system prompts and tool schemas are real.
-- ORPO and SimPO use the experimental trainers of the pinned TRL release.
-- The student trains with float32 weights and bf16 autocast, which costs about 24 GB for the 1.5B model; `student_training.dtype: bfloat16` trades that memory for possible rounding loss at a learning rate of 1e-6.
-- The disaggregation SLO checks chat-class time to first token and overall inter-token latency; long-prompt time to first token is reported but not part of the SLO.
-- A kind run on CPU shows deployment mechanics and autoscaling, not GPU performance. Every Kubernetes table names its hardware.
-- Prompt lengths in the disaggregation workload are approximate (about one token per word); measured prompt lengths are recorded in the results.
+- CUAD has been public since 2021, so a pretrained model may have seen its contracts. No contracts from outside CUAD are measured here.
+- One task, one dataset, and one small base model are measured. The results say nothing about other languages or kinds of text.
+- A window question is asked without the rest of the contract, and the 8 of 13,823 marked passages that fit whole into no window count as missed.
+- Clause types with fewer than 20 present cases are pooled, and the test set has no case of one type ("Price Restrictions").
+- The 82 validation contracts are too few to prove small changes. The release gate finds the collapse of a clause type, not a moderate drop. It still blocks some candidates that are equal to the released version and passes some that are 1 or 2 points worse (D-033).
+- The hand-off is evaluated on saved answers; no service here calls the large model. Its answers come from requests about whole contracts, and the price of a request about one window is derived from them. The output tokens of a request with few questions are partly assumed (`configs/contracts/release.yaml`).
+- The load test keeps a fixed number of contracts in flight, so it does not show queueing under irregular arrivals. It counts the answers that would go to the large model and does not call it.
+- Costs cover GPU time and API requests at the list prices named in the results files, and nothing else.
+
+`docs/platform.md` lists the limitations of the 7B stages.
+
+## Data and licenses
+
+The code is under the MIT license. CUAD v1 is by The Atticus Project under CC BY 4.0; its contracts are downloaded and not stored here. Qwen2.5-1.5B-Instruct is under Apache 2.0. `docs/DATA.md` lists every dataset with its revision and license.
 
 ## Repository layout
 
 ```
-configs/      compute, data, models, train, distill, eval, serve, quantize, publish, cost
+configs/      compute, data, models, train, distill, contracts, eval, serve, quantize, publish, cost
 src/llmplatform/
-  common/ data/ train/ eval/ judge/ distill/ quantize/ cards/ publish/
-  serve/ bench/ speculative/ disagg/ cost/ smoke/
+  contracts/ train/ serve/ common/ smoke/
+  data/ eval/ judge/ distill/ quantize/ cards/ publish/ bench/ speculative/ disagg/ cost/
 jobs/         backend-independent job bodies
 slurm/        sbatch submission wrapper
 local/        single-machine runner and container runner
@@ -200,8 +223,8 @@ charts/llm-serve/   Helm chart
 k8s/ k6/      kind, monitoring, KEDA values, dashboard, load profile
 space/        Gradio demo
 scripts/      thin command-line entry points
-eval/         judge prompts and agent trace inputs
-docs/         DATA.md, architecture.md, runbook.md, compute.md, gpu_validation.md
+eval/         the CUAD split, judge prompts, and agent trace inputs
+docs/         runbook, compute backends, architecture, data, 7B stages, GPU validation
 results/      JSON artifacts written by the scripts
-tests/        unit and tiny-model tests
+tests/        unit, launch, and tiny-model tests
 ```

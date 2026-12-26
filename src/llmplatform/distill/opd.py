@@ -10,6 +10,7 @@ from typing import Any
 
 from llmplatform.common.checkpoints import is_complete, latest_checkpoint, mark_complete
 from llmplatform.common.io import read_jsonl, write_json
+from llmplatform.common.tracking import start_tracking
 from llmplatform.distill.accounting import (
     LEDGER_FILENAME,
     ClippedRatioGuard,
@@ -93,6 +94,7 @@ def build_distillation_args(
         "logging_steps": config.checkpointing.logging_steps,
         "seed": config.seed,
         "report_to": ["mlflow"] if o_report and config.tracking.enabled else [],
+        "run_name": output_dir.name,
     }
 
 
@@ -182,8 +184,8 @@ def run_opd(
     if is_complete(output_dir):
         logger.info("distillation already complete", extra={"output_dir": str(output_dir)})
         return final_dir
-    if config.tracking.enabled and not o_cpu:
-        os.environ.setdefault("MLFLOW_EXPERIMENT_NAME", config.tracking.experiment)
+    if config.tracking.enabled:
+        start_tracking(output_dir, config.tracking.experiment)
 
     teacher_tokenizer = AutoTokenizer.from_pretrained(teacher_path, revision=teacher_revision)
     student_tokenizer = AutoTokenizer.from_pretrained(student_path, revision=student_revision)

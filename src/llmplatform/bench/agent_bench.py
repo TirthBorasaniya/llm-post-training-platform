@@ -15,6 +15,7 @@ from llmplatform.bench.client import (
     stream_chat,
     summarize,
 )
+from llmplatform.common.loopback import http_client
 from llmplatform.serve.metrics import metric_total, scrape
 
 logger = logging.getLogger(__name__)
@@ -51,7 +52,7 @@ def hit_rate(before: tuple[float, float] | None, after: tuple[float, float] | No
 
 def flush_cache(engine: str, base_url: str, client: httpx.Client | None = None) -> None:
     """Empty the prefix cache between runs so earlier runs do not warm later ones."""
-    http = client or httpx.Client(timeout=60)
+    http = client or http_client(timeout=60)
     path = "/flush_cache" if engine == "sglang" else "/reset_prefix_cache"
     response = http.post(f"{base_url.rstrip('/')}{path}")
     if response.status_code != 200:

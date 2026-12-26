@@ -69,7 +69,8 @@ def read_code_version(root: str | Path | None = None) -> tuple[str, str | None]:
     Return ``(git_sha, sync_sha)`` for the code that produced a result.
 
     The synced working tree carries a ``.sync_sha`` file written by the sync target. When it is
-    absent the value comes from git directly, with a ``-dirty`` suffix for uncommitted changes.
+    absent the value comes from git directly, with a ``-dirty`` suffix for uncommitted changes
+    outside ``results/``.
 
     Parameters
     ----------
@@ -97,7 +98,8 @@ def read_code_version(root: str | Path | None = None) -> tuple[str, str | None]:
             timeout=GIT_TIMEOUT_SECONDS,
         ).stdout.strip()
         dirty = subprocess.run(
-            ["git", "-C", str(base), "status", "--porcelain"],
+            # results files are output, so one written a moment ago does not modify the code
+            ["git", "-C", str(base), "status", "--porcelain", "--", ".", ":(exclude)results"],
             capture_output=True,
             text=True,
             check=True,

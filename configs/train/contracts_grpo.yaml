@@ -1,0 +1,69 @@
+# Clause extraction GRPO from the merged SFT model, rewarded by overlap with the marked text.
+version: 1
+stage: grpo
+seed: 42
+
+model:
+  init: contracts_sft
+data:
+  file: contracts/contracts_grpo.jsonl
+lora:
+  r: 32
+  alpha: 64
+  dropout: 0.0
+  target_modules: all-linear
+quantization:
+  enabled: false
+optim:
+  learning_rate: 1.0e-5
+  lr_scheduler_type: constant_with_warmup
+  warmup_ratio: 0.05
+  num_train_epochs: 1
+  max_steps: -1
+  # batch sizes count completions: 8 prompts with 8 completions each per optimizer step. Two at a
+  # time fit next to the generation engine on a 16 GB GPU; the job raises this to what the GPU has
+  # room for, with fewer accumulation steps and the same update
+  per_device_train_batch_size: 2
+  gradient_accumulation_steps: 32
+  weight_decay: 0.0
+  max_grad_norm: 1.0
+  gradient_checkpointing: true
+lengths:
+  max_length: 3072
+objective:
+  beta: 0.0
+  simpo_gamma: 0.0
+checkpointing:
+  save_steps: 50
+  save_total_limit: 4
+  logging_steps: 5
+tracking:
+  enabled: true
+  experiment: llmplatform-contracts
+output:
+  subdir: contracts_grpo
+grpo:
+  num_generations: 8
+  max_completion_length: 512
+  temperature: 1.0
+  # a correct quote overlaps the marked text by about 0.7; at this weight quoting pays once the
+  # model is 50 percent sure the clause is present, instead of 59 percent at weight 1
+  present_weight: 1.4
+  use_vllm: auto
+  vllm_gpu_memory_utilization: 0.35
+  probe:
+    file: contracts_probe.jsonl
+    every_steps: 50
+    # with 8 samples per prompt, this recall gives at least one found clause in up to 83 percent
+    # of the present prompts; at 2 percent it would be 15, and the rest teach nothing but "none"
+    min_start_recall: 0.20
+    # present recall under its start by more than this ends the run after this many checks in a row
+    max_recall_drop: 0.03
+    patience: 2
+    # share of present windows answered "none" over its start; ends the run at once, because with
+    # 600 present windows noise reaches it in under 0.3 percent of runs
+    max_none_rise: 0.10
+    enforce: true
+    compare_windows: 0
+    # used without vLLM only
+    batch_size: 32

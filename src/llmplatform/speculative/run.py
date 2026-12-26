@@ -14,6 +14,7 @@ from llmplatform.bench.client import (
     stream_chat,
     summarize,
 )
+from llmplatform.common.loopback import http_client
 from llmplatform.serve.metrics import snapshot
 
 # ============= Constants =============
@@ -34,7 +35,7 @@ def collect_greedy_texts(
     client: httpx.Client | None = None,
 ) -> list[str]:
     """Request one greedy completion per prompt, sequentially, for exact comparison."""
-    http = client or httpx.Client(timeout=REQUEST_TIMEOUT_SECONDS)
+    http = client or http_client(timeout=REQUEST_TIMEOUT_SECONDS)
     url = f"{openai_url.rstrip('/')}/chat/completions"
     texts = []
     for prompt in prompts:

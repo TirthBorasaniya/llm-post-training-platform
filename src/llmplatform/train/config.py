@@ -8,11 +8,15 @@ from pydantic import BaseModel, ConfigDict, model_validator
 
 from llmplatform.common.config import ConfigModel, load_config
 from llmplatform.common.models import ModelsConfig, resolve_model, revision_of
+from llmplatform.contracts.adapters import MERGED_DIRNAME
+from llmplatform.train.merge import MERGED_MARKER
 
 # ============= Constants =============
 
 STAGES = ("sft", "dpo", "orpo", "simpo")
 PREFERENCE_STAGES = ("dpo", "orpo", "simpo")
+# a starting model that is not in the registry: the merged model of a run, by its directory
+RUN_PREFIX = "run:"
 
 
 # ============= Models =============
@@ -23,16 +27,27 @@ class _Section(BaseModel):
 
 
 class ModelSection(_Section):
-    """Registry name of the model the stage starts from."""
+    """
+    Model the stage starts from.
+
+    A name of the registry, or ``run:DIRECTORY`` for the merged model of another training run,
+    with the directory below the checkpoint root.
+    """
 
     init: str
 
 
 class DataSection(_Section):
-    """Prepared dataset file name under the data root."""
+    """
+    Prepared dataset file under the data root and its format.
+
+    ``messages`` trains on whole dialogues, ``answers`` on the assistant turns of a dialogue, and
+    ``completion`` on the completion of a prompt.
+    """
 
     file: str
     max_rows: int | None = None
+    format: Literal["messages", "answers", "completion"] = "messages"
 
 
 class LoraSection(_Section):
@@ -81,6 +96,35 @@ class ObjectiveSection(_Section):
     simpo_gamma: float
 
 
+class ProbeSection(_Section):
+    """Fixed validation windows checked during GRPO, and when they refuse or end the run."""
+
+    file: str
+    every_steps: int
+    min_start_recall: float
+    max_recall_drop: float
+    patience: int
+    max_none_rise: float
+    # off only for runs that measure speed: the checks are recorded and nothing is stopped
+    enforce: bool
+    # with vLLM, windows that the training model answers too at the last check, for comparison
+    compare_windows: int
+    batch_size: int
+
+
+class GrpoSection(_Section):
+    """Sampling, reward, and generation settings of GRPO."""
+
+    num_generations: int
+    max_completion_length: int
+    temperature: float
+    present_weight: float
+    # auto uses vLLM in the training process when the package is importable
+    use_vllm: bool | Literal["auto"]
+    vllm_gpu_memory_utilization: float
+    probe: ProbeSection
+
+
 class CheckpointSection(_Section):
     """Checkpoint and logging cadence."""
 
@@ -105,7 +149,7 @@ class OutputSection(_Section):
 class TrainConfig(ConfigModel):
     """Contents of ``configs/train/<stage>.yaml``."""
 
-    stage: Literal["sft", "dpo", "orpo", "simpo"]
+    stage: Literal["sft", "dpo", "orpo", "simpo", "grpo"]
     seed: int
     model: ModelSection
     data: DataSection
@@ -117,6 +161,7 @@ class TrainConfig(ConfigModel):
     checkpointing: CheckpointSection
     tracking: TrackingSection
     output: OutputSection
+    grpo: GrpoSection | None = None
 
     @model_validator(mode="after")
     def _check(self) -> "TrainConfig":
@@ -126,6 +171,10 @@ class TrainConfig(ConfigModel):
             raise ValueError("warmup_ratio must lie in [0, 1)")
         if self.checkpointing.save_steps < 1:
             raise ValueError("save_steps must be positive")
+        if (self.stage == "grpo") != (self.grpo is not None):
+            raise ValueError("the grpo section is required for stage grpo and only there")
+        if self.grpo is not None and self.grpo.probe.every_steps % self.checkpointing.save_steps:
+            raise ValueError("probe.every_steps must be a multiple of save_steps")
         return self
 
 
@@ -155,9 +204,29 @@ def resolve_stage_paths(
     output_dir: str | Path | None = None,
 ) -> StagePaths:
     """Resolve the starting model, dataset file, and output directory of a stage."""
+    start = config.model.init
+    if start.startswith(RUN_PREFIX):
+        model_path = str(Path(ckpt_root) / start.removeprefix(RUN_PREFIX) / MERGED_DIRNAME)
+        revision = None
+    else:
+        model_path = resolve_model(models, start, ckpt_root)
+        revision = revision_of(models, start)
     return StagePaths(
-        model_path=resolve_model(models, config.model.init, ckpt_root),
-        model_revision=revision_of(models, config.model.init),
+        model_path=model_path,
+        model_revision=revision,
         data_path=Path(data_root) / config.data.file,
         output_dir=Path(output_dir) if output_dir else Path(ckpt_root) / config.output.subdir,
     )
+
+
+def require_start_model(paths: StagePaths) -> None:
+    """
+    Raise ``FileNotFoundError`` when a model of an earlier run is missing or not fully written.
+
+    The library would look for a missing directory on the Hub and report something else.
+    """
+    if paths.model_revision is None and not (Path(paths.model_path) / MERGED_MARKER).is_file():
+        raise FileNotFoundError(
+            f"the starting model {paths.model_path} is missing or incomplete; "
+            "finish the run that trains and merges it first"
+        )

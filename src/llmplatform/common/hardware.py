@@ -3,6 +3,7 @@
 import platform
 import shutil
 import subprocess
+import time
 from importlib import metadata
 
 from pydantic import BaseModel
@@ -11,6 +12,7 @@ from pydantic import BaseModel
 
 NVIDIA_SMI_QUERY = ["--query-gpu=name,driver_version,memory.total", "--format=csv,noheader,nounits"]
 NO_GPU_LABEL = "none"
+BYTES_PER_GIB = 1 << 30
 SMI_TIMEOUT_SECONDS = 20
 
 
@@ -30,6 +32,18 @@ class HardwareRecord(BaseModel):
     cuda: str | None = None
     gpu_memory_gb: float | None = None
     cpu: str = ""
+
+
+# ============= Timing =============
+
+
+def gpu_time() -> float:
+    """Return the time once the GPU has finished the work it was given, for timing its parts."""
+    import torch
+
+    if torch.cuda.is_available():
+        torch.cuda.synchronize()
+    return time.perf_counter()
 
 
 # ============= Detection =============

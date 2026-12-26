@@ -1,0 +1,27 @@
+# Settings of one machine. Copy to configs/compute.local.yaml, which git ignores, and fill in.
+# Values here replace those of configs/compute.yaml; anything left out keeps its value there.
+backend: slurm
+provider_label: slurm cluster
+# large and fast storage; not the home directory
+work_root: /replace-with-scratch-directory/$USER/llmplatform
+
+# as nvidia-smi prints it on a GPU node; the lowest one when the nodes differ
+gpu_driver: "0.0"
+
+# published prices of the same GPUs, for cost figures; jobs that write results need one
+# gpu_prices:
+#   h200: { usd_per_hour: 0.00, source: name of the price list, date: "2026-01-01" }
+#   a100: { usd_per_hour: 0.00, source: name of the price list, date: "2026-01-01" }
+
+slurm:
+  partition: replace-with-gpu-partition
+  # setup and downloads, without a GPU
+  cpu_partition: replace-with-cpu-partition
+  # checks and scoring
+  smoke_partition: replace-with-short-gpu-partition
+  smoke_time_limit: "01:30:00"
+  gpu_types: [h200, a100]
+  # below the limit of the partition; longer runs continue in the next job of a chain
+  time_limit: "07:55:00"
+  account: null
+  max_chain: 4

@@ -1,0 +1,153 @@
+{
+  "config_path": "configs/contracts/cuad.yaml",
+  "config_sha256": "b7c15d5736235b66e06dfd516c1df2f4a1f34d55e25bcdcb0372bf5ba866d1cd",
+  "environment": {
+    "hardware": {
+      "cpu": "arm64 arm",
+      "cuda": null,
+      "driver": null,
+      "gpu_count": 0,
+      "gpu_hourly_usd": null,
+      "gpu_memory_gb": null,
+      "gpu_model": "none",
+      "price_date": null,
+      "price_source": null,
+      "provider_label": "unspecified"
+    },
+    "packages": {
+      "numpy": "2.4.6",
+      "peft": "0.21.2",
+      "torch": "2.15.0",
+      "transformers": "5.22.1",
+      "trl": "1.17.1"
+    },
+    "python": "3.11.17",
+    "runtime": null
+  },
+  "git_sha": "07475e1",
+  "metrics": {
+    "split": "validation",
+    "split_sha256": "a86e46a89e6abfd9768b9bfe2b905b639cb8383ba6b613efdd4e3eebd45f1c58",
+    "systems": {
+      "always_none": {
+        "contracts": 82,
+        "git_sha": "07475e1",
+        "overall": {
+          "absent": 2158,
+          "absent_accuracy": {
+            "high": 1.0,
+            "low": 1.0,
+            "value": 1.0
+          },
+          "absent_share": 0.6418798334324807,
+          "f1": {
+            "high": 0.0,
+            "low": 0.0,
+            "value": 0.0
+          },
+          "marked_spans": 2407,
+          "precision": {
+            "high": null,
+            "low": null,
+            "value": null
+          },
+          "present": 1204,
+          "present_recall": {
+            "high": 0.0,
+            "low": 0.0,
+            "value": 0.0
+          },
+          "question_accuracy": {
+            "high": 0.6692857142857143,
+            "low": 0.6135068065796937,
+            "value": 0.6418798334324807
+          },
+          "questions": 3362
+        },
+        "run_id": "2026-12-25T16-59-49Z_contracts_validation_always_none",
+        "split_sha256": "a86e46a89e6abfd9768b9bfe2b905b639cb8383ba6b613efdd4e3eebd45f1c58"
+      },
+      "word_ranker": {
+        "contracts": 82,
+        "git_sha": "07475e1",
+        "overall": {
+          "absent": 2158,
+          "absent_accuracy": {
+            "high": 0.9168646927176364,
+            "low": 0.8845400732506402,
+            "value": 0.9012974976830399
+          },
+          "absent_share": 0.6418798334324807,
+          "f1": {
+            "high": 0.2475909408533759,
+            "low": 0.20116230720881884,
+            "value": 0.2234506837358161
+          },
+          "marked_spans": 2407,
+          "precision": {
+            "high": 0.40109981078524126,
+            "low": 0.344034164507772,
+            "value": 0.37281553398058254
+          },
+          "present": 1204,
+          "present_recall": {
+            "high": 0.18049085820361443,
+            "low": 0.141101150830913,
+            "value": 0.15953469048608226
+          },
+          "question_accuracy": {
+            "high": 0.6835217132659132,
+            "low": 0.6229900632339657,
+            "value": 0.6522903033908388
+          },
+          "questions": 3362
+        },
+        "run_id": "2026-12-25T16-59-49Z_contracts_validation_word_ranker",
+        "split_sha256": "a86e46a89e6abfd9768b9bfe2b905b639cb8383ba6b613efdd4e3eebd45f1c58"
+      },
+      "word_ranker_always_quotes": {
+        "contracts": 82,
+        "git_sha": "07475e1",
+        "overall": {
+          "absent": 2158,
+          "absent_accuracy": {
+            "high": 0.0,
+            "low": 0.0,
+            "value": 0.0
+          },
+          "absent_share": 0.6418798334324807,
+          "f1": {
+            "high": 0.16153252024592377,
+            "low": 0.13138058005849038,
+            "value": 0.14629918530074537
+          },
+          "marked_spans": 2407,
+          "precision": {
+            "high": 0.14053462543554007,
+            "low": 0.11114042650923578,
+            "value": 0.1255205234979179
+          },
+          "present": 1204,
+          "present_recall": {
+            "high": 0.1985817271589487,
+            "low": 0.15499189454505385,
+            "value": 0.17532197756543416
+          },
+          "question_accuracy": {
+            "high": 0.09274314965371876,
+            "low": 0.07073170731707316,
+            "value": 0.08149910767400356
+          },
+          "questions": 3362
+        },
+        "run_id": "2026-12-25T16-59-49Z_contracts_validation_word_ranker_always_quotes",
+        "split_sha256": "a86e46a89e6abfd9768b9bfe2b905b639cb8383ba6b613efdd4e3eebd45f1c58"
+      }
+    }
+  },
+  "notes": "scores are copied from the results file of each system",
+  "run_id": "2026-12-25T16-59-51Z_contracts_validation",
+  "schema_version": 1,
+  "sync_sha": null,
+  "timestamp_utc": "2026-12-25T16:59:51Z"
+}

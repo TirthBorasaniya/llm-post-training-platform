@@ -7,7 +7,8 @@ logger = logging.getLogger(__name__)
 
 # ============= Constants =============
 
-MERGED_MARKER = "config.json"
+# written last, so a merge that was stopped does not count as done
+MERGED_MARKER = "tokenizer.json"
 
 # ============= Merge =============
 

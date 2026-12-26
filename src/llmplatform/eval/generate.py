@@ -8,6 +8,7 @@ from typing import Any
 import httpx
 
 from llmplatform.common.io import write_jsonl
+from llmplatform.common.loopback import http_client
 from llmplatform.eval.config import GenerationSpec
 
 logger = logging.getLogger(__name__)
@@ -112,7 +113,7 @@ def generate_openai(
     The server applies the model's chat template, so SGLang, vLLM, and llama.cpp servers all
     receive the same plain user message.
     """
-    http = client or httpx.Client(timeout=REQUEST_TIMEOUT_SECONDS)
+    http = client or http_client(timeout=REQUEST_TIMEOUT_SECONDS)
     url = f"{base_url.rstrip('/')}/chat/completions"
 
     def work(row: dict[str, Any]) -> dict[str, Any]:

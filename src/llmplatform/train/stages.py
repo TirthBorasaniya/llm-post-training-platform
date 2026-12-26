@@ -1,8 +1,8 @@
 """Run one alignment stage (SFT, DPO, ORPO, or SimPO) with checkpoint resume."""
 
-import json
+import importlib.util
 import logging
-import os
+import shutil
 import socket
 from pathlib import Path
 from typing import Any
@@ -10,8 +10,19 @@ from typing import Any
 from llmplatform.common.checkpoints import is_complete, latest_checkpoint, mark_complete
 from llmplatform.common.hardware import detect_cuda_version, query_nvidia_smi
 from llmplatform.common.io import read_jsonl
-from llmplatform.train.callbacks import StepMetricsCallback
-from llmplatform.train.config import PREFERENCE_STAGES, StagePaths, TrainConfig
+from llmplatform.common.tracking import start_tracking
+from llmplatform.contracts.probe import ProbeCallback
+from llmplatform.contracts.reward import make_reward
+from llmplatform.distill.accounting import LEDGER_FILENAME, GpuLedger, LedgerCallback
+from llmplatform.train.callbacks import StepMetricsCallback, StepProfileCallback
+from llmplatform.train.config import (
+    PREFERENCE_STAGES,
+    GrpoSection,
+    StagePaths,
+    TrainConfig,
+    require_start_model,
+)
+from llmplatform.train.micro_batch import recorded_config
 from llmplatform.train.qlora import build_lora_config, load_base_model, load_tokenizer
 
 logger = logging.getLogger(__name__)
@@ -19,11 +30,16 @@ logger = logging.getLogger(__name__)
 # ============= Constants =============
 
 ADAPTER_DIRNAME = "adapter"
+COLUMNS_BY_FORMAT = {
+    "messages": ["messages"],
+    "answers": ["messages"],
+    "completion": ["prompt", "completion"],
+}
 COLUMNS_BY_STAGE = {
-    "sft": ["messages"],
     "dpo": ["prompt", "chosen", "rejected"],
     "orpo": ["prompt", "chosen", "rejected"],
     "simpo": ["prompt", "chosen", "rejected"],
+    "grpo": ["prompt", "window", "marked"],
 }
 
 
@@ -71,6 +87,7 @@ def build_common_args(
         "logging_steps": checkpointing.logging_steps,
         "seed": config.seed,
         "report_to": ["mlflow"] if use_mlflow else [],
+        "run_name": output_dir.name,
         "include_num_input_tokens_seen": "all",
     }
 
@@ -80,10 +97,12 @@ def build_stage_args(
 ) -> dict[str, Any]:
     """Return the full argument dict for the stage's TRL config class."""
     args = build_common_args(config, output_dir, o_cpu, o_report)
-    args["max_length"] = config.lengths.max_length
     stage = config.stage
+    if stage != "grpo":
+        args["max_length"] = config.lengths.max_length
     if stage == "sft":
         args["packing"] = False
+        args["assistant_only_loss"] = config.data.format == "answers"
     elif stage == "dpo":
         args["beta"] = config.objective.beta
         args["loss_type"] = ["sigmoid"]
@@ -94,6 +113,34 @@ def build_stage_args(
         args["loss_type"] = "simpo"
         args["cpo_alpha"] = 0.0
         args["simpo_gamma"] = config.objective.simpo_gamma
+    elif config.grpo is not None:
+        args.update(grpo_args(config.grpo, o_cpu))
+        # the trainer counts prompt and completion tokens itself
+        del args["include_num_input_tokens_seen"]
+    return args
+
+
+def grpo_args(section: GrpoSection, o_cpu: bool = False) -> dict[str, Any]:
+    """
+    Return the GRPO arguments.
+
+    Rewards are not rescaled. The default divides each prompt's rewards by their own spread, which
+    would cancel the weight that present clauses carry in the reward.
+    """
+    use_vllm = section.use_vllm
+    if use_vllm == "auto":
+        use_vllm = not o_cpu and importlib.util.find_spec("vllm") is not None
+    args: dict[str, Any] = {
+        "num_generations": section.num_generations,
+        "max_completion_length": section.max_completion_length,
+        "temperature": section.temperature,
+        "repetition_penalty": 1.0,
+        "scale_rewards": "none",
+        "use_vllm": use_vllm,
+    }
+    if use_vllm:
+        args["vllm_mode"] = "colocate"
+        args["vllm_gpu_memory_utilization"] = section.vllm_gpu_memory_utilization
     return args
 
 
@@ -120,11 +167,21 @@ def load_stage_dataset(config: TrainConfig, data_path: Path) -> Any:
     rows = read_jsonl(data_path)
     if config.data.max_rows is not None:
         rows = rows[: config.data.max_rows]
-    columns = COLUMNS_BY_STAGE[config.stage]
+    if config.stage == "sft":
+        columns = COLUMNS_BY_FORMAT[config.data.format]
+    else:
+        columns = COLUMNS_BY_STAGE[config.stage]
     return Dataset.from_list([{name: row[name] for name in columns} for row in rows])
 
 
 # ============= Run =============
+
+
+def copy_adapter(checkpoint: Path, adapter_dir: Path) -> None:
+    """Copy the adapter files of a checkpoint to the stage's adapter directory."""
+    adapter_dir.mkdir(parents=True, exist_ok=True)
+    for name in ("adapter_config.json", "adapter_model.safetensors"):
+        shutil.copyfile(checkpoint / name, adapter_dir / name)
 
 
 def trainer_classes(stage: str) -> tuple[Any, Any]:
@@ -141,6 +198,10 @@ def trainer_classes(stage: str) -> tuple[Any, Any]:
         from trl.experimental.orpo import ORPOConfig, ORPOTrainer
 
         return ORPOConfig, ORPOTrainer
+    if stage == "grpo":
+        from trl import GRPOConfig, GRPOTrainer
+
+        return GRPOConfig, GRPOTrainer
     from trl.experimental.cpo import CPOConfig, CPOTrainer
 
     return CPOConfig, CPOTrainer
@@ -172,28 +233,64 @@ def run_stage(
     if is_complete(paths.output_dir):
         logger.info("stage already complete", extra={"output_dir": str(paths.output_dir)})
         return adapter_dir
-    if config.tracking.enabled and not o_cpu:
-        os.environ.setdefault("MLFLOW_EXPERIMENT_NAME", config.tracking.experiment)
-        os.environ.setdefault("MLFLOW_TAGS", json.dumps(tracking_tags(config.stage)))
+    require_start_model(paths)
+    if config.grpo is not None:
+        config = recorded_config(config, paths)
+    start = {"path": paths.model_path, "revision": paths.model_revision}
+    logger.info("starting model", extra=start)
+    if config.tracking.enabled:
+        start_tracking(paths.output_dir, config.tracking.experiment, tracking_tags(config.stage))
 
     tokenizer = load_tokenizer(paths.model_path, paths.model_revision)
     model = load_base_model(config, paths.model_path, paths.model_revision, o_cpu)
     dataset = load_stage_dataset(config, paths.data_path)
     config_class, trainer_class = trainer_classes(config.stage)
     args = config_class(**build_stage_args(config, paths.output_dir, o_cpu))
+    ledger = GpuLedger(paths.output_dir / LEDGER_FILENAME)
+    callbacks: list[Any] = [StepMetricsCallback(paths.output_dir), LedgerCallback(ledger)]
+    extra: dict[str, Any] = {}
+    probe = profile = None
+    if config.grpo is not None:
+        probe = ProbeCallback(
+            read_jsonl(paths.data_path.with_name(config.grpo.probe.file)),
+            tokenizer,
+            paths.output_dir,
+            config.grpo.probe,
+            config.grpo.max_completion_length,
+        )
+        # a resumed job of a refused run stops here, before it loads the generation engine
+        probe.require_start()
+        # the profile ends a step before the probe starts
+        profile = StepProfileCallback(paths.output_dir)
+        callbacks += [profile, probe]
+        extra["reward_funcs"] = [
+            make_reward(config.grpo.present_weight, config.grpo.num_generations)
+        ]
     trainer = trainer_class(
         model=model,
         args=args,
         train_dataset=dataset,
         processing_class=tokenizer,
         peft_config=build_lora_config(config),
-        callbacks=[StepMetricsCallback(paths.output_dir)],
+        callbacks=callbacks,
+        **extra,
     )
+    if probe is not None and profile is not None:
+        if args.use_vllm:
+            probe.use_engine(trainer)
+        profile.attach(trainer)
     resume = latest_checkpoint(paths.output_dir) if o_resume else None
     if resume is not None:
         logger.info("resuming", extra={"checkpoint": str(resume)})
     trainer.train(resume_from_checkpoint=str(resume) if resume else None)
-    trainer.save_model(str(adapter_dir))
+    kept = probe.checkpoint_to_keep() if probe is not None else None
+    if kept is None:
+        trainer.save_model(str(adapter_dir))
+    elif args.process_index == 0:
+        logger.warning(
+            "the last check was worse; keeping an earlier step", extra={"from": str(kept)}
+        )
+        copy_adapter(kept, adapter_dir)
     tokenizer.save_pretrained(str(adapter_dir))
     mark_complete(paths.output_dir)
     return adapter_dir

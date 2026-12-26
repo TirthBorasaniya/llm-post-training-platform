@@ -15,7 +15,9 @@ BLOCK_PATTERN = re.compile(
     r"(?P<end><!-- results:(?P=name):end -->)",
     re.DOTALL,
 )
-SCANNED_FILES = ("README.md", "docs/DATA.md")
+SCANNED_FILES = ("README.md", "docs/DATA.md", "docs/platform.md")
+# name of a release as it is served in the results of the test split, after the release's own name
+RELEASE_SUFFIX = "-release"
 
 
 # ============= Formatting =============
@@ -313,9 +315,304 @@ def render_data(result: dict[str, Any]) -> str:
     return f"{caption(result)}\n\n{table(['Set', 'Hub id', 'Rows before', 'Rows after'], rows)}"
 
 
+def _with_interval(rate: dict[str, Any]) -> str:
+    """Format a rate with its interval."""
+    if rate["value"] is None:
+        return "n/a"
+    return f"{num(rate['value'])} ({num(rate['low'])} to {num(rate['high'])})"
+
+
+def _f1(entry: dict[str, Any]) -> float:
+    """Return the F1 of a system for sorting; an undefined one comes last."""
+    return float(entry["overall"]["f1"]["value"] or 0.0)
+
+
+def render_contracts(result: dict[str, Any]) -> str:
+    """Clause extraction table, best F1 first, with present and absent questions apart."""
+    ordered = sorted(result["metrics"]["systems"].items(), key=lambda item: -_f1(item[1]))
+    systems = dict(ordered)
+    rows = [
+        [
+            name,
+            _with_interval(entry["overall"]["f1"]),
+            _with_interval(entry["overall"]["present_recall"]),
+            _with_interval(entry["overall"]["absent_accuracy"]),
+            num(entry["overall"]["question_accuracy"]["value"]),
+            f"`{entry['git_sha']}`",
+        ]
+        for name, entry in systems.items()
+    ]
+    first = next(iter(systems.values()))
+    size = first["overall"]
+    text = (
+        f"{first['contracts']} contracts and {size['questions']} questions, of which "
+        f"{size['absent_share']:.1%} have no matching clause. Intervals are 95% and resample "
+        "companies. Hardware is named in each system's results file."
+    )
+    for name, entry in systems.items():
+        if api := entry.get("api"):
+            text += (
+                f" {name} is `{api['model']}` behind a hosted API, asked all questions at once, at "
+                f"${api['usd_per_contract']:.4f} per contract and list prices of "
+                f"{api['pricing']['retrieved']}. {api['contracts_split']} of {api['contracts']} "
+                "contracts were split into parts to fit its limits."
+            )
+        if handoff := entry.get("handoff"):
+            receiver = f" go to {handoff['large_model']}" if handoff["share"] else " are handed off"
+            text += (
+                f" {name} is the release as served: {handoff['share']:.1%} of the window questions"
+                f"{receiver}. Its adapter alone has an F1 of "
+                f"{num(handoff['small_only']['f1']['value'])}."
+            )
+    headers = [
+        "System",
+        "F1",
+        "Recall, clause present",
+        "Accuracy, clause absent",
+        "Questions fully right",
+        "Code",
+    ]
+    return f"{text}\n\n{table(headers, rows)}"
+
+
+def render_contracts_speed(result: dict[str, Any]) -> str:
+    """Training speed and projected hours of the clause extraction runs."""
+    metrics = result["metrics"]
+    rows = [
+        [
+            name,
+            num(run["tokens_per_second"], 0),
+            num(run["peak_memory_gib_per_gpu"], 1),
+            num(run["full_run_steps"]),
+            num(run["projected_hours"], 1),
+        ]
+        for name, run in metrics["training"].items()
+    ]
+    headers = ["Run", "Tokens/s", "Peak GiB per GPU", "Steps in full", "Projected hours"]
+    text = f"Serving answered {num(metrics['answers_per_second'], 0)} questions per second."
+    for name, run in metrics["training"].items():
+        trial = run.get("micro_batch")
+        if trial and "seconds" in trial:
+            text += (
+                f" The gradient of one {name} step took {num(trial['configured_seconds'], 1)} s in "
+                f"micro-batches of {trial['configured']} and {num(trial['seconds'], 1)} s in "
+                f"micro-batches of {max(map(int, trial['peak_gib']))}, for the same completions."
+            )
+    return f"{caption(result)}\n\n{table(headers, rows)}\n\n{text}"
+
+
+def render_contracts_checkpoints(result: dict[str, Any]) -> str:
+    """Validation F1 along each run and the training cost of one quality level."""
+    metrics = result["metrics"]
+    rows = []
+    for name, run in metrics["runs"].items():
+        by_step = {point["step"]: point for point in run["points"]}
+        best, last = by_step[run["best_step"]], run["points"][-1]
+        tokens = run["tokens_to_target"]
+        rows.append(
+            [
+                name,
+                num(len(by_step)),
+                f"{_with_interval(best['overall']['f1'])} at step {num(run['best_step'])}",
+                f"{_with_interval(last['overall']['f1'])} at step {num(last['step'])}",
+                num(last["gpu_hours"], 2),
+                num(run["gpu_hours_to_target"], 2),
+                num(None if tokens is None else tokens / 1e6, 1),
+            ]
+        )
+    target = metrics["target_f1"]
+    text = (
+        "Every checkpoint answered all validation questions. "
+        + (
+            f"The target is F1 {num(target)}, which {metrics['reference_run']} had after "
+            f"{num(metrics['reference_epochs'], 0)} epoch. "
+            if target is not None
+            else ""
+        )
+        + "GPU hours are training time without restarts, and compare only runs on one GPU type."
+    )
+    headers = [
+        "Run",
+        "Checkpoints",
+        "Best F1",
+        "Last F1",
+        "GPU hours",
+        "GPU hours to target",
+        "Million tokens to target",
+    ]
+    return f"{text}\n\n{table(headers, rows)}"
+
+
+def _handoff_row(label: str, point: dict[str, Any]) -> list[str]:
+    """One share of the hand-off table."""
+    volume = point["break_even_contracts_per_day"]
+    return [
+        label,
+        f"{point['handed_off']:.1%}",
+        _with_interval(point["overall"]["f1"]),
+        num(point["random_f1"]),
+        num(point["overall"]["present_recall"]["value"]),
+        num(point["overall"]["absent_accuracy"]["value"]),
+        num(point["usd_per_contract"], 4),
+        "never" if volume is None else num(volume, 0),
+    ]
+
+
+def render_contracts_handoff(result: dict[str, Any]) -> str:
+    """Calibration, quality, and cost when uncertain answers go to the large model."""
+    parts = []
+    for name, system in result["metrics"]["systems"].items():
+        before = system["calibration_of_raw_probabilities"]["all"]["error"]
+        text = (
+            f"{name}: the calibration error of its confidence is "
+            f"{num(system['calibration']['all']['error'])}, and {num(before)} for its raw token "
+            "probabilities."
+        )
+        if "shares" not in system:
+            parts.append(text)
+            continue
+        chosen = system["chosen"]
+        text += (
+            f" Alone it has an F1 of {num(system['small_only_f1'])}, {system['large_model']} alone "
+            f"has {num(system['large_only_f1'])} at ${system['large_only_usd_per_contract']:.4f} "
+            f"per contract. With the threshold chosen on other companies the F1 is "
+            f"{num(chosen['rotated_f1'])}. Costs are for a fully used GPU at "
+            f"${system['gpu_hourly_usd']:.2f} per hour plus the requests, and the last column is "
+            "the volume from which a dedicated GPU costs less than the large model alone."
+        )
+        headers = [
+            "Hand-off",
+            "Window questions",
+            "F1",
+            "F1, random hand-off",
+            "Recall, clause present",
+            "Accuracy, clause absent",
+            "USD per contract",
+            "Contracts per day to break even",
+        ]
+        rows = [_handoff_row(f"{point['share']:.0%}", point) for point in system["shares"]]
+        parts.append(f"{text}\n\n{table(headers, [*rows, _handoff_row('chosen', chosen)])}")
+    return "\n\n".join(parts)
+
+
+def render_contracts_load(result: dict[str, Any]) -> str:
+    """Contracts per minute by load, and what a switch under load did."""
+    metrics, switch = result["metrics"], result["metrics"]["switch"]
+    rows = [
+        [
+            num(level["concurrent_contracts"]),
+            num(level["contracts_per_minute"], 1),
+            num(level["p50_seconds"], 1),
+            num(level["p95_seconds"], 1),
+            num(level["answers_per_second"], 0),
+            num(level["failed"]),
+        ]
+        for level in metrics["levels"]
+    ]
+    headers = [
+        "Contracts at once",
+        "Contracts per minute",
+        "p50 s",
+        "p95 s",
+        "Answers per second",
+        "Failed",
+    ]
+    rate = metrics["contracts_per_minute_within_limit"]
+    limit = num(metrics["p95_limit_seconds"], 0)
+    within = (
+        f"No load kept the p95 per contract within {limit} s."
+        if rate is None
+        else f"{num(rate, 1)} contracts per minute kept the p95 per contract within {limit} s."
+    )
+    change = (
+        f"Under load, a switch of the release took {num(switch['switch_seconds'], 2)} s and the "
+        f"rollback {num(switch['rollback_seconds'], 2)} s, with {num(switch['failed'])} of "
+        f"{num(switch['contracts'])} contracts failed. After the rollback "
+        f"{switch['same_answers_after_rollback']:.1%} of the answers to one contract were those "
+        "from before."
+    )
+    return f"{caption(result)}\n\n{table(headers, rows)}\n\n{within} {change}"
+
+
+def _metrics(path: Path) -> dict[str, Any]:
+    """Return the metrics of a results file, or nothing when it does not exist."""
+    return dict(read_json(path)["metrics"]) if path.is_file() else {}
+
+
+def contract_headline(results_root: Path) -> list[str]:
+    """
+    Return the main numbers of the newest contract release that was scored on the test split.
+
+    Validation scores do not appear here. The model was chosen by them, so they are too high for it.
+    """
+    tested = _metrics(results_root / "contracts_test.json").get("systems", {})
+    releases = [key for key in tested if key.endswith(RELEASE_SUFFIX)]
+    if not releases:
+        return []
+    # a run id starts with the time of the run
+    name = max(releases, key=lambda key: str(tested[key]["run_id"]))
+    release, version = tested[name], name.removesuffix(RELEASE_SUFFIX)
+    overall, handoff = release["overall"], release["handoff"]
+    lines = [
+        f"- Release {version} on {release['contracts']} test contracts: F1 "
+        f"{_with_interval(overall['f1'])}, recall {num(overall['present_recall']['value'])} on "
+        f"clauses that are present, accuracy {num(overall['absent_accuracy']['value'])} on clauses "
+        "that are absent."
+    ]
+    others = {
+        key.removeprefix(f"{version}-"): entry
+        for key, entry in tested.items()
+        if key.startswith(f"{version}-") and key != name
+    }
+    if others:
+        ordered = sorted(others.items(), key=lambda item: -_f1(item[1]))
+        scores = ", ".join(
+            f"{key} {num(entry['overall']['f1']['value'])}" for key, entry in ordered
+        )
+        lines.append(f"- F1 of other systems on the same contracts: {scores}.")
+    large = handoff["large_model"]
+    if handoff["share"]:
+        lines.append(f"- It hands {handoff['share']:.1%} of the window questions to {large}.")
+    cost = _metrics(results_root / "contracts_handoff.json").get("systems", {})
+    if "shares" in cost.get(handoff["system"], {}):
+        lines.append(_cost_line(cost[handoff["system"]]))
+    run, _, checkpoint = handoff["system"].rpartition("/checkpoint-")
+    curves = _metrics(results_root / "contracts_checkpoints.json").get("runs", {})
+    for point in curves.get(run, {}).get("points", []):
+        if str(point["step"]) == checkpoint:
+            lines.append(f"- Its last training stage took {num(point['gpu_hours'], 2)} GPU hours.")
+    load = results_root / "contracts_load.json"
+    metrics = _metrics(load)
+    if metrics.get("release") == version and metrics["contracts_per_minute_within_limit"]:
+        hardware = read_json(load)["environment"]["hardware"]
+        machine = f"One {hardware['gpu_model']}" if hardware["gpu_count"] else "A CPU"
+        lines.append(
+            f"- {machine} serves "
+            f"{num(metrics['contracts_per_minute_within_limit'], 0)} contracts per minute with a "
+            f"p95 of at most {num(metrics['p95_limit_seconds'], 0)} s per contract."
+        )
+    return lines
+
+
+def _cost_line(system: dict[str, Any]) -> str:
+    """Return what a contract costs with the chosen hand-off and when a dedicated GPU pays."""
+    chosen, large = system["chosen"], system["large_model"]
+    volume = chosen["break_even_contracts_per_day"]
+    pays = (
+        f"A dedicated GPU never costs less than {large} alone."
+        if volume is None
+        else f"A dedicated GPU costs less than {large} alone from {num(volume, 0)} contracts per "
+        "day on."
+    )
+    return (
+        f"- At list prices a contract costs ${chosen['usd_per_contract']:.4f} on a fully used GPU "
+        f"and ${system['large_only_usd_per_contract']:.4f} with {large} alone. {pays}"
+    )
+
+
 def render_headline(results_root: Path) -> str:
     """Compact list of the main numbers from whichever results exist."""
-    lines = []
+    lines = contract_headline(results_root)
     e3 = results_root / "e3_distillation.json"
     if e3.is_file():
         metrics = read_json(e3)["metrics"]
@@ -371,6 +668,12 @@ BLOCKS: dict[str, Block] = {
     "e6": Block("e6_speculative.json", render_e6),
     "e7": Block("e7_disaggregation.json", render_e7),
     "e8": Block("e8_agent_workloads.json", render_e8),
+    "contracts_validation": Block("contracts_validation.json", render_contracts),
+    "contracts_test": Block("contracts_test.json", render_contracts),
+    "contracts_speed": Block("contracts_speed.json", render_contracts_speed),
+    "contracts_checkpoints": Block("contracts_checkpoints.json", render_contracts_checkpoints),
+    "contracts_handoff": Block("contracts_handoff.json", render_contracts_handoff),
+    "contracts_load": Block("contracts_load.json", render_contracts_load),
     "data_manifest": Block("data_manifest.json", render_data),
 }
 HEADLINE = "headline"

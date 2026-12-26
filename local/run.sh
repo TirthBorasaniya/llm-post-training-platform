@@ -23,7 +23,7 @@ while [ "$#" -gt 0 ]; do
   case "$1" in
     --gpus) GPUS="$2"; shift 2 ;;
     --smoke) shift ;;
-    --chain | --time | --dependency) shift 2 ;;
+    --chain | --time | --dependency | --gpu-type) shift 2 ;;
     --dry-run) DRY_RUN=1; shift ;;
     --no-docker) NO_DOCKER=1; shift ;;
     --) shift; JOB_ARGS=("$@"); break ;;

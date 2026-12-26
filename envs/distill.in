@@ -1,5 +1,6 @@
 # on-policy distillation and SFT baseline with Transformers generation
 accelerate==1.15.0
+alembic==1.20.1
 datasets==5.1.0
 httpx==0.28.1
 mlflow-skinny==3.18.0
@@ -8,6 +9,7 @@ peft==0.21.2
 pydantic==2.14.2
 pydantic-settings==2.16.2
 pyyaml==6.0.3
+sqlalchemy==2.1.10
 torch==2.15.0
 transformers==5.22.1
 trl==1.17.1

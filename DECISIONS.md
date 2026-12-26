@@ -132,3 +132,209 @@ Context: The judge prompts are third-party text committed to the repository. Thr
 Decision: Prompts that the checks reject are left out before sampling, and the set was drawn again with the same seed. The rules in `src/llmplatform/data/content_rules.py` equal those of the checks, and a test compares them.
 Alternatives: Exempting the file from the checks (rejected: a later change to the file would go unchecked), editing the three rows (rejected: the prompts would no longer match the dataset).
 Consequences: 45 of 1,972 prompts are not eligible, which removes some prompts about web code, networks, and cloud products. The set was drawn before any response was judged, so no result is affected.
+
+## D-020: The CUAD split keeps the official test set and separates companies
+Status: accepted (2026-12-24)
+Context: The official CUAD split places contracts of 11 companies in both halves, and one test contract is an 80% copy of a training contract. A model could recognize a company's wording instead of the clause.
+Decision: The 102 official test contracts stay. The 17 training contracts from those companies are excluded. The other 391 are grouped by company and near-copy, and whole groups are drawn into 82 validation contracts with a fixed seed. The file carries a checksum per contract and is committed.
+Alternatives: The official split unchanged (rejected: it leaks), a new random split (rejected: results could not be compared with published ones on the same test contracts), cross-validation (rejected: five times the training cost).
+Consequences: Some clause types have few cases, and "Price Restrictions" has none in the test set. Types with fewer than 20 present cases are pooled in reports.
+
+## D-021: Extraction scores use the natural rate of absent clauses
+Status: accepted (2026-12-24)
+Context: 68% of the questions have no matching clause. A system that always answers "none" gets those right and is useless, and a score on a balanced sample says nothing about real contracts.
+Decision: Balancing exists only in the training files. The scorer requires an answer to every question of every contract in a split and raises an error otherwise. F1, recall on present clauses, and accuracy on absent clauses are reported together, with intervals that resample companies.
+Alternatives: Accuracy over all questions as the main figure (rejected: "always none" scores the absent share, about two thirds), balanced evaluation sets (rejected: precision would be overstated).
+Consequences: Scoring a model needs all windows of all contracts, 25,666 answers for validation.
+
+## D-022: GRPO rewards are not rescaled, and a probe guards against collapse
+Status: accepted (2026-12-24)
+Context: The trainer divides each prompt's rewards by their spread by default, which cancels a weight on present clauses. When all samples of a prompt score the same there is no gradient, so a model that always answers "none" cannot recover. A correct quote earns about 0.7 in overlap, so at equal weights "none" pays until the model is 59% sure that a clause is present.
+Decision: Rescaling is off, present clauses weigh 1.4, and half of the prompts have the clause. 600 present and 200 absent validation windows are checked every 50 steps. Two checks in a row with present recall more than 3 points below the start end the run, and the last good checkpoint is kept.
+Alternatives: Per-prompt rescaling (rejected: it removes the weight), a penalty for "none" (rejected: it also punishes correct "none" answers), a smaller probe (rejected: with 150 present windows about a fifth of healthy runs would be stopped by chance, with 600 under 1%).
+Consequences: Each check reads 800 windows, an estimated minute on one GPU. A run without any good checkpoint delivers nothing, and the SFT model remains the result.
+
+## D-023: Chart checks use committed schemas, and CI jobs run from a fresh clone
+Status: accepted (2026-12-25)
+Context: Chart validation downloaded Kubernetes schemas on every run and failed when one download failed. Development machines had cached copies of the schemas and of the engine sources, so failures of a clean install did not show there.
+Decision: The schemas the chart needs are committed under `k8s/schemas` with their sources and checksums, and a resource without a schema fails the check. `scripts/ci_local.py` runs the steps of the workflow files in a new clone with a new environment.
+Alternatives: More download retries (rejected: the check still depends on a third party), skipping resources without a schema (rejected: a misspelled kind would pass).
+Consequences: A new resource kind needs `scripts/update_chart_schemas.py`. A local CI run takes minutes and about 1.5 GB of disk.
+
+## D-024: The large model reads whole contracts, with one example per clause
+Status: accepted (2026-12-25)
+Context: The small model needs a quality and cost reference. The 25,666 window questions of the validation split would cost over ten times more than reading each contract once with all questions. The clause definitions do not say how much text an annotator marks, which the small model learns from training data.
+Decision: `gpt-oss-120b` gets the whole contract with all 41 questions in one request, and one training passage of median length as an example per clause. The answer follows a strict schema with a list for every clause. The same text search places its quotes, and the same scorer rates them. Every request is recorded with its tokens and price, and a request that could pass the spending limit of all runs together is not sent.
+Alternatives: The small model's window prompt (rejected: cost), no examples (rejected: the comparison would favor the small model), prompt changes after seeing validation scores (rejected: the reference would be tuned and the small model's prompt not).
+Consequences: With perfect quotes, text search reaches an F1 of 0.984 on validation for whole contracts and 0.987 for windows, so neither format has an advantage above 0.3 points. An answer cut off by the token limit counts as "none" for every clause and is reported.
+
+## D-025: The large model runs within a trial account, so long contracts are split
+Status: accepted (2026-12-25), changes D-024
+Context: The reference run uses a trial credit of 5 USD that ends after 30 days. The provider reserves the input and the largest possible answer of a request against 30,000 tokens per minute, so a larger request never passes, although the model reads 65,000. About a quarter of the contracts exceed that. One million tokens per day spread the two evaluation splits over several days.
+Decision: Provider, key variable, model, prices, limits, and spending limit are configuration. A contract that does not fit is cut into equal parts that share 256 tokens, each part gets all questions, and the scorer merges the spans. A part whose answer is cut off is halved and asked again. Usage is counted over the last 60 seconds and 24 hours from a ledger that survives restarts. Answers are tied to a fingerprint of provider, prompt, and limits, and the test split accepts only the fingerprint of the validation run.
+Alternatives: A smaller output allowance to split fewer contracts (rejected: reasoning and long answers would be cut off), the small model's windows with all questions (rejected: 2.6 times the input tokens), separate prompts for long contracts (rejected: two systems under one name).
+Consequences: Every part repeats 5,000 tokens of questions and examples, which raises the price per contract. No marked passage of the training contracts is lost at a cut. The number of split contracts is reported with the score.
+
+## D-026: GRPO uses micro-batches of two completions
+Status: accepted (2026-12-25)
+Context: Training and generation share one GPU. Eight completions of up to 2,560 tokens need an estimated 12 GiB for the 1.5B model, which leaves too little for the generation engine on a 16 GB GPU.
+Decision: Two completions per micro-batch and 32 accumulation steps. An optimizer step still covers 8 prompts with 8 completions each, and all 64 are generated at once.
+Alternatives: Generation with Transformers (rejected: no shared prefix cache, slower), fewer completions per prompt (rejected: changes the method).
+Consequences: On a tiny model the weights after 8 steps differ by less than 0.1% of their change. Small micro-batches use a large GPU less well.
+
+## D-027: Machine settings live in an ignored file, and the scheduler picks the GPU type
+Status: accepted (2026-12-25)
+Context: Partition names, paths, and accounts belong to one cluster and not to this repository. A cluster offers several GPU types with different queues, and some of them cannot run the pinned packages, which need CUDA 13 and bf16.
+Decision: `configs/compute.local.yaml` is laid over the committed defaults and ignored by git. It lists GPU types in order of preference. Before submitting, the scheduler is asked when the job would start on each, and the next type is used when the first would start more than an hour from now. A chain stays on one type. Types that cannot run the packages are refused when the config is read. Prices are kept per GPU type.
+Alternatives: Environment variables (rejected: they are lost between sessions and nothing checks them), a request for any GPU (rejected: it can land on an unsupported one), submitting to every type and canceling the losers (rejected: it uses up the job limit and can start two runs on one checkpoint directory).
+Consequences: The estimate of the scheduler is rough. Quality results may come from different GPU types, all with bf16. Speed and cost are compared on one type only, and every results file names its GPU.
+
+## D-028: Checkpoints are scored as adapters on one base model
+Status: accepted (2026-12-25)
+Context: The training cost of a quality level needs scores along a run, about twelve per run. Merging each checkpoint costs 3 GB of disk and a server start. A GRPO adapter is trained on the merged SFT model, so it does not fit a server that holds the original base model.
+Decision: One server holds the base model and offers every checkpoint as an adapter. An adapter that was trained on a merged model is stacked on the adapter below it, which gives one adapter of the summed rank for the original base model. Every checkpoint answers the whole validation split. Runs are compared by the GPU hours up to the first checkpoint that reaches the F1 of the reference run after one epoch.
+Alternatives: Merged checkpoints (rejected: disk and start time), a sample of the validation questions (rejected: the scorer refuses partial sets, and the differences between checkpoints are small), interpolation between checkpoints (rejected: it reports a cost that no run had).
+Consequences: Merged weights are rounded to bf16 and adapters are not, so an adapter can answer a few questions differently than the merged model. A release is therefore judged by its answers as an adapter. The cost of a level is an upper bound with the distance between checkpoints as its resolution. Answers are tied to the checksum of the adapter that gave them.
+
+## D-029: A release must not be worse overall and must not collapse on a slice
+Status: accepted (2026-12-25)
+Context: An average can rise while one clause type or contract type becomes useless. The validation split has 82 contracts, so a rule that blocks on any slice more than 5 points down would block every candidate, equal ones included.
+Decision: Candidate and released version answer the same validation contracts. Overall F1, present recall, and absent accuracy block when the 95% interval of the difference allows a loss of over 2 points. A slice with at least 20 present cases blocks when its F1 falls by more than 5 points and a permutation test that exchanges the answers of whole companies calls the drop certain, at 5% divided by the number of slices. Other drops over 5 points are listed and need a person's acceptance.
+Alternatives: The average alone (rejected: it hides a collapse), bootstrap intervals for slices (rejected: in simulations they called a drop certain for a fifth of equal pairs, the permutation test for 1 to 3%), a finer rule per clause (rejected: the split is too small).
+Consequences: The overall rule asks for proof and not for the absence of evidence. In simulations on the validation contracts it blocks 42% of equal candidates that change 6% of the present answers and 72% of those that change 15%; of candidates that are 3 points better it blocks 19%, of those 5 points better 6%. On a clause with 64 present cases a drop of 30 points is caught in 87% of the simulations.
+
+## D-030: Uncertain window answers go to the large model, chosen by a fitted confidence
+Status: accepted (2026-12-25)
+Context: The large model could answer where the small one is likely wrong. Raw token probabilities are not the chance of being right, and 94% of the window answers are "none", so a single cutoff on them would treat quotes and "none" alike.
+Decision: A logistic model with separate weights for "none" and for quotes turns the first-token probability of "none" and the mean and lowest token probability into a confidence. Malformed answers and quotes that are not in the window get zero. Confidence models are fitted on five folds of companies, and every choice uses the confidence from the model that did not see the company. The chosen threshold is the cheapest within 1 F1 point of the better single model. The command reads validation answers and has no option for another split.
+Alternatives: Handing off whole contracts (rejected: almost every contract has an uncertain answer), raw probabilities (rejected: not calibrated), a larger model of the hidden states (rejected: needs another training run for every release), new requests per threshold (rejected: cost).
+Consequences: The confidence belongs to one adapter and has to be fitted again for every release and quantized version. A request about one window repeats its text, so evenly spread uncertain answers can cost as much as the large model alone. The table therefore names the volume at which the small model pays off, or "never". A random hand-off of the same size shows what the confidence adds. If the large model is no better on uncertain answers, the threshold is zero and nothing is handed off.
+
+## D-031: A release is one folder, and one file names the release in use
+Status: accepted (2026-12-25)
+Context: The confidence model and the threshold belong to one adapter. After a change of the adapter alone, uncertain answers would be judged by the wrong model without an error.
+Decision: A release folder holds the adapter, the confidence model, the threshold, and the checksum of the split. It is built under another name and renamed when complete. Building checks that gate, confidence, and adapter refer to the same answers, that the gate compared with the release in use, and that a person accepted every listed drop. A pointer file names the release in use and the one before it. A switch checks the adapter's checksums and replaces the pointer by an atomic rename, and a rollback is a switch to the earlier release. All releases share one base model.
+Alternatives: Separate settings for adapter and threshold (rejected: they can disagree), a merged model per release (rejected: 3 GB each and a server restart per switch), a model registry service (rejected: one more system to run for a pointer).
+Consequences: Killing a switch at any time leaves the old or the new release in use, which a test repeats with SIGKILL. The rename protects against a killed process, not against a power failure. A change of the base model needs a new server.
+
+## D-032: The load test measures whole contracts and switches releases while they run
+Status: accepted (2026-12-25)
+Context: A user waits for a contract, which is about 300 window questions, and not for one answer. A switch that works on an idle server can still drop requests, or mix two versions within one contract, under load.
+Decision: The unit is a contract. Every load level serves each validation contract once from an empty prefix cache with a fixed number of contracts in flight, and the reported rate is the highest one whose p95 time per contract is within 5 seconds. During one more pass the new adapter is loaded next to the old one, the pointer switches after a third of the contracts, and it returns after two thirds. A contract reads the release once and finishes on it. Each release has its own adapter name on the server.
+Alternatives: One adapter name whose weights are replaced (rejected: the server warns that cached prefixes of the old weights are reused when the path is the same, and running contracts would change their version), a second server per release (rejected: twice the GPU memory), random arrivals (rejected for now: the rate to test is unknown before the first measurement).
+Consequences: Two adapters share the GPU during a switch, which costs a little memory. The server offers the routes for loading adapters only with a setting that its authors intend for local use, so it listens on the local address only. After a restart, the release in use and the one before it are loaded again.
+
+## D-033: The overall margin of the release gate is 3 points
+Status: accepted (2026-12-25), changes D-029
+Context: The gate blocks unless the 95% interval of the difference excludes a loss larger than the margin. On 82 contracts the interval reaches 1.5 to 2.5 points below the estimate, so a margin of 2 points has little room for noise and mostly blocks versions that are as good as the released one, such as another seed or a quantized version.
+Decision: The margin is 3 points for F1, present recall, and absent accuracy. It was set from simulated versions on the real validation contracts, before any trained model was scored, so no result influenced it. The rule for slices stays.
+
+| Simulated candidate | Blocked at 2 points | Blocked at 3 points |
+|---|---|---|
+| Equal, 6% of present answers differ | 42% | 15% |
+| Equal, 15% differ | 72% | 47% |
+| 3 points better, 15% differ | 19% | 9% |
+| 1 point worse, 15% differ | not simulated | 77% |
+| 2 points worse, 15% differ | not simulated | 87% |
+| 3 points worse, 15% differ | 99% | 97% |
+
+Alternatives: 2 points (rejected: it blocks 42 to 72% of equal versions and catches a 3-point loss hardly more often), a lower confidence for the interval (rejected: the interval in the report would differ from the one in every other table), blocking only on a proven loss (rejected: a small split rarely proves one).
+Consequences: Of versions that are 1 or 2 points worse, 23% and 13% pass, and several such releases in a row could add up. Each simulated share comes from 150 pairs, so it is accurate to about 8 points. The margin does not change after a candidate has been compared.
+
+## D-034: The test split scores the release as it is served
+Status: accepted (2026-12-25)
+Context: The test split was scored with the merged model of a training run. A release is an adapter on the base model with a confidence model, a threshold, and a large model behind it, so the published number would have described something that is never served.
+Decision: Only the release in use can be tested. Its adapter answers the test questions on the base model, and a second command applies the saved confidence and threshold, combines the answers with those of the large model, and scores the result. Before that it checks the adapter against its checksum, the answers against the adapter, the split file, and the large model's settings against those the threshold was chosen with. The results file also holds the scores of the adapter alone and the large model alone, the share handed off, and the calibration on the test contracts.
+Alternatives: The merged model (rejected: rounding differs and the hand-off is missing), scoring inside the GPU job (rejected: the large model answers elsewhere, and a failed check would come after the GPU hours), a live request for every handed-off window (rejected: the threshold was chosen on whole-contract answers, and a different prompt would test another system).
+Consequences: The handed-off answers come from requests about whole contracts, as during the choice of the threshold. A service that sends single windows instead can score differently and has to choose its threshold on such requests first. A release that hands off needs the large model on all test contracts, which counts against the spending limit. The commands that score merged models refuse a trained model on the test split.
+
+## D-035: Training and vLLM use CUDA 12 builds
+Status: accepted (2026-12-25)
+Context: The pinned packages were built for CUDA 13, which needs driver 580. Clusters keep older drivers for a long time, and users cannot change them. On driver 570 no GPU was usable.
+Decision: The train environment pins PyTorch 2.14.1 for CUDA 12.6, and the GRPO and vLLM serving environments pin vLLM 0.32.0 with PyTorch 2.13.0 for CUDA 12.9. NVIDIA supports every CUDA 12 build from driver 525 on, and newer drivers run them as well. A driver older than the build's own CUDA version cannot compile PTX code from it. That does not occur here: PyTorch and vLLM hold finished code for A100 and H200, and Triton 3.7 compiles its kernels with the assembler of CUDA 12.8. PyTorch, torchvision, torchaudio, and vLLM have to come from the same CUDA build, so the requirement files name the index of each.
+Alternatives: NVIDIA's forward compatibility libraries, which put the user part of driver 595 in front of the installed one (rejected as the first choice: NVIDIA lists CUDA 13.2 on driver 570 with data center GPUs as supported, but every process has to load the libraries, they stop working when the driver is updated past their version, and scratch storage loses them), CUDA 12.8 builds (rejected: PyTorch ends at 2.11 and vLLM earlier).
+Consequences: vLLM 0.32.0 is the last release for CUDA 12 and PyTorch 2.14 the last for CUDA 12.6, so later versions need a new driver or the compatibility libraries. Compared with the earlier pins, training loses one minor release of PyTorch and serving one of vLLM. Of the fixes in vLLM 0.33 one matters here and is replaced by a setting, see D-036. The other environments still need driver 580.
+
+## D-036: vLLM's adapter kernels run in one stage
+Status: accepted (2026-12-25)
+Context: On Hopper GPUs such as the H200, vLLM 0.32 returns wrong values, without an error, when the server allows adapters of rank 64 or more. A GRPO release stacks two adapters of rank 32 and needs that. vLLM 0.33 fixed it by running one kernel in a single stage, but has no CUDA 12 build.
+Decision: The launcher writes the kernel settings that vLLM reads from `VLLM_TUNED_CONFIG_FOLDER`, equal to its defaults except for one stage, for every server that serves adapters. It refuses to start such a server when the GPU name is unknown, because vLLM finds the settings by that name. A launch test runs the lookup of the pinned version on these files. The GPU test applies random adapters of rank 32 and 64 with vLLM's kernel and compares them with PyTorch.
+Alternatives: A patch of the installed package (rejected: lost at the next install), adapters only on A100 GPUs (rejected: a rule that nothing enforces), adapters of rank 16 (rejected: changes the training to suit a server).
+Consequences: The kernel is up to a fifth slower for large batches, by the measurements in vllm-project/vllm#61906. A launch test fails when the pin moves to a version with the fix, and the settings can then go.
+
+## D-037: The setup job checks the driver before it installs
+Status: accepted (2026-12-25)
+Context: The GPU environments take tens of GB. They are installed on a node without a GPU, so an old driver showed only later, in the first GPU job.
+Decision: `gpu_driver` in the local compute config names the driver of the GPU nodes. The setup job reads the CUDA version of every requested environment from its pins and compares it with the oldest driver that NVIDIA lists for it. It installs nothing when one environment cannot run, and names the ones that can. GPU jobs read the real driver and fail when it is older than the configured one. Environments are synchronized with their pins, which removes the libraries of an earlier CUDA version.
+Alternatives: Setup on a GPU node (rejected: the GPU would idle for half an hour), a file written by a GPU job (rejected: a value in the config is visible and needs no extra job), a check after the install (rejected: that was the problem).
+Consequences: Without `gpu_driver` the setup job stops and says how to find it. A new CUDA major version needs an entry in `src/llmplatform/common/driver.py`.
+
+## D-038: The CUDA version of every wheel is recorded and tested
+Status: accepted (2026-12-26)
+Context: vLLM requires torchcodec without a version. PyPI has torchcodec only for CUDA 13, under the plain version 1.0.0, so it entered the CUDA 12 environments unnoticed. It cannot open `libnvrtc.so.13` there and raises an `OSError`. vLLM expects an `ImportError` when the package is missing, so the GRPO trainer and the vLLM server both failed on import.
+Decision: The CUDA 12 environments leave out torchcodec and the CUDA 13 compiler of CuTe, which is used only with a CUDA 13 driver. vLLM runs without torchcodec, which decodes video and audio; the models here read text. `envs/cuda-libraries.txt` records the CUDA versions named by the libraries inside each pinned wheel. A unit test rejects a pin that is not in the record or has libraries for another CUDA version only. Packages with one variant per CUDA version, such as bitsandbytes, pass.
+Alternatives: The CUDA 12.9 build of torchcodec from the PyTorch index (rejected: it also needs FFmpeg libraries on the host, for a function that is not used), a list of package names known to be built for one CUDA version (rejected: it would not have contained torchcodec), a check of the installed files on the host (rejected: it comes after the pins are committed).
+Consequences: Changed pins need `make check-wheels`, which reads the new wheels from the index without storing them. A server for video or audio models needs torchcodec again. Installing with pip needs `--no-deps`, because pip would add the packages that were left out.
+
+## D-039: The setup job imports what the jobs import
+Status: accepted (2026-12-26)
+Context: A package can install and still not load. The GPU test covered PyTorch and vLLM's adapter kernels, but not the GRPO trainer, so a broken package showed only after 13 minutes on a GPU. The optional kernel download in the setup job imports the same modules, but a failure there is only logged.
+Decision: After installing an environment, the setup job imports the modules that its jobs and servers load, by the names in `src/llmplatform/common/entry_points.py`. It reports the first cause of every failure, checks the remaining environments, and then fails. The names include what vLLM and SGLang load in the processes they start later. None of the imports needs a GPU. A test compares the names with every third-party import in the platform code.
+Alternatives: Running the jobs with `--help` (rejected: they import their libraries only when they start work), a tiny training run during setup (rejected: vLLM needs a GPU for it).
+Consequences: The setup job takes longer by the import time of each environment. A new import inside a function needs an entry, or the test fails.
+
+## D-040: The check job keeps its finished parts
+Status: accepted (2026-12-26)
+Context: The check job measures two SFT formats, GRPO, and serving. After a failure in a later part, a second run skipped finished training only by its completion marker. It would have reused a speed from another GPU type or from other settings, continued GRPO with the clock of another process, and replaced the serving time with one for zero answers.
+Decision: Every part records the GPU type and a hash of its settings, training config, data manifest, and pins. A rerun takes over a finished part with the same record and measures the others in a new folder. A part that did not finish starts over, because a speed needs the steps of one process. The result names the commit each training speed was measured with. A merge counts as finished only after its last file.
+Alternatives: One job per part (rejected: a wait in the queue for each), folders named by a hash (rejected: unreadable paths for the same effect).
+Consequences: Speeds in one result can come from different commits. Parts that finished before the record existed are taken as measured on the GPU type of the rerun, and their commit is unknown.
+
+## D-041: Servers on the same machine are reached without a proxy
+Status: accepted (2026-12-26)
+Context: Cluster nodes often reach the internet through a proxy named in `http_proxy` and `https_proxy`. Without an exception, clients also send it the requests for 127.0.0.1, which it cannot deliver. A vLLM server was up after 4 minutes, and the launcher waited 30 minutes for a health check that never arrived.
+Decision: Every HTTP client of the platform comes from `src/llmplatform/common/loopback.py` and connects to this machine directly, whatever the environment says. The job scripts and the launcher add this machine to `no_proxy` and `NO_PROXY`, for the engines' own clients. Requests to other hosts keep the proxy, which downloads need. When a server's port is open or its log says that it accepts requests, and the health check still fails for 45 seconds, the launcher stops and reports the last answer and which proxy variables are set. An answer of 503 means that the server is loading and is waited for.
+Alternatives: Only `NO_PROXY` in the environment (rejected: a client started outside a job script would fail again), clients that ignore the environment (rejected: downloads and hosted models need the proxy), a shorter overall limit (rejected: loading a large model takes many minutes).
+Consequences: A test fails when a module builds a client of its own. The values of the proxy variables are not printed, because they can hold a password.
+
+## D-042: GRPO starts only from a model that finds clauses, and stops when "none" answers rise
+Status: accepted (2026-12-26)
+Context: The check job ran GRPO from the base model, which found 0.2% of the present clauses. A present window gives a gradient only when one of its samples finds the clause, so almost all of the learning signal came from the absent windows, which reward "none". Within 50 steps "none" on present windows went from 6% to 81%. The stop rule compared recall with its start, and recall could not fall from 0.2%.
+Decision: GRPO is refused when the starting model finds less than 20% of the present clauses. With 8 samples per prompt, that recall gives at least one found clause in up to 83% of the present prompts, against 1% at the recall of the base model. The run also ends when the share of present windows answered "none" is more than 10 points over its start. One check is enough for that: with 600 windows, noise reaches it in under 0.3% of runs. The rule for recall stays. The check job starts GRPO from the SFT model it has just trained and only records the checks, because a speed needs all steps; its plan says what the guard would have done.
+Alternatives: A larger weight for present clauses (rejected: a weight on a reward of zero changes nothing), a penalty for "none" on present windows (rejected: it pays for guessing), a rule relative to the starting recall alone (rejected: that was the problem).
+Consequences: A model whose "none" answers replace wrong quotes improves and can still be stopped at 10 points; its last good checkpoint is kept. The check also counts answers in the wrong format and quotes that are not in the window, which tells a model that cannot answer from one that does not find.
+
+## D-043: The GRPO probe answers through the trainer's vLLM
+Status: accepted (2026-12-26)
+Context: The probe answers 800 windows before the first step and every 50 steps. With Transformers on an H200 one check took 5 minutes, which adds 50 minutes to a run of 497 steps. The trainer holds a vLLM engine for sampling, whose weights are those of the last sampling step.
+Decision: With vLLM, the probe first sends the current weights through the trainer's own function, and then answers all windows greedily in one call. The trainer is told that the weights were sent, so every step sends them once. The check job also lets the training model answer 64 windows at its last check and reports how many answers are equal. Without vLLM the probe uses Transformers as before.
+Alternatives: A smaller probe set (rejected: with 150 present windows an unchanged model would be stopped in a fifth of the runs), a check every 100 steps (rejected: a collapse took less than 50), an adapter request to vLLM instead of merged weights (rejected: the trainer builds the engine without adapter support).
+Consequences: The trainer sends the adapter merged into 16-bit weights, and a change below their resolution is lost. Measured on three weight matrices of the 1.5B model with random adapters, a third of an update arrives when the entries of the adapter's B matrix are 1e-4 on average, 84% at 5e-4, and 96% at 1e-3. With a learning rate of 1e-5 these are the largest sizes possible after 10, 50, and 100 steps. The first checks therefore show a change late, and the samples of the first steps come from almost the starting model. A merged final model is rounded in the same way.
+
+## D-044: GRPO takes the largest micro-batch that the GPU has room for
+Status: accepted (2026-12-26), changes D-026
+Context: Micro-batches of two completions fit a 16 GB GPU and leave a large one mostly idle. A step took 28 to 39 seconds on an H200. The trainer samples and scores all 64 completions of a step at once and divides the loss by the tokens of all of them, so the split changes only the speed.
+Decision: Before training, a process of its own runs forward and backward passes of the real trainer on the longest prompts with one answer of full length. It doubles the micro-batch while the peak memory stays within 80% of what the generation engine leaves. Memory grows linearly, so a size that will not fit is not tried. It then computes the gradient of one step with the configured and the chosen size. The larger one is used only when the gradients differ by at most 1%, or by at most three times what another order of the completions changes at the configured size, and never when either difference is over 10%. The choice is stored with the run and used on the same GPU type only. Without a finished trial the configured size is used.
+Alternatives: A table of sizes per GPU type (rejected: it needs a measurement for every model and length), the trainer's own search (rejected: it changes the number of completions per step, and TRL refuses it for GRPO), a formula from the model size (rejected: an error costs a failed GPU job).
+Consequences: On a tiny model in 32 bits, gradients of all sizes agree to 1e-6, runs with 2 and 16 completions per micro-batch end with the same weights to 0.1% of their change, and a run resumes with another size. A loss that is averaged per micro-batch differs by over 50% and is refused. In 16 bits the results differ by rounding, as they do between two GPU types. The trial adds one to two minutes to the first job of a run.
+
+## D-045: Every GRPO step is timed by part
+Status: accepted (2026-12-26)
+Context: A step samples answers, scores them, computes gradients, and sends weights to the generation engine. One number per step does not say which part to improve. The trainer measures its parts only for hosted trackers.
+Decision: The methods of the trainer that make up a step are timed during every GRPO run, and each step appends the seconds of its parts to `step_profile.jsonl`. Before a clock is read, the GPU finishes its work. Time inside an inner part counts only there, so the parts add up to the step. The check job reports the means after 10 warm-up steps, and its plan lists them by size.
+Alternatives: The PyTorch profiler (rejected for every run: its traces are large and slow the steps; it suits a closer look at one part), timing in the check job only (rejected: speed can change during a run).
+Consequences: Waiting for the GPU adds a few milliseconds per micro-batch. The timed methods belong to the pinned TRL version, and a test on a tiny model fails when one of them is renamed.
+
+## D-046: Every training run is recorded in a SQLite file of its own
+Status: accepted (2026-12-26)
+Context: MLflow 3.18 refuses its file store unless a variable allows it, so every tracked run failed when training began. Another address alone does not help, because `mlflow-skinny` comes without the packages for a database. Runs on several nodes write at the same time. Two that open one new SQLite file together collide while MLflow creates its tables: in 4 of 4 trials on one machine, one of the two failed.
+Decision: A run writes `mlflow.db` in its own folder, next to its checkpoints. The training environments get SQLAlchemy and Alembic. An address in `MLFLOW_TRACKING_URI`, such as one of a server, is used instead. Values are written in the background, because TRL logs a time for every call of its GRPO methods, about a hundred per step with micro-batches of two, and would wait for each. MLflow's usage reports are off. The setup job records a run in each training environment with the trainer's own code, on the disk of the checkpoints, and reads it back.
+Alternatives: `MLFLOW_ALLOW_FILE_STORE=true` (rejected: the file store gets no further updates), one SQLite file for all runs (rejected: runs collide when it is new, and SQLite depends on file locks that network disks handle differently), the full `mlflow` package (rejected: it brings a web server and data science packages into the training environments), an MLflow server (rejected as the default: a cluster offers no place to keep one running).
+Consequences: MLflow shows one run at a time; the results files compare runs. A restarted job adds a second entry to the file of its run. A store that cannot be opened still ends a run, but in its first seconds.
+
+## D-047: The check job trains with the settings of the full runs
+Status: accepted (2026-12-26)
+Context: The check job switched tracking off, and so did every test with a tiny model. The first tracked run was a full one, and it failed after its wait in the queue.
+Decision: The check changes the number of steps, the distance between checkpoints, and for GRPO the starting model and the guard, which need a finished SFT run. A launch test compares every other setting, the environment, and the MLflow variables of its training calls with those of the full runs. Another test trains tiny models through the command of the job scripts, with tracking as the configs have it and the pinned MLflow, and compares the stored values with the trainer's own log.
+Alternatives: A separate tracking step in the check (rejected: a second path can work while the real one fails), a review of the differences by hand (rejected: that was the state before).
+Consequences: The speeds of the check include tracking. A new setting that the check has to change needs an entry in the test.

@@ -19,8 +19,11 @@ HELPER_MODULES = {
     "llmplatform.bench.models",
     "llmplatform.eval.variants",
 }
-# platform commands that only build and run engine clients, which are replaced separately
+# platform commands that need no model; engine clients that they run are replaced separately
 REAL_COMMANDS = {
+    ("scripts/contracts.py", "check-part"),
+    ("scripts/contracts_release.py", "server-args"),
+    ("scripts/contracts_release.py", "release-args"),
     ("scripts/bench.py", "grid"),
     ("scripts/eval.py", "benchmarks"),
     ("scripts/quantize.py", "list"),
@@ -37,6 +40,8 @@ def record(kind: str, environment: str, command: list[str]) -> None:
         "kind": kind,
         "env": environment,
         "argv": command,
+        "no_proxy": [os.environ.get(name, "") for name in ("no_proxy", "NO_PROXY")],
+        "mlflow": {name: value for name, value in os.environ.items() if "MLFLOW" in name},
     }
     with open(os.environ["SHIM_LOG"], "a", encoding="utf-8") as handle:
         handle.write(json.dumps(row) + "\n")
@@ -61,6 +66,9 @@ def main() -> int:
     if failing and failing in " ".join(arguments):
         return 1
     if tool != "python" or not arguments:
+        return 0
+    if arguments[:3] == ["-m", "llmplatform.common.models", "fetch"]:
+        print(f"/hub/{arguments[3]}")
         return 0
     if arguments[0] == "-m" and arguments[1] in HELPER_MODULES:
         os.execv(sys.executable, [sys.executable, *arguments])

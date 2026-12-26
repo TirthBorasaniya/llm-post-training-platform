@@ -5,6 +5,7 @@ import logging
 import os
 from pathlib import Path
 
+from llmplatform.common.checkpoints import is_complete
 from llmplatform.common.compute import hardware_record, load_compute
 from llmplatform.common.config import config_ref
 from llmplatform.common.hardware import package_versions
@@ -12,7 +13,11 @@ from llmplatform.common.logging_utils import configure_logging
 from llmplatform.common.models import load_models
 from llmplatform.common.paths import repo_root, results_dir
 from llmplatform.common.results import build_results, write_results
-from llmplatform.train.config import load_train_config, resolve_stage_paths
+from llmplatform.train.config import (
+    load_train_config,
+    require_start_model,
+    resolve_stage_paths,
+)
 from llmplatform.train.scaling import (
     SCALING_GPU_COUNTS,
     compute_point,
@@ -56,6 +61,25 @@ def cmd_fit(args: argparse.Namespace) -> int:
     config = load_train_config(args.config, args.set)
     paths = resolve_stage_paths(config, load_models(), ckpt_root, data_root, args.output_dir)
     run_stage(config, paths, o_cpu=args.cpu, o_resume=not args.no_resume)
+    return 0
+
+
+def cmd_micro_batch(args: argparse.Namespace) -> int:
+    """
+    Find the largest GRPO micro-batch for this GPU; ``fit`` with the same options uses it.
+
+    It is a process of its own, so that its memory is free again when the engine starts.
+    """
+    from llmplatform.train.micro_batch import find_on_this_gpu
+
+    ckpt_root, data_root = _roots()
+    config = load_train_config(args.config, args.set)
+    paths = resolve_stage_paths(config, load_models(), ckpt_root, data_root, args.output_dir)
+    require_start_model(paths)
+    if is_complete(paths.output_dir):
+        return 0
+    record = find_on_this_gpu(config, paths)
+    logger.info("micro-batch trial", extra=record)
     return 0
 
 
@@ -122,6 +146,11 @@ def main(argv: list[str] | None = None) -> int:
     merge.add_argument("--output-dir", default=None)
     merge.add_argument("--cpu", action="store_true")
     merge.set_defaults(func=cmd_merge)
+    trial = sub.add_parser("micro-batch", help="find the largest GRPO micro-batch for this GPU")
+    trial.add_argument("--config", required=True)
+    trial.add_argument("--set", action="append", default=[])
+    trial.add_argument("--output-dir", default=None)
+    trial.set_defaults(func=cmd_micro_batch)
     report = sub.add_parser("scaling-report", help="write results/e2_scaling.json")
     report.set_defaults(func=cmd_scaling_report)
     args = parser.parse_args(argv)

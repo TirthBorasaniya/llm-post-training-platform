@@ -20,6 +20,7 @@ from llmplatform.bench.parse import (
     read_last_json_line,
 )
 from llmplatform.common.io import iter_jsonl
+from llmplatform.common.loopback import exempt_loopback
 
 logger = logging.getLogger(__name__)
 
@@ -264,6 +265,8 @@ def run_grid(
     ran : int
         Number of cells executed in this call.
     """
+    # the engine clients are programs of their own and read the environment
+    exempt_loopback()
     done = completed_keys(output_path)
     ran = 0
     Path(output_path).parent.mkdir(parents=True, exist_ok=True)

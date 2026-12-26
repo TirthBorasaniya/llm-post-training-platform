@@ -20,6 +20,7 @@ from llmplatform.eval.e1 import checkpoint_path, update_checkpoint_file
 from llmplatform.eval.generate import generate_hf
 from llmplatform.judge.groq_client import JudgeClient
 from llmplatform.judge.run import run_judgment
+from llmplatform.smoke.contracts import run_contracts
 from llmplatform.smoke.synthetic import (
     judge_prompt_rows,
     preference_rows,
@@ -406,6 +407,7 @@ def run_smoke(work: Path, o_clean: bool = True) -> list[StepResult]:
     runner.run(
         "draft export", lambda: export_draft_stage(work, models["student"], models["teacher"])
     )
+    runner.run("contract extraction", lambda: run_contracts(work / "contracts"))
     runner.run("gguf conversion", lambda: gguf_stage(work, models["student"]))
     write_json(work / "smoke_summary.json", {"steps": [asdict(item) for item in runner.results]})
     return runner.results

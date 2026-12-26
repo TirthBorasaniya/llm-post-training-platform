@@ -12,6 +12,7 @@ from typing import Any
 import httpx
 
 from llmplatform.common.io import read_jsonl, write_json, write_jsonl
+from llmplatform.common.loopback import http_client
 from llmplatform.distill.config import TeacherGenSection
 
 logger = logging.getLogger(__name__)
@@ -77,7 +78,7 @@ def generate_completions(
     if partial.is_file():
         done = {row["id"]: row for row in read_jsonl(partial)}
     pending = [row for row in prompt_rows if row["id"] not in done]
-    http = client or httpx.Client(timeout=REQUEST_TIMEOUT_SECONDS)
+    http = client or http_client(timeout=REQUEST_TIMEOUT_SECONDS)
     url = f"{base_url.rstrip('/')}/chat/completions"
     lock = threading.Lock()
     started = clock()

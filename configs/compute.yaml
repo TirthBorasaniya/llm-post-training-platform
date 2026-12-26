@@ -1,4 +1,6 @@
-# Compute backend selection. Every heavy job reads this file; nothing else names a machine.
+# Compute backend selection. Every heavy job reads this file. Partitions, paths, and accounts of a
+# machine go into configs/compute.local.yaml, which is laid over this file and never committed;
+# configs/compute.local.example.yaml is its template.
 version: 1
 
 # backend: slurm submits through sbatch; local runs the job body directly on this machine
@@ -11,18 +13,27 @@ provider_label: unspecified
 gpu_hourly_usd: null
 price_source: null
 price_date: null
+# or one price per GPU type, for machines with several
+gpu_prices: {}
 
 # optional override when nvidia-smi is not visible to the job
 gpu_model: null
 
-# directory for environments, caches, datasets, and checkpoints; PLATFORM_ROOT overrides it
+# driver version of the GPU nodes, such as "570.86.15"; the setup job runs on a node without a GPU
+# and compares the pinned CUDA versions with it before it installs anything
+gpu_driver: null
+
+# directory for environments, caches, datasets, and checkpoints; variables such as $USER are
+# expanded, and PLATFORM_ROOT overrides it
 work_root: ~/llmplatform
 
 slurm:
   partition: null
   cpu_partition: null
   smoke_partition: null
-  gpu_type: null
+  # in order of preference; the next one is used when the scheduler expects a later start than this
+  gpu_types: []
+  fallback_after_minutes: 60
   max_gpus_per_job: 1
   time_limit: "08:00:00"
   smoke_time_limit: "00:30:00"
@@ -44,7 +55,7 @@ local:
 # default resources per job body in jobs/
 jobs:
   setup_envs: { gpus: 0 }
-  env_info: { gpus: 0 }
+  env_info: { gpus: 0, short: true }
   data: { gpus: 0 }
   train: { gpus: 1 }
   scaling: { gpus: 1 }
@@ -65,3 +76,10 @@ jobs:
   speculative: { gpus: 1 }
   disagg: { gpus: 2 }
   smoke: { gpus: 1 }
+  contracts_data: { gpus: 0 }
+  contracts_check: { gpus: 1, short: true }
+  contracts_train: { gpus: 1 }
+  contracts_predict: { gpus: 1, short: true }
+  contracts_checkpoints: { gpus: 1, short: true }
+  contracts_load: { gpus: 1, short: true }
+  contracts_test: { gpus: 1, short: true }

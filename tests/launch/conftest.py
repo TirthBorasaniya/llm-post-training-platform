@@ -13,6 +13,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from llmplatform.contracts.confidence import FEATURES
+
 # ============= Constants =============
 
 HERE = Path(__file__).resolve().parent
@@ -24,6 +26,7 @@ ENVIRONMENTS = [
     "distill-vllm",
     "eval",
     "eval-vllm",
+    "grpo",
     "quantize",
     "serve-sglang",
     "serve-vllm",
@@ -45,6 +48,7 @@ class JobCase:
     quantization: str = "fp8"
     failing: str = ""  # a recorded command containing this text exits with an error
     partition: str | None = "gpu"
+    finished: tuple[str, ...] = ()  # training parts that an earlier check job completed
 
 
 @dataclass
@@ -60,6 +64,12 @@ class JobRun:
         return [call["argv"] for call in self.calls if call["kind"] == kind]
 
 
+# the full run of the shared-window format, as the runbook gives it
+SHARED_WINDOWS = (
+    *("--stage", "contracts_sft", "--run", "contracts_sft_shared"),
+    *("--set", "data.file=contracts/contracts_sft_shared.jsonl", "--set", "data.format=answers"),
+    *("--set", "lengths.max_length=4096", "--set", "checkpointing.save_steps=25"),
+)
 JOB_CASES = [
     *(JobCase(f"train-{s}", "train", 1, ("--stage", s)) for s in ("sft", "dpo", "orpo", "simpo")),
     JobCase("train-slurm", "train", 1, ("--stage", "sft"), backend="slurm"),
@@ -93,9 +103,54 @@ JOB_CASES = [
     JobCase("publish", "publish", 0, ("--repo", "teacher")),
     JobCase("data", "data", 0),
     JobCase("env-info", "env_info", 0),
-    JobCase("setup-envs", "setup_envs", 0),
+    JobCase("env-info-gpu", "env_info", 1),
+    JobCase("setup-envs", "setup_envs", 0, ("core", "train", "grpo", "serve-vllm")),
+    JobCase("contracts-data", "contracts_data", 0),
+    JobCase("contracts-check", "contracts_check"),
+    JobCase(
+        "contracts-check-again",
+        "contracts_check",
+        finished=("contracts_sft", "contracts_sft_shared"),
+    ),
+    JobCase("contracts-sft", "contracts_train", 1, ("--stage", "contracts_sft")),
+    JobCase("contracts-sft-shared", "contracts_train", 1, SHARED_WINDOWS),
+    JobCase(
+        "contracts-sft-seed",
+        "contracts_train",
+        2,
+        ("--stage", "contracts_sft", "--run", "contracts_sft_s43", "--set", "seed=43"),
+        backend="slurm",
+    ),
+    JobCase("contracts-grpo", "contracts_train", 1, ("--stage", "contracts_grpo")),
+    JobCase(
+        "contracts-grpo-no-trial",
+        "contracts_train",
+        1,
+        ("--stage", "contracts_grpo"),
+        failing="train.py micro-batch",
+    ),
+    JobCase("contracts-predict", "contracts_predict", 1, ("--run", "contracts_sft")),
+    JobCase(
+        "contracts-predict-test",
+        "contracts_predict",
+        1,
+        ("--run", "base_1_5b", "--split", "test", "--release", "v1"),
+        backend="slurm",
+    ),
+    JobCase("contracts-checkpoints", "contracts_checkpoints", 1, ("--run", "contracts_sft")),
+    JobCase("contracts-load", "contracts_load", 1, ("--release", "v1", "--next", "v2")),
+    JobCase("contracts-test", "contracts_test", 1, ("--release", "v2"), backend="slurm"),
 ]
 FAILURE_CASES = [
+    # without names it installs everything, and some environments need a newer driver
+    JobCase("setup-old-driver", "setup_envs", 0),
+    JobCase(
+        "setup-broken-package",
+        "setup_envs",
+        0,
+        ("core", "grpo", "serve-vllm"),
+        failing="entry_points grpo",
+    ),
     JobCase("quantize-helper-fails", "quantize", quantization="awq", failing="list gpu-models"),
     JobCase("gguf-helper-fails", "gguf", 0, failing="list gguf-models"),
     JobCase("submit-without-partition", "train", 1, ("--stage", "sft"), "slurm", partition=None),
@@ -151,7 +206,7 @@ def build_machine(root: Path, base: Path) -> None:
         tools / "nvidia-smi",
         'case "$*" in\n'
         "  *memory.used*) echo 1000 ;;\n"
-        '  *--query-gpu*) echo "Test GPU, 1.0, 49152" ;;\n'
+        '  *--query-gpu*) echo "Test GPU, 570.86.15, 49152" ;;\n'
         '  *) printf "GPU 0: Test GPU\\nGPU 1: Test GPU\\n" ;;\n'
         "esac",
     )
@@ -173,6 +228,33 @@ def build_machine(root: Path, base: Path) -> None:
     write_script(tools / "uv", f'{shim} uv none "$@"')
 
 
+def write_trained_run(platform: Path) -> None:
+    """Write the files that identify the checkpoints and releases of a run, without weights."""
+    base, run = platform / "hub/base", platform / "checkpoints/contracts_sft"
+    base.mkdir(parents=True)
+    settings = json.dumps({"base_model_name_or_path": str(base), "r": 32, "lora_alpha": 64})
+    for name in ("checkpoint-250", "checkpoint-500", "adapter"):
+        (run / name).mkdir(parents=True)
+        (run / name / "adapter_config.json").write_text(settings)
+        (run / name / "adapter_model.safetensors").touch()
+        (run / name / "trainer_state.json").write_text('{"epoch": 1.0}')
+    size = len(FEATURES)
+    confidence = {
+        "features": list(FEATURES),
+        "center": [0.0] * size,
+        "scale": [1.0] * size,
+        "weights": [0.0] * (size + 1),
+    }
+    for name, rank in (("v1", 32), ("v2", 64)):
+        release = {"system": name, "base_model": str(base), "rank": rank, "threshold": 0.5}
+        release |= {"confidence": confidence, "split_sha256": "s", "adapter_files": {}}
+        release |= {"large_model": "large", "large_settings_sha256": "s"}
+        folder = platform / "releases" / name
+        (folder / "adapter").mkdir(parents=True)
+        (folder / "release.json").write_text(json.dumps(release))
+        (folder / "adapter/adapter_config.json").write_text(json.dumps({"r": rank}))
+
+
 def run_case(base: Path, case: JobCase) -> JobRun:
     """Launch one job through ``scripts/run_job.sh`` and collect what it ran."""
     repo = base / f"repo-{case.backend}-{case.partition}"
@@ -183,6 +265,13 @@ def run_case(base: Path, case: JobCase) -> JobRun:
     platform.mkdir(parents=True)
     for shared in ("envs", "llama.cpp"):
         (platform / shared).symlink_to(base / "platform" / shared)
+    (platform / "data/contracts").mkdir(parents=True)
+    (platform / "data/contracts/manifest.json").write_text("{}")
+    write_trained_run(platform)
+    for name in case.finished:
+        (platform / "checkpoints/check" / name / "merged").mkdir(parents=True)
+        (platform / "checkpoints/check" / name / "DONE").touch()
+        (platform / "checkpoints/check" / name / "merged/tokenizer.json").touch()
     env = {
         "PATH": f"{base / 'tools'}:{os.environ['PATH']}",
         "HOME": str(base),
@@ -195,6 +284,8 @@ def run_case(base: Path, case: JobCase) -> JobRun:
         "SHIM_JOB": case.name,
         "SHIM_QUANTIZATION": case.quantization,
         "SHIM_FAIL": case.failing,
+        # as on a cluster whose nodes reach the internet through a proxy, without any exception
+        **dict.fromkeys(("http_proxy", "https_proxy"), "http://proxy.invalid:3128"),
         **dict.fromkeys(("GROQ_API_KEY", "HF_TOKEN", "HF_NAMESPACE"), "unused"),
     }
     command = ["bash", "scripts/run_job.sh", case.job, "--gpus", str(case.gpus)]

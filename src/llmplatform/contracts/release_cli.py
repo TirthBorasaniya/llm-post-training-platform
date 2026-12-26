@@ -1,0 +1,586 @@
+"""Command-line entry point for the steps from a trained run to a served release."""
+
+import argparse
+import logging
+import os
+from collections.abc import Sequence
+from dataclasses import replace
+from pathlib import Path
+from typing import Any
+
+from llmplatform.common.compute import hardware_record, load_compute
+from llmplatform.common.config import config_ref
+from llmplatform.common.hardware import HardwareRecord, package_versions
+from llmplatform.common.hashing import sha256_file
+from llmplatform.common.io import read_json, read_jsonl, write_json
+from llmplatform.common.logging_utils import configure_logging
+from llmplatform.common.models import fetch_model, load_models
+from llmplatform.common.paths import repo_root, results_dir
+from llmplatform.common.results import build_results, write_results
+from llmplatform.contracts.cli import (
+    PACKAGES,
+    _load,
+    _roots,
+    _tokenizer,
+    check_test_is_sealed,
+    ledger_path,
+    predictions_path,
+    result_path,
+    write_score,
+)
+from llmplatform.contracts.confidence import WindowAnswers, read_answers
+from llmplatform.contracts.config import load_contracts_config
+from llmplatform.contracts.evaluation import EvaluationSet
+from llmplatform.contracts.handoff import (
+    SmallCost,
+    handoff_report,
+    measure_calls,
+    small_only_report,
+)
+from llmplatform.contracts.large_model import (
+    api_usage,
+    example_passages,
+    load_large_model_config,
+)
+from llmplatform.contracts.predict import collect
+from llmplatform.contracts.release_config import (
+    CONFIG_RELPATH,
+    HandoffSection,
+    load_release_config,
+)
+from llmplatform.contracts.releases import (
+    Evidence,
+    Release,
+    ReleaseError,
+    ReleaseStore,
+    build_release,
+)
+from llmplatform.contracts.scoring import ContractInfo, Predictions
+from llmplatform.contracts.source import Contract
+from llmplatform.contracts.split import SplitName, contracts_in
+
+logger = logging.getLogger(__name__)
+
+# ============= Constants =============
+
+# every decision before a release is made on this split; the test split is only for the release
+SPLIT: SplitName = "validation"
+TEST: SplitName = "test"
+# name of the release as a whole in the results of the test split
+RELEASE_SYSTEM = "release"
+HARDWARE_SUFFIX = ".hardware.json"
+CHECKPOINTS = "checkpoints"
+GATE = "gate"
+HANDOFF = "handoff"
+STACKED_DIRNAME = "stacked"
+
+
+# ============= Inputs =============
+
+
+def _contracts_of(split_name: SplitName) -> EvaluationSet:
+    """Return the contracts of a split without windows, which only answering needs."""
+    config, corpus, split = _load()
+    return EvaluationSet(
+        contracts_in(corpus, split, split_name),
+        {},
+        corpus.questions,
+        {row.title: ContractInfo(row.group, row.type) for row in split.rows},
+        config.scoring,
+    )
+
+
+def _validation() -> EvaluationSet:
+    """Return the contracts on which everything before a release is decided."""
+    return _contracts_of(SPLIT)
+
+
+def _cut(data: EvaluationSet, tokenizer: str | None) -> EvaluationSet:
+    """Add the windows of the small model."""
+    from llmplatform.contracts.windows import cut_all
+
+    windows = cut_all(data.contracts, _tokenizer(tokenizer), load_contracts_config().windows)
+    return replace(data, windows=windows)
+
+
+def _answers(
+    name: str, contracts: Sequence[Contract], split: SplitName = SPLIT
+) -> tuple[Predictions, str]:
+    """Return the saved answers of a system to a split and their checksum."""
+    path = predictions_path(_roots()[1], name, split)
+    if not path.is_file():
+        raise SystemExit(f"{path} does not exist; answer the {split} questions first")
+    return collect(contracts, read_jsonl(path))[0], sha256_file(path)
+
+
+def _large_settings(name: str, split: SplitName) -> str:
+    """Return the fingerprint of the settings that made the large model's answers on a split."""
+    path = predictions_path(_roots()[1], name, split).with_suffix(".settings.json")
+    if not path.is_file():
+        raise SystemExit(f"{path} does not exist; it records the settings of the large model")
+    return str(read_json(path)["sha256"])
+
+
+def _served_adapters(run: Path) -> dict[str, Path]:
+    """Return the adapter to serve for every checkpoint of a run."""
+    from llmplatform.contracts.adapters import served_adapter
+    from llmplatform.contracts.checkpoints import checkpoints_of
+
+    return {
+        item.path.name: served_adapter(item.path, run / STACKED_DIRNAME)
+        for item in checkpoints_of(run)
+    }
+
+
+def model_directory(location: str, ckpt_root: Path) -> str:
+    """Return a directory to serve: the location itself, or the pinned download of a Hub model."""
+    if Path(location).is_dir():
+        return location
+    models = load_models()
+    names = [name for name, spec in models.models.items() if spec.hub_id == location]
+    if not names:
+        raise SystemExit(f"{location} is neither a directory nor a model of configs/models.yaml")
+    return fetch_model(models, names[0], ckpt_root)
+
+
+# ============= Results =============
+
+
+def _write(path: Path, metrics: dict[str, Any], notes: str) -> Path:
+    """Write a results file of the release steps, tied to the committed split."""
+    root, config = repo_root(), load_contracts_config()
+    name = path.relative_to(results_dir(root)).with_suffix("").as_posix().replace("/", "_")
+    result = build_results(
+        name,
+        {"split": SPLIT, "split_sha256": sha256_file(root / config.split.file), **metrics},
+        config_ref(root / CONFIG_RELPATH, root),
+        hardware_record(load_compute()),
+        package_versions(PACKAGES),
+        notes=notes,
+    )
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return write_results(path, result)
+
+
+def _saved_metrics(kind: str) -> dict[str, dict[str, Any]]:
+    """Return the metrics of every results file of one kind by name, on the current split only."""
+    folder = result_path(kind, "x").parent
+    current = sha256_file(repo_root() / load_contracts_config().split.file)
+    found = {}
+    for path in sorted(folder.rglob("*.json")):
+        metrics = read_json(path)["metrics"]
+        if metrics["split_sha256"] != current:
+            raise SystemExit(f"{path} was made with another split file")
+        found[path.relative_to(folder).with_suffix("").as_posix()] = metrics
+    return found
+
+
+# ============= Commands =============
+
+
+def cmd_server_args(args: argparse.Namespace) -> int:
+    """Print the server options that offer every checkpoint of a run, one per line."""
+    from llmplatform.contracts.adapters import lineage, root_model, server_options
+
+    ckpt_root = _roots()[0]
+    adapters = _served_adapters(ckpt_root / args.run)
+    base = root_model(lineage(next(iter(adapters.values()))))
+    print("\n".join(server_options(model_directory(base, ckpt_root), adapters)))
+    return 0
+
+
+def cmd_checkpoints(args: argparse.Namespace) -> int:
+    """Answer the validation questions with every checkpoint of a run and score the answers."""
+    from llmplatform.contracts.checkpoints import score_checkpoints
+    from llmplatform.contracts.predict import Answerer, server_answerer
+
+    ckpt_root, data_root = _roots()
+    limit = load_contracts_config().training.max_answer_tokens
+
+    def answerer_of(name: str) -> Answerer:
+        return server_answerer(args.base_url, name, limit, args.concurrency)
+
+    points = score_checkpoints(
+        ckpt_root / args.run,
+        _served_adapters(ckpt_root / args.run),
+        _cut(_validation(), args.tokenizer),
+        predictions_path(data_root, args.run, SPLIT).with_suffix(""),
+        answerer_of,
+    )
+    path = _write(
+        result_path(CHECKPOINTS, args.run),
+        {"run": args.run, "points": points},
+        "every validation question, answered by each checkpoint as an adapter on the base model",
+    )
+    logger.info("scored checkpoints", extra={"run": args.run, "path": str(path)})
+    for point in points:
+        overall = point["overall"]
+        rates = {key: overall[key]["value"] for key in ("f1", "present_recall", "absent_accuracy")}
+        logger.info("checkpoint", extra={"step": point["step"], **rates})
+    return 0
+
+
+def cmd_gate(args: argparse.Namespace) -> int:
+    """Decide whether a candidate may replace the released version; status 1 when it may not."""
+    from llmplatform.contracts.gate import BLOCK, gate_text, run_gate
+
+    data = _validation()
+    released, released_sha256 = _answers(args.released, data.contracts)
+    candidate, candidate_sha256 = _answers(args.candidate, data.contracts)
+    report = run_gate(data, released, candidate, load_release_config().gate)
+    path = _write(
+        result_path(GATE, args.candidate),
+        {
+            "candidate": args.candidate,
+            "released": args.released,
+            "candidate_sha256": candidate_sha256,
+            "released_sha256": released_sha256,
+            **report,
+        },
+        "both versions answered every validation question",
+    )
+    print(gate_text(report))
+    logger.info("compared with the released version", extra={"path": str(path)})
+    return int(report["verdict"] == BLOCK)
+
+
+def _small_cost(name: str) -> SmallCost:
+    """Return the speed and GPU price recorded when a system answered the validation questions."""
+    run, _, last = name.rpartition("/")
+    is_checkpoint = last.startswith("checkpoint-")
+    timing = predictions_path(_roots()[1], name, SPLIT).with_suffix(".timing.json")
+    result = result_path(CHECKPOINTS, run) if is_checkpoint else result_path(SPLIT, name)
+    for path in (timing, result):
+        if not path.is_file():
+            raise SystemExit(f"{path} does not exist; it holds the speed or price of {name}")
+    measured = read_json(timing)
+    price = read_json(result)["environment"]["hardware"]["gpu_hourly_usd"]
+    if not measured["new_answers"] or price is None:
+        raise SystemExit(f"{name} has no measured speed on a GPU with a price")
+    return SmallCost(measured["new_answers"] / measured["seconds"], float(price))
+
+
+def _large_report(
+    data: EvaluationSet, answers: WindowAnswers, name: str, settings: HandoffSection
+) -> dict[str, Any]:
+    """Return the hand-off report with the saved answers and requests of the large model."""
+    config = load_large_model_config()
+    data_root = _roots()[1]
+    large, checksum = _answers(config.name, data.contracts)
+    calls = read_jsonl(ledger_path(data_root))
+    rows = read_jsonl(predictions_path(data_root, config.name, SPLIT))
+    usage = api_usage(calls, rows, data.contracts, SPLIT, config)
+    _, corpus, split = _load()
+    prices = measure_calls(
+        calls,
+        data,
+        example_passages(contracts_in(corpus, split, "train")),
+        config,
+        SPLIT,
+        usage["usd_per_contract"],
+        settings.request_tokens,
+    )
+    return {
+        "large_model": config.name,
+        "large_sha256": checksum,
+        "large_settings_sha256": _large_settings(config.name, SPLIT),
+        "pricing": config.provider.pricing.model_dump(),
+        **handoff_report(data, answers, large, prices, _small_cost(name), settings),
+    }
+
+
+def cmd_handoff(args: argparse.Namespace) -> int:
+    """Fit the confidence of a system and choose when the large model answers instead."""
+    data, settings = _validation(), load_release_config().handoff
+    path = predictions_path(_roots()[1], args.name, SPLIT)
+    checksum = _answers(args.name, data.contracts)[1]
+    try:
+        answers = read_answers(data, read_jsonl(path))
+        report = (
+            small_only_report(answers, settings)
+            if args.no_large
+            else _large_report(data, answers, args.name, settings)
+        )
+    except ValueError as error:
+        raise SystemExit(f"error: {error}") from error
+    result = _write(
+        result_path(HANDOFF, args.name),
+        {"system": args.name, "answers_sha256": checksum, **report},
+        "confidence and threshold are fitted on validation contracts only, on other companies "
+        "than those they are applied to; hand-off prices are derived from whole-contract requests",
+    )
+    chosen = report["chosen"]
+    print(
+        f"calibration error {report['calibration']['all']['error']:.4f}, "
+        f"threshold {chosen['threshold']:.4f}, handed off {chosen['handed_off']:.1%}"
+    )
+    if not args.no_large:
+        volume = chosen["break_even_contracts_per_day"]
+        print(
+            f"${chosen['usd_per_contract']:.4f} per contract on a fully used GPU, against "
+            f"${report['large_only_usd_per_contract']:.4f} for the large model alone; cheaper from "
+            + ("no volume" if volume is None else f"{volume:.0f} contracts per day")
+        )
+    logger.info("fitted the hand-off", extra={"path": str(result)})
+    return 0
+
+
+def _release_store() -> ReleaseStore:
+    """Return the directory of releases under the storage root."""
+    work = Path(os.environ.get("PLATFORM_ROOT", "~/llmplatform")).expanduser()
+    return ReleaseStore(Path(os.environ.get("RELEASE_ROOT", work / "releases")))
+
+
+def cmd_package(args: argparse.Namespace) -> int:
+    """Write the release folder of a checkpoint that passed the gate."""
+    run, _, checkpoint = args.system.rpartition("/")
+    adapters = _served_adapters(_roots()[0] / run) if run else {}
+    if checkpoint not in adapters:
+        raise SystemExit(f"{args.system} is not a checkpoint; name it RUN/checkpoint-STEP")
+    source = predictions_path(_roots()[1], args.system, SPLIT).with_suffix(".source.json")
+    paths = source, result_path(GATE, args.system), result_path(HANDOFF, args.system)
+    for path in paths:
+        if not path.is_file():
+            raise SystemExit(f"{path} does not exist; score, gate, and hand-off come first")
+    answers, gate, handoff = (read_json(path) for path in paths)
+    proof = Evidence(args.system, answers["adapter_sha256"], gate["metrics"], handoff["metrics"])
+    split_sha256 = sha256_file(repo_root() / load_contracts_config().split.file)
+    try:
+        release = build_release(
+            _release_store(), args.name, adapters[checkpoint], proof, split_sha256, args.accept
+        )
+    except ReleaseError as error:
+        raise SystemExit(f"error: {error}") from error
+    print(f"release {release.name}: {release.system}, threshold {release.threshold:.4f}")
+    return 0
+
+
+def cmd_releases(args: argparse.Namespace) -> int:
+    """List the releases, or change the one in use."""
+    store = _release_store()
+    try:
+        if args.activate:
+            store.activate(args.activate)
+        elif args.rollback:
+            store.rollback()
+        current, previous = store.current(), store.previous()
+    except ReleaseError as error:
+        raise SystemExit(f"error: {error}") from error
+    marks = {
+        release.name: mark
+        for release, mark in ((current, "in use"), (previous, "earlier"))
+        if release is not None
+    }
+    for name in store.names():
+        release = store.load(name)
+        mark = marks.get(name, "")
+        print(f"{name:12} {release.system:36} threshold {release.threshold:.4f}  {mark}".rstrip())
+    return 0
+
+
+def cmd_release_args(args: argparse.Namespace) -> int:
+    """Print the server options for one release, or for two that the load test switches between."""
+    from llmplatform.contracts.adapters import server_options, server_rank
+
+    store = _release_store()
+    release = store.load(args.release)
+    if args.next is None:
+        model = model_directory(release.base_model, _roots()[0])
+        print("\n".join(server_options(model, {release.name: release.adapter})))
+        return 0
+    releases = [release, store.load(args.next)]
+    flags = ["--enable-lora", "--max-lora-rank", str(server_rank([item.rank for item in releases]))]
+    # both releases answer in one batch while the old one finishes
+    flags += ["--max-loras", "2", "--max-cpu-loras", "4"]
+    model = model_directory(releases[0].base_model, _roots()[0])
+    print("\n".join(["--model", model, *(f"--server-arg={flag}" for flag in flags)]))
+    return 0
+
+
+def cmd_load_test(args: argparse.Namespace) -> int:
+    """Serve the validation contracts at several loads, and switch and roll back under load."""
+    from llmplatform.contracts.load_test import AdapterServer, ContractService, load_report
+
+    settings = load_release_config().load
+    # its own pointer file, so that the test does not change the release in use
+    store = ReleaseStore(_release_store().root, "load_test.json")
+    store.reset()
+    service = ContractService(
+        _cut(_validation(), args.tokenizer),
+        store,
+        args.base_url,
+        load_contracts_config().training.max_answer_tokens,
+        settings.requests_per_contract,
+    )
+    report = load_report(service, AdapterServer(args.base_url), args.release, args.next, settings)
+    path = _write(
+        results_dir(repo_root()) / "contracts_load.json",
+        report,
+        "each level serves every validation contract once from an empty prefix cache, with a fixed "
+        "number of contracts at the same time; the large model is not called",
+    )
+    switch = report["switch"]
+    logger.info(
+        "load test finished",
+        extra={
+            "path": str(path),
+            "contracts_per_minute_within_limit": report["contracts_per_minute_within_limit"],
+            "failed_during_switch": switch["failed"],
+        },
+    )
+    return int(any(item["failed"] for item in [*report["levels"], switch]))
+
+
+def _release_to_test(name: str) -> Release:
+    """
+    Return the release in use, unless its test is already open.
+
+    A release that was only packaged is refused, so the test split cannot be used to choose one.
+    """
+    check_test_is_sealed(TEST, RELEASE_SYSTEM, name)
+    store = _release_store()
+    try:
+        release = store.current()
+        if release is None or release.name != name:
+            raise ReleaseError(f"release {name} is not in use; activate it first")
+        store.verify(release)
+    except ReleaseError as error:
+        raise SystemExit(f"error: {error}") from error
+    if release.split_sha256 != sha256_file(repo_root() / load_contracts_config().split.file):
+        raise SystemExit(f"release {name} was made with another split file")
+    return release
+
+
+def cmd_test_answers(args: argparse.Namespace) -> int:
+    """Answer the test questions with the adapter of the release in use, without scoring them."""
+    from llmplatform.contracts.checkpoints import BATCH_SIZE, tie_answers
+    from llmplatform.contracts.predict import run_predictions, server_answerer
+
+    release = _release_to_test(args.release)
+    data = _cut(_contracts_of(TEST), args.tokenizer)
+    output = predictions_path(_roots()[1], release.name, TEST)
+    tie_answers(output, release.adapter)
+    # scoring may run on another machine, and the results file names this one
+    write_json(output.with_suffix(HARDWARE_SUFFIX), hardware_record(load_compute()).model_dump())
+    limit = load_contracts_config().training.max_answer_tokens
+    answerer = server_answerer(args.base_url, release.name, limit, args.concurrency)
+    count = run_predictions(
+        data.contracts, data.windows, data.questions, answerer, output, BATCH_SIZE
+    )
+    logger.info("answered the test questions", extra={"release": release.name, "new": count})
+    return 0
+
+
+def cmd_test(args: argparse.Namespace) -> int:
+    """Score the release in use on the test split: its adapter, confidence, and hand-off."""
+    from llmplatform.contracts.checkpoints import check_answers
+    from llmplatform.contracts.sealed_test import release_predictions
+
+    release = _release_to_test(args.release)
+    data = _contracts_of(TEST)
+    checksum = _answers(release.name, data.contracts, TEST)[1]
+    output = predictions_path(_roots()[1], release.name, TEST)
+    large = None
+    if release.threshold > 0 and release.large_model:
+        large = _answers(release.large_model, data.contracts, TEST)[0]
+        if _large_settings(release.large_model, TEST) != release.large_settings_sha256:
+            raise SystemExit(
+                f"{release.large_model} answered the test questions with other settings than those "
+                "the threshold was chosen with"
+            )
+    try:
+        adapter_sha256 = check_answers(output, release.adapter)
+        predictions, report = release_predictions(
+            data, release, read_jsonl(output), large, load_release_config().handoff.bins
+        )
+    except (RuntimeError, ValueError) as error:
+        raise SystemExit(f"error: {error}") from error
+    config, _, split = _load()
+    write_score(
+        RELEASE_SYSTEM,
+        TEST,
+        release.name,
+        predictions,
+        (config, data.contracts, split),
+        HardwareRecord.model_validate(read_json(output.with_suffix(HARDWARE_SUFFIX))),
+        {"adapter_sha256": adapter_sha256, "predictions_sha256": checksum, **report},
+    )
+    return 0
+
+
+def cmd_summary(args: argparse.Namespace) -> int:
+    """Combine the results of the release steps into the files the README shows."""
+    from llmplatform.contracts.checkpoints import compare_runs
+
+    reference = load_release_config().checkpoints
+    curves = {name: item["points"] for name, item in _saved_metrics(CHECKPOINTS).items()}
+    systems = _saved_metrics(HANDOFF)
+    if not curves and not systems:
+        raise SystemExit("no results of the release steps")
+    notes = "copied from the results file of each run or system"
+    folder = results_dir(repo_root())
+    if curves:
+        report = compare_runs(curves, reference.reference_run, reference.reference_epochs)
+        _write(folder / "contracts_checkpoints.json", report, notes)
+    if systems:
+        _write(folder / "contracts_handoff.json", {"systems": systems}, notes)
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Entry point for ``scripts/contracts_release.py``."""
+    configure_logging("contracts-release")
+    parser = argparse.ArgumentParser(description="From a trained run to a served release.")
+    sub = parser.add_subparsers(dest="command", required=True)
+    options = sub.add_parser("server-args", help="print the server options for a run's checkpoints")
+    options.set_defaults(func=cmd_server_args)
+    checkpoints = sub.add_parser("checkpoints", help="score every checkpoint of a run")
+    checkpoints.add_argument("--base-url", required=True, help="server of the checkpoints")
+    checkpoints.add_argument("--concurrency", type=int, default=64)
+    checkpoints.add_argument("--tokenizer", default=None, help="tokenizer path, else the Hub")
+    checkpoints.set_defaults(func=cmd_checkpoints)
+    for command in (options, checkpoints):
+        command.add_argument("--run", required=True, help="directory under the checkpoint root")
+    gate = sub.add_parser("gate", help="compare a candidate with the released version")
+    gate.add_argument("--candidate", required=True, help="system, such as RUN/checkpoint-500")
+    gate.add_argument("--released", required=True, help="system that is in use, or a first model")
+    gate.set_defaults(func=cmd_gate)
+    handoff = sub.add_parser("handoff", help="fit the confidence and choose the threshold")
+    handoff.add_argument("--name", required=True, help="system, such as RUN/checkpoint-500")
+    handoff.add_argument("--no-large", action="store_true", help="fit the confidence only")
+    handoff.set_defaults(func=cmd_handoff)
+    package = sub.add_parser("package", help="write the release folder of a checkpoint")
+    package.add_argument("--name", required=True, help="version, such as v1")
+    package.add_argument("--system", required=True, help="RUN/checkpoint-STEP that passed the gate")
+    package.add_argument("--accept", action="append", default=[], help="listed drop to accept")
+    package.set_defaults(func=cmd_package)
+    releases = sub.add_parser("releases", help="list the releases, or change the one in use")
+    change = releases.add_mutually_exclusive_group()
+    change.add_argument("--activate", metavar="NAME", default=None)
+    change.add_argument("--rollback", action="store_true")
+    releases.set_defaults(func=cmd_releases)
+    release_args = sub.add_parser("release-args", help="print the server options for a release")
+    release_args.set_defaults(func=cmd_release_args)
+    load = sub.add_parser("load-test", help="measure the load, switch the release, and roll back")
+    load.add_argument("--base-url", required=True)
+    load.add_argument("--tokenizer", default=None, help="tokenizer path, else the Hub")
+    load.set_defaults(func=cmd_load_test)
+    answers = sub.add_parser("test-answers", help="answer the test questions with a release")
+    answers.add_argument("--base-url", required=True, help="server of the release's adapter")
+    answers.add_argument("--concurrency", type=int, default=64)
+    answers.add_argument("--tokenizer", default=None, help="tokenizer path, else the Hub")
+    answers.set_defaults(func=cmd_test_answers)
+    test = sub.add_parser("test", help="score a release on the test split, once")
+    test.set_defaults(func=cmd_test)
+    for command in (release_args, load, answers, test):
+        command.add_argument("--release", required=True, help="name of the release")
+    release_args.add_argument("--next", default=None, help="release that the load test switches to")
+    load.add_argument("--next", required=True, help="release to switch to")
+    summary = sub.add_parser("summary", help="combine the results for the README")
+    summary.set_defaults(func=cmd_summary)
+    args = parser.parse_args(argv)
+    return int(args.func(args))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,53 @@
+# Contract clause extraction on CUAD v1: source, split, windows, training sets, and scoring.
+version: 1
+source:
+  dataset: CUAD v1
+  license: CC BY 4.0
+  # data.zip of the dataset repository at a fixed commit
+  url: https://raw.githubusercontent.com/The-Atticus-Project/cuad/67faa0e6023b04fcaae6cc09497ab00e5d63a2a2/data.zip
+  sha256: f8161d18bea4e9c05e78fa6dda61c19c846fb8087ea969c172753bc2f45b999a  # pragma: allowlist secret
+  contracts_file: CUADv1.json
+  test_file: test.json
+split:
+  file: eval/cuad_split.json
+  seed: 20260101
+  validation_contracts: 82
+  # contracts with this estimated Jaccard similarity of 5-word shingles share a group
+  near_duplicate: 0.5
+# contract groups for reporting: the first pattern found in the title's agreement name wins
+contract_types:
+  - { name: franchise, pattern: franchise }
+  - { name: license and intellectual property, pattern: "licen[sc]e|intellectual property|trademark|content" }
+  - { name: distribution and resale, pattern: "distribut|resell|remarketing|reseller" }
+  - { name: supply and manufacturing, pattern: "supply|manufactur|purchase" }
+  - { name: marketing and sponsorship, pattern: "sponsor|endorse|brand|promot|marketing|affiliate|agency" }
+  - { name: alliance and development, pattern: "alliance|collaborat|cooperat|joint venture|develop" }
+  - { name: services, pattern: "servic|consult|mainten|hosting|outsourc|transport|construct|operat" }
+windows:
+  tokens: 2048
+  overlap: 256
+training:
+  seed: 20260101
+  # absent windows per present window, and the share of them from contracts that have the clause elsewhere
+  absent_per_present: 2
+  hard_absent_share: 0.5
+  # questions about one window in one conversation, for the shared-window format
+  questions_per_window: 12
+  # examples over these lengths are dropped and counted
+  max_example_tokens: { single: 3072, shared: 4096 }
+  grpo_prompts: 4000
+  grpo_present_share: 0.5
+  max_answer_tokens: 512
+  # fixed validation windows watched during GRPO; with 600 present windows an unchanged model
+  # falls 3 points twice in a row in under 1% of runs, with 150 in about a fifth
+  probe_present: 600
+  probe_absent: 200
+scoring:
+  # shared text over combined text at which a quote counts as found
+  min_overlap: 0.5
+  # clauses with fewer present cases are pooled
+  rare_below: 20
+  length_groups: 3
+  resamples: 2000
+  confidence: 0.95
+  seed: 20260101

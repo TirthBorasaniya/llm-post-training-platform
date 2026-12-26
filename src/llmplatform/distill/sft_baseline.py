@@ -7,6 +7,7 @@ from typing import Any
 
 from llmplatform.common.checkpoints import is_complete, latest_checkpoint, mark_complete
 from llmplatform.common.io import read_jsonl, write_json
+from llmplatform.common.tracking import start_tracking
 from llmplatform.distill.accounting import (
     LEDGER_FILENAME,
     BudgetCallback,
@@ -57,6 +58,7 @@ def build_sft_args(
         "logging_steps": config.checkpointing.logging_steps,
         "seed": config.seed,
         "report_to": ["mlflow"] if o_report and config.tracking.enabled else [],
+        "run_name": output_dir.name,
     }
 
 
@@ -93,8 +95,8 @@ def run_sft_baseline(
     final_dir = output_dir / FINAL_DIRNAME
     if is_complete(output_dir):
         return final_dir
-    if config.tracking.enabled and not o_cpu:
-        os.environ.setdefault("MLFLOW_EXPERIMENT_NAME", config.tracking.experiment)
+    if config.tracking.enabled:
+        start_tracking(output_dir, config.tracking.experiment)
     tokenizer = AutoTokenizer.from_pretrained(student_path, revision=student_revision)
     if tokenizer.pad_token is None:
         tokenizer.pad_token = tokenizer.eos_token

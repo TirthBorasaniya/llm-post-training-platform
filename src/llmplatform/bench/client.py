@@ -10,6 +10,8 @@ from typing import Any
 import httpx
 import numpy as np
 
+from llmplatform.common.loopback import async_http_client
+
 # ============= Constants =============
 
 REQUEST_TIMEOUT_SECONDS = 1800.0
@@ -230,7 +232,7 @@ def poisson_offsets(count: int, rate: float, seed: int) -> list[float]:
 
 def make_client() -> httpx.AsyncClient:
     """Create the shared async client with a long timeout and no connection limit."""
-    return httpx.AsyncClient(
+    return async_http_client(
         timeout=REQUEST_TIMEOUT_SECONDS,
         limits=httpx.Limits(max_connections=None, max_keepalive_connections=None),
     )

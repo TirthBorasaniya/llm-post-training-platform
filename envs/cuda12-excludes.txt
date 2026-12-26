@@ -1,0 +1,5 @@
+# Packages left out of the CUDA 12 environments although vLLM asks for them, directly or not.
+# video and audio decoding; PyPI has it for CUDA 13 only, and vLLM runs text models without it
+torchcodec
+# kernel compiler for drivers with CUDA 13; older drivers use nvidia-cutlass-dsl-libs-cu12
+nvidia-cutlass-dsl-libs-cu13

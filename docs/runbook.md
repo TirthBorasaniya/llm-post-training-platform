@@ -6,7 +6,7 @@ An ordered sequence from a clean checkout to a full set of results. Commands tha
 
 1. `make setup`, `make check`, and `make smoke` confirm that the code works on tiny models.
 2. Create `.env` from `.env.example` with `REMOTE_HOST` and `REMOTE_DIR` (slurm backend), and `HF_TOKEN`, `GROQ_API_KEY`, and `HF_NAMESPACE` for upload and judge stages.
-3. Edit `configs/compute.yaml`: `backend`, `provider_label`, `gpu_hourly_usd` with `price_source` and `price_date`, and for slurm the partition, GPU type, time limit, and `max_gpus_per_job`.
+3. Copy `configs/compute.local.example.yaml` to `configs/compute.local.yaml` and fill in: `backend`, `provider_label`, `gpu_hourly_usd` with `price_source` and `price_date`, and for slurm the partition, GPU type, time limit, and `max_gpus_per_job`.
 4. `make judge-prompts` writes `eval/judge_prompts.jsonl`; commit it.
 5. Put the real system prompts and tool schemas of the agents in `eval/agent_traces/source/` (see its README), then `make agent-traces` and commit `eval/agent_traces/traces.jsonl`.
 
@@ -47,11 +47,30 @@ An ordered sequence from a clean checkout to a full set of results. Commands tha
 2. `scripts/run_job.sh disagg --gpus 2` on a node with two GPUs (`make disagg`).
 3. `scripts/check_engine_flags.py` inside each serving environment confirms the flags against the installed versions.
 
-## 7. Kubernetes
+## 7. Contract clause extraction
+
+Every step needs one GPU except the first two and the large model. The settings aim at 16 GB of memory on a GPU with bf16 support, and `make contracts-check` measures the peak of each training run. A run continues from its newest checkpoint after a session or job limit, with the same command and the same `PLATFORM_ROOT`.
+
+1. `make contracts-baselines` on the development machine scores the baselines and writes the validation table.
+2. `make contracts-data` downloads CUAD (18 MB) and the base model (3.1 GB) and writes the training files (about 270 MB).
+3. `make contracts-check` runs every path for 60 steps with the settings of the full runs, tracking included, and writes `results/contracts_speed.json`. `PYTHONPATH=src python scripts/contracts.py plan` reads it: speed, memory, loss, hours, the `CHAIN` each run needs, the micro-batch that GRPO chose for this GPU, how it moved its validation windows, and "go on" or the reason to stop. GRPO starts from the SFT model of the same check. After 60 steps of SFT that model can still find too few clauses for GRPO; the plan then says that a full run would refuse it, which is no reason to stop, because the full run starts from the full SFT model. Run again after a stop or a failure, it takes over every finished part that was measured on the same GPU type with the same settings, data, and pins, and starts an unfinished part over. Name the GPU type with `--gpu-type`, so that all parts come from one. To measure everything again, first move `checkpoints/check` under the storage root and `data/contracts/predictions/validation/check-*` away.
+4. `make contracts-predict RUN_NAME=base_1_5b` scores the untrained model.
+5. `make contracts-train STAGE=contracts_sft`, then `make contracts-predict RUN_NAME=contracts_sft`. For the shared-window format run `scripts/run_job.sh contracts_train -- --stage contracts_sft --run contracts_sft_shared --set data.file=contracts/contracts_sft_shared.jsonl --set data.format=answers --set lengths.max_length=4096 --set checkpointing.save_steps=25`; it has about 270 steps, too few for the default distance between checkpoints. Repeat the better one with `RUN_NAME=contracts_sft_s43 SEED=43` and `RUN_NAME=contracts_sft_s44 SEED=44`. Every training run writes its curves to `mlflow.db` next to its checkpoints. To see them, copy the file to a machine with a browser and run `uvx --from mlflow==3.18.0 mlflow ui --backend-store-uri sqlite:///mlflow.db`. With `MLFLOW_TRACKING_URI` in the environment, all runs go to that server instead.
+6. `make contracts-train STAGE=contracts_grpo`, then `make contracts-predict RUN_NAME=contracts_grpo`. If the job reports that the starting model is better, the SFT model is the result. If it refuses the starting model, that model finds under 20% of the present clauses and needs more SFT. To start from the shared-window model, run `scripts/run_job.sh contracts_train -- --stage contracts_grpo --set model.init=contracts_sft_shared`.
+7. `make contracts-checkpoints RUN_NAME=<run>` scores the checkpoints of a run, also while it still trains, and `make contracts-release-summary` compares the runs. The SFT stage keeps 12 checkpoints and GRPO 4; add `--set checkpointing.save_total_limit=12` to a GRPO run to score all of it. The best of several checkpoints is chosen by its validation score, so that score is slightly too high for it.
+8. `make contracts-gate CANDIDATE=<run>/checkpoint-<step> RELEASED=<name>` compares two sets of validation answers, without a GPU, and writes `results/contracts/gate/`. For the first release, compare with `base_1_5b`. The command fails when the candidate is blocked.
+9. Large model, on the development machine with the key named in `configs/contracts/large_model.yaml` in `.env`: `make contracts-large LIMIT=3` answers three contracts and projects the price of all, `make contracts-large` answers the rest, and `uv run python scripts/contracts.py score --name gpt_oss_120b` scores them. The run keeps to the provider's limits per minute and per day. At the daily limit it stops and names the time to run the same command again; answered parts are not paid twice. `max_total_usd` limits the spending at one provider. `make contracts-large SPLIT=test RELEASE=<name>` collects the test answers without scoring them and accepts only the settings of the validation run.
+10. `make contracts-handoff SYSTEM=<run>/checkpoint-<step>` fits the confidence and chooses the threshold from the saved answers of both models. It reads the answers, their `.timing.json`, and the request ledger under `data/contracts/` of the storage root, so copy the files of one machine to the other first. `NO_LARGE=1` fits the confidence alone.
+11. `make contracts-package SYSTEM=<run>/checkpoint-<step> RELEASE=v1` builds a release under `releases/` of the storage root, on the machine that holds the checkpoint and its answers. Steps 8 and 10 for the same checkpoint come first. Drops that the gate lists need `--accept "<name of the slice>"` on `scripts/contracts_release.py package`. `PYTHONPATH=src python scripts/contracts_release.py releases --activate v1` puts it in use, and `--rollback` returns to the one before.
+12. `make contracts-load RELEASE=v1 NEXT=v2` needs two releases with one base model and writes `results/contracts_load.json`. It leaves the release in use as it is.
+13. The test split comes last and once per release, for the release in use. `make contracts-test RELEASE=v1` answers the questions on a GPU without scoring them. If the threshold of the release is above zero, `make contracts-large SPLIT=test RELEASE=v1` collects the large model's answers with the settings of the validation run; copy `gpt_oss_120b.jsonl` and `gpt_oss_120b.settings.json` from `data/contracts/predictions/test/` to the machine with the release. `make contracts-test-score RELEASE=v1` writes `results/contracts/test/v1-release.json` and refuses to run a second time. For comparison on the same contracts: `uv run python scripts/contracts.py baselines --split test --release v1`, `make contracts-predict RUN_NAME=base_1_5b SPLIT=test RELEASE=v1`, and `uv run python scripts/contracts.py score --name gpt_oss_120b --split test --release v1`.
+14. `make contracts-summary`, `make contracts-summary SPLIT=test`, and `make results`.
+
+## 8. Kubernetes
 
 1. CPU on kind: set `MODEL_REPO`, `MODEL_FILE`, `MODEL_SHA256` (from `results/quantization.json`), then `make k8s-up`, `make k8s-load`, `make k8s-report KIND=cpu`, `make k8s-down`. Nothing else may be running in Docker.
 2. GPU: follow `docs/gpu_validation.md`, then `make k8s-report KIND=gpu` with the provider, GPU model, and price options.
 
-## 8. Finish
+## 9. Finish
 
 `make pull-results`, `make results`, `make results-check`, then commit the results files. Commit code and configuration before each run, because every results file records the git SHA. `make demo` and the Space instructions in `space/README.md` start the public demo once the GGUF repository is public.

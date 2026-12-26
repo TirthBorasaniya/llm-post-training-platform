@@ -7,7 +7,7 @@ import pytest
 import yaml
 
 from llmplatform.common.compute import load_compute
-from llmplatform.common.render import BLOCKS, process
+from llmplatform.common.render import BLOCKS, HEADLINE, SCANNED_FILES, process, render_text
 
 pytestmark = pytest.mark.unit
 
@@ -22,6 +22,7 @@ README_SECTIONS = [
     "## Repository layout",
 ]
 GENERATED_PATHS = {
+    "configs/compute.local.yaml",
     "eval/judge_prompts.jsonl",
     "eval/agent_traces/traces.jsonl",
 }
@@ -45,23 +46,36 @@ def test_readme_follows_the_template(root: Path) -> None:
     positions = [text.index(section) for section in README_SECTIONS]
     assert positions == sorted(positions)
     assert text.index("# LLM Post-Training") == 0
-    assert (
-        "```mermaid" in text and "make setup" in text and "make up" in text and "make demo" in text
-    )
+    assert "```mermaid" in text and "make setup" in text
+    platform = (root / "docs/platform.md").read_text()
+    assert "```mermaid" in platform and "make up" in platform and "make demo" in platform
 
 
-def test_readme_has_a_block_for_every_experiment_and_none_are_filled(root: Path) -> None:
-    text = (root / "README.md").read_text()
-    for name in ["headline", *[n for n in BLOCKS if n != "data_manifest"]]:
-        assert f"<!-- results:{name}:start -->\n<!-- results:{name}:end -->" in text, name
-    assert (
-        "<!-- results:data_manifest:start -->\n<!-- results:data_manifest:end -->"
-        in (root / "docs/DATA.md").read_text()
-    )
+def test_every_experiment_has_one_block(root: Path) -> None:
+    """The README holds the results of contract extraction, and other pages those of the rest."""
+    texts = {name: (root / name).read_text() for name in SCANNED_FILES}
+    for name in [HEADLINE, *BLOCKS]:
+        in_readme = name == HEADLINE or name.startswith("contracts_")
+        page = "README.md" if in_readme else "docs/platform.md"
+        page = "docs/DATA.md" if name == "data_manifest" else page
+        for marker in ("start", "end"):
+            block = f"<!-- results:{name}:{marker} -->"
+            assert {file: text.count(block) for file, text in texts.items()} == {
+                file: int(file == page) for file in texts
+            }, name
 
 
-def test_results_check_passes_with_no_results(root: Path, tmp_path: Path) -> None:
-    assert process(root, tmp_path / "empty-results", o_check=True) == []
+def test_blocks_show_exactly_the_results_files(root: Path) -> None:
+    assert process(root, root / "results", o_check=True) == []
+
+
+def test_blocks_are_empty_without_results(root: Path, tmp_path: Path) -> None:
+    for name in SCANNED_FILES:
+        target = tmp_path / name
+        target.parent.mkdir(exist_ok=True)
+        target.write_text(render_text((root / name).read_text(), tmp_path / "results"))
+        assert ":start -->\n<!-- results:" in target.read_text()
+    assert process(tmp_path, tmp_path / "results", o_check=True) == []
 
 
 def test_readme_contains_no_status_text_or_roadmap(root: Path) -> None:

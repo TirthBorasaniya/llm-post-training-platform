@@ -15,6 +15,7 @@ from pathlib import Path
 
 import httpx
 
+from llmplatform.common.loopback import http_client
 from llmplatform.common.paths import repo_root
 
 # ============= Constants =============
@@ -35,13 +36,17 @@ TIMEOUT_SECONDS = 300.0
 
 
 def pinned_version(root: Path, name: str) -> str:
-    """Return the version of ``name`` pinned in its requirement source."""
+    """
+    Return the version of ``name`` pinned in its requirement source.
+
+    A build such as ``+cu129`` is left out, because all builds of a version have the same source.
+    """
     source = PACKAGES[name][0]
     pattern = re.compile(rf"^{re.escape(name)}(?:\[[^\]]*\])?==(\S+)$", re.MULTILINE)
     match = pattern.search((root / source).read_text(encoding="utf-8"))
     if match is None:
         raise ValueError(f"{name} is not pinned in {source}")
-    return match.group(1)
+    return match.group(1).partition("+")[0]
 
 
 # ============= Unpacking =============
@@ -114,7 +119,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     root = repo_root()
     destination = Path(args.destination) if args.destination else root / DEFAULT_DESTINATION
-    with httpx.Client(timeout=TIMEOUT_SECONDS, follow_redirects=True) as client:
+    with http_client(timeout=TIMEOUT_SECONDS, follow_redirects=True) as client:
         for name in PACKAGES:
             count = fetch(client, root, name, destination)
             print(f"{name} {pinned_version(root, name)}: {count or 'already present'}")
