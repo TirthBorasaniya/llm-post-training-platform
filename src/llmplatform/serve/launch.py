@@ -13,6 +13,7 @@ from typing import Any, BinaryIO
 
 import httpx
 
+from llmplatform.serve.adapter_kernels import prepare_adapters
 from llmplatform.serve.engines import (
     DisaggregationSpec,
     ServerSpec,
@@ -257,6 +258,7 @@ def main(argv: list[str] | None = None) -> int:
     command = args.command[1:] if args.command and args.command[0] == "--" else args.command
     if not command:
         raise SystemExit("a command to run after -- is required")
+    prepare_adapters(spec, Path(args.log).parent / "adapter_kernels")
     with ManagedServer(spec, args.log, args.ready_timeout):
         completed = subprocess.run(substitute(command, spec), check=False)
     return completed.returncode

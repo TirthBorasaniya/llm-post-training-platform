@@ -13,6 +13,9 @@ if [ "$NUM_GPUS" -gt 0 ]; then
     if [ -x "$ENV_ROOT/$name/bin/python" ]; then
       log "environment $name"
       run_in_env "$name" python -m llmplatform.common.gpu_check
+      if [ "$name" = "serve-vllm" ]; then
+        run_in_env "$name" python -m llmplatform.serve.adapter_check
+      fi
     fi
   done
 fi
