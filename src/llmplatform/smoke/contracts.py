@@ -11,6 +11,7 @@ from llmplatform.common.paths import repo_root
 from llmplatform.contracts.answers import format_answer, window_prompt
 from llmplatform.contracts.baselines import always_none
 from llmplatform.contracts.config import ContractsConfig, load_contracts_config
+from llmplatform.contracts.evaluation import EvaluationSet
 from llmplatform.contracts.examples import RowBuilder, build_rows, list_cases
 from llmplatform.contracts.scoring import ContractInfo, score
 from llmplatform.contracts.source import Contract, Span
@@ -220,13 +221,19 @@ def evaluate(data: SmallData, model: Path, name: str) -> dict[str, Any]:
     return {**score_small(data, predictions), "answers": quality}
 
 
-def score_small(data: SmallData, predictions: Any) -> dict[str, Any]:
-    """Score predictions for the synthetic validation contracts."""
+def evaluation_set(data: SmallData) -> EvaluationSet:
+    """Return the synthetic validation contracts, each from a company of its own."""
     info = {
         contract.title: ContractInfo(index, "synthetic")
         for index, contract in enumerate(data.validation)
     }
-    return score(data.validation, predictions, info, data.config.scoring)
+    return EvaluationSet(data.validation, data.windows, QUESTIONS, info, data.config.scoring)
+
+
+def score_small(data: SmallData, predictions: Any) -> dict[str, Any]:
+    """Score predictions for the synthetic validation contracts."""
+    split = evaluation_set(data)
+    return score(split.contracts, predictions, split.info, split.scoring)
 
 
 def run_contracts(work: Path) -> dict[str, Any]:

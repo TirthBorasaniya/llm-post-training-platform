@@ -27,7 +27,7 @@ LIMIT ?=
 	serve-bench benchmark agent-traces agent-bench speculative disagg \
 	chart-check up down logs loadtest k8s-up k8s-load k8s-report k8s-down \
 	contracts-data contracts-baselines contracts-check contracts-train contracts-predict \
-	contracts-large contracts-summary demo smoke results results-check
+	contracts-checkpoints contracts-large contracts-summary contracts-release-summary demo smoke results results-check
 
 # ============= Development =============
 
@@ -204,6 +204,10 @@ contracts-predict:
 	$(RUN) contracts_predict --gpus 1 -- --run $(RUN_NAME) \
 		$(if $(SPLIT),--split $(SPLIT)) $(if $(RELEASE),--release $(RELEASE))
 
+# scores every checkpoint of a run; make contracts-checkpoints RUN_NAME=contracts_sft
+contracts-checkpoints:
+	$(RUN) contracts_checkpoints --gpus 1 -- --run $(RUN_NAME)
+
 # hosted large model, no GPU, needs CEREBRAS_API_KEY in .env; make contracts-large LIMIT=3 shows the price first
 contracts-large:
 	uv run python scripts/contracts.py large --env-file .env $(if $(LIMIT),--limit $(LIMIT)) \
@@ -211,6 +215,10 @@ contracts-large:
 
 contracts-summary:
 	uv run python scripts/contracts.py summary $(if $(SPLIT),--split $(SPLIT))
+
+# tables of the release steps; needs the results of at least one of them
+contracts-release-summary:
+	uv run python scripts/contracts_release.py summary
 
 # ============= Kubernetes =============
 

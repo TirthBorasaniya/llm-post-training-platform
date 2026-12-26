@@ -19,8 +19,9 @@ HELPER_MODULES = {
     "llmplatform.bench.models",
     "llmplatform.eval.variants",
 }
-# platform commands that only build and run engine clients, which are replaced separately
+# platform commands that need no model; engine clients that they run are replaced separately
 REAL_COMMANDS = {
+    ("scripts/contracts_release.py", "server-args"),
     ("scripts/bench.py", "grid"),
     ("scripts/eval.py", "benchmarks"),
     ("scripts/quantize.py", "list"),

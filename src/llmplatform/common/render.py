@@ -378,6 +378,48 @@ def render_contracts_speed(result: dict[str, Any]) -> str:
     return f"{caption(result)}\n\n{table(headers, rows)}\n\n{answers}"
 
 
+def render_contracts_checkpoints(result: dict[str, Any]) -> str:
+    """Validation F1 along each run and the training cost of one quality level."""
+    metrics = result["metrics"]
+    rows = []
+    for name, run in metrics["runs"].items():
+        by_step = {point["step"]: point for point in run["points"]}
+        best, last = by_step[run["best_step"]], run["points"][-1]
+        tokens = run["tokens_to_target"]
+        rows.append(
+            [
+                name,
+                num(len(by_step)),
+                f"{_with_interval(best['overall']['f1'])} at step {num(run['best_step'])}",
+                f"{_with_interval(last['overall']['f1'])} at step {num(last['step'])}",
+                num(last["gpu_hours"], 2),
+                num(run["gpu_hours_to_target"], 2),
+                num(None if tokens is None else tokens / 1e6, 1),
+            ]
+        )
+    target = metrics["target_f1"]
+    text = (
+        "Every checkpoint answered all validation questions. "
+        + (
+            f"The target is F1 {num(target)}, which {metrics['reference_run']} had after "
+            f"{num(metrics['reference_epochs'], 0)} epoch. "
+            if target is not None
+            else ""
+        )
+        + "GPU hours are training time without restarts, and compare only runs on one GPU type."
+    )
+    headers = [
+        "Run",
+        "Checkpoints",
+        "Best F1",
+        "Last F1",
+        "GPU hours",
+        "GPU hours to target",
+        "Million tokens to target",
+    ]
+    return f"{text}\n\n{table(headers, rows)}"
+
+
 def render_headline(results_root: Path) -> str:
     """Compact list of the main numbers from whichever results exist."""
     lines = []
@@ -439,6 +481,7 @@ BLOCKS: dict[str, Block] = {
     "contracts_validation": Block("contracts_validation.json", render_contracts),
     "contracts_test": Block("contracts_test.json", render_contracts),
     "contracts_speed": Block("contracts_speed.json", render_contracts_speed),
+    "contracts_checkpoints": Block("contracts_checkpoints.json", render_contracts_checkpoints),
     "data_manifest": Block("data_manifest.json", render_data),
 }
 HEADLINE = "headline"

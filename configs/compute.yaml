@@ -76,3 +76,4 @@ jobs:
   contracts_check: { gpus: 1, short: true }
   contracts_train: { gpus: 1 }
   contracts_predict: { gpus: 1, short: true }
+  contracts_checkpoints: { gpus: 1, short: true }

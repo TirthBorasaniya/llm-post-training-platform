@@ -37,7 +37,7 @@ flowchart LR
 | Quantization | `src/llmplatform/quantize`, `cards`, `publish` | FP8 or AWQ, GGUF, model cards, Hub upload |
 | Serving | `src/llmplatform/serve`, `bench`, `cost` | Server launchers, benchmark grid, agent traces, cost model |
 | Acceleration | `src/llmplatform/speculative`, `disagg` | Draft export, speculative runs, prefill and decode disaggregation |
-| Contract extraction | `src/llmplatform/contracts`, `configs/contracts` | CUAD split, windows, reward, scoring, baselines |
+| Contract extraction | `src/llmplatform/contracts`, `configs/contracts` | CUAD split, windows, reward, scoring, baselines, checkpoint scores |
 | Deployment | `charts/llm-serve`, `k8s`, `k6` | Helm chart, kind assets, load profile |
 | Demo | `space/` | Gradio comparison of the distilled and base students |
 
@@ -145,6 +145,11 @@ The 102 test contracts are the official CUAD test set. They are opened once per 
 
 <!-- results:contracts_speed:start -->
 <!-- results:contracts_speed:end -->
+
+`make contracts-checkpoints RUN_NAME=<run>` scores every checkpoint of a run on the validation contracts. One server holds the base model and offers the checkpoints as adapters. `make contracts-release-summary` fills the table, which compares runs by the training time they need for the same F1.
+
+<!-- results:contracts_checkpoints:start -->
+<!-- results:contracts_checkpoints:end -->
 
 ### Data-parallel scaling
 

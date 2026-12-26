@@ -66,6 +66,20 @@ def test_answers_come_from_the_served_model(job_runs: dict[str, JobRun]) -> None
         assert ("--release" in predict) == ("--release" in score) == (name.endswith("test"))
 
 
+def test_one_server_offers_every_checkpoint_of_a_run(job_runs: dict[str, JobRun]) -> None:
+    run = job_runs["contracts-checkpoints"]
+    (server,) = run.commands("server")
+    assert server[2].endswith("/hub/base")
+    modules = server[server.index("--lora-modules") + 1 :]
+    assert [item.split("=")[0] for item in modules] == ["checkpoint-250", "checkpoint-500"]
+    assert server[server.index("--max-lora-rank") + 1] == "32"
+    (client,) = (argv for argv in run.commands("python") if argv[1:2] == ["checkpoints"])
+    assert client[client.index("--run") + 1] == "contracts_sft"
+    assert client[client.index("--base-url") + 1] == "http://127.0.0.1:8000/v1"
+    # the windows are cut with the tokenizer of the served model
+    assert client[client.index("--tokenizer") + 1] == server[2]
+
+
 @pytest.mark.parametrize("use_vllm", [True, False])
 def test_grpo_arguments_exist_in_the_pinned_trainer(root: Path, use_vllm: bool) -> None:
     config = load_train_config(

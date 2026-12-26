@@ -1,0 +1,6 @@
+# From a trained clause extraction run to a served release.
+version: 1
+checkpoints:
+  # training cost is compared at the F1 that this run has after this many epochs
+  reference_run: contracts_sft
+  reference_epochs: 1

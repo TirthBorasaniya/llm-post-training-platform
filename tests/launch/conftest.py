@@ -115,6 +115,7 @@ JOB_CASES = [
         ("--run", "base_1_5b", "--split", "test", "--release", "v1"),
         backend="slurm",
     ),
+    JobCase("contracts-checkpoints", "contracts_checkpoints", 1, ("--run", "contracts_sft")),
 ]
 FAILURE_CASES = [
     JobCase("quantize-helper-fails", "quantize", quantization="awq", failing="list gpu-models"),
@@ -194,6 +195,18 @@ def build_machine(root: Path, base: Path) -> None:
     write_script(tools / "uv", f'{shim} uv none "$@"')
 
 
+def write_trained_run(platform: Path) -> None:
+    """Write the files that identify the checkpoints of a finished run, without weights."""
+    base, run = platform / "hub/base", platform / "checkpoints/contracts_sft"
+    base.mkdir(parents=True)
+    settings = json.dumps({"base_model_name_or_path": str(base), "r": 32, "lora_alpha": 64})
+    for name in ("checkpoint-250", "checkpoint-500", "adapter"):
+        (run / name).mkdir(parents=True)
+        (run / name / "adapter_config.json").write_text(settings)
+        (run / name / "adapter_model.safetensors").touch()
+        (run / name / "trainer_state.json").write_text('{"epoch": 1.0}')
+
+
 def run_case(base: Path, case: JobCase) -> JobRun:
     """Launch one job through ``scripts/run_job.sh`` and collect what it ran."""
     repo = base / f"repo-{case.backend}-{case.partition}"
@@ -206,6 +219,7 @@ def run_case(base: Path, case: JobCase) -> JobRun:
         (platform / shared).symlink_to(base / "platform" / shared)
     (platform / "data/contracts").mkdir(parents=True)
     (platform / "data/contracts/manifest.json").write_text("{}")
+    write_trained_run(platform)
     env = {
         "PATH": f"{base / 'tools'}:{os.environ['PATH']}",
         "HOME": str(base),
