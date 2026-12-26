@@ -39,7 +39,7 @@ def data(tmp_path_factory: pytest.TempPathFactory) -> SmallData:
 def stage(root: Path, data: SmallData, name: str, *changes: str) -> tuple[TrainConfig, StagePaths]:
     config = load_train_config(
         root / "configs/train/contracts_grpo.yaml",
-        [*GRPO_OVERRIDES, FAST, "grpo.probe.enforce=false", *changes],
+        [*GRPO_OVERRIDES, FAST, *changes],
     )
     output = data.root / "checkpoints" / name
     return config, StagePaths(str(data.base), None, data.root / config.data.file, output)

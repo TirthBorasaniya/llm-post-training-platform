@@ -671,7 +671,7 @@ def probe(
     callback = ProbeCallback([], None, tmp_path, SimpleNamespace(**{**vars(GUARD), **changes}), 8)
     values = iter(zip(recalls, none or [0.2] * len(recalls), strict=True))
 
-    def check(model: Any, step: int, last: bool = False) -> None:
+    def check(model: Any, step: int, o_last: bool = False) -> None:
         recall, share = next(values)
         row = {"step": step, "present_recall": recall, "present_answered_none": share}
         with open(callback.path, "a") as handle:
@@ -971,7 +971,8 @@ def test_run_plan_shows_the_micro_batch_trial(tmp_path: Path) -> None:
     write_check(tmp_path, [2.0, 1.0], [1.0, 0.5])
     text, _ = run_plan(check_report(tmp_path)["training"], 80.0, "07:55:00")
     assert "contracts_grpo: no micro-batch trial finished" in text
-    record = {"micro_batch": 64, "configured": 2, "budget_gib": 72.0, "seconds": 8.0}
+    record: dict[str, Any] = {"micro_batch": 64, "configured": 2, "budget_gib": 72.0}
+    record |= {"seconds": 8.0}
     record |= {"peak_gib": {"2": 6.0, "64": 50.0}, "configured_seconds": 21.0}
     record |= {"size_difference": 0.012, "order_difference": 0.011}
     (tmp_path / "contracts_grpo/micro_batch.json").write_text(json.dumps(record))

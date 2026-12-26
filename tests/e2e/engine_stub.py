@@ -98,7 +98,9 @@ class LLM:
         self, prompts: list[dict], *, sampling_params: SamplingParams, use_tqdm: bool
     ) -> list[RequestOutput]:
         options = sampling_params.options
-        record("generate", prompts=len(prompts), **options)
+        # a sum over all weights changes with every update of the model
+        weights = sum(float(value.double().sum()) for value in self.weights.values())
+        record("generate", prompts=len(prompts), weights=weights, **options)
         return [self._answer(item["prompt_token_ids"], options) for item in prompts]
 
     def _answer(self, prompt: list[int], options: dict[str, Any]) -> RequestOutput:
