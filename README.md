@@ -8,7 +8,7 @@ The repository also holds stages that align, distill, quantize, and serve a 7B m
 
 ## Headline results
 
-Quality is measured on 102 test contracts. They are opened once per release, after every choice has been made on other contracts. Costs use list prices.
+The final measure is a set of 102 test contracts. They are opened once per release, after every choice has been made on other contracts. Until then, this list holds the scores on the 82 validation contracts and says so.
 
 <!-- results:headline:start -->
 <!-- results:headline:end -->
@@ -91,7 +91,9 @@ GRPO starts from the SFT model and samples 8 answers per prompt. Half of the pro
 
 The weight on present clauses makes up for the fact that a correct quote rarely covers exactly the marked text. Rewards are not rescaled per prompt, because that would cancel the weight.
 
-The reward can still drive a model to answer "none" everywhere. A fixed set of validation windows is therefore answered before the first step and every 50 steps. GRPO does not start from a model that finds under 20% of the present clauses. It ends when recall on present clauses stays more than 3 points below its start, or when "none" answers on them rise by more than 10 points, and the last good checkpoint is kept.
+This GRPO run is a negative result: it scores below the SFT model that it started from (table under [Validation contracts](#validation-contracts)). It finds more clauses, and it quotes far more often where there is none. Half of its prompts hold the clause, and a right quote earns up to 1.4 times as much as a right "none", while 94% of the real windows have no clause. The reward therefore favored a quote long before the model was sure enough for it to pay. SFT stays the released model. `configs/train/contracts_grpo_real.yaml` describes a second run whose prompts, reward, and guard follow the real mix; it has not been run (D-052).
+
+The reward can also drive a model to answer "none" everywhere. A fixed set of validation windows is therefore answered before the first step and every 50 steps. GRPO does not start from a model that finds under 20% of the present clauses. It ends when recall on present clauses stays more than 3 points below its start, or when "none" answers on them rise by more than 10 points, and the last good checkpoint is kept.
 
 ### Scoring
 
@@ -101,9 +103,13 @@ A quote has to be in the contract word for word, apart from white space. It coun
 
 A candidate and the released version answer the same validation contracts. The candidate has to show that it loses at most 3 points of F1, present recall, and absent accuracy. A clause type, contract type, or length group with at least 20 present cases blocks it when the F1 there falls by more than 5 points and the drop is certain after correcting for the number of groups. Other drops of that size are listed for a person to accept.
 
+### Abstaining
+
+A quote where there is no clause costs as much as a missed clause, and 94% of the windows invite one. A logistic model therefore turns the token probabilities of an answer into the probability that it is right, and below a threshold the answer becomes "none". The threshold is the one with the highest F1 on validation contracts. To measure the gain, companies are split into five folds. The probability model and the threshold for a fold come from the other four alone, so no company has a say in its own score.
+
 ### Hand-off to the large model
 
-`gpt-oss-120b` answers whole contracts through a hosted API, and its answers are saved. For the small model, a logistic model turns token probabilities into the probability that an answer is right. Below a threshold, the large model's answer is used. The threshold is the cheapest one that keeps the F1 within 1 point of the better single model. Confidence and threshold are chosen on validation contracts, and never on the companies they are applied to. A random hand-off of the same size shows what the confidence adds.
+`gpt-oss-120b` answers whole contracts through a hosted API, and its answers are saved. A release can use them where the small model is unsure, instead of answering "none". The threshold is then the cheapest one that keeps the F1 within 1 point of the better single model. Confidence and threshold are chosen on validation contracts, and never on the companies they are applied to. A random hand-off of the same size shows what the confidence adds.
 
 ### Releases and serving
 
@@ -130,7 +136,7 @@ A table is filled once its results file exists. Every table names its hardware o
 
 ### Validation contracts
 
-Every choice before a release is made on these 82 contracts, so the score of a chosen model is slightly too high here.
+These are validation scores, not test scores. Every choice before a release is made on these 82 contracts, so the score of a chosen model is slightly too high here.
 
 | System | What it is |
 |---|---|
@@ -155,6 +161,13 @@ A name that ends in `_s43` or `_s44` is the same run with another seed.
 | always_none | 0.000 (0.000 to 0.000) | 0.000 (0.000 to 0.000) | 1.000 (1.000 to 1.000) | 0.642 | `07475e1` |
 
 <!-- results:contracts_validation:end -->
+
+### Abstain threshold
+
+`make contracts-abstain RUNS="<run> <run>" COMPARE=<run>` applies the threshold to saved validation answers of runs that differ by their seed, without new requests.
+
+<!-- results:contracts_abstain:start -->
+<!-- results:contracts_abstain:end -->
 
 ### Training cost
 
@@ -189,6 +202,8 @@ A name that ends in `_s43` or `_s44` is the same run with another seed.
 - The official test set is kept, and training contracts of its companies are left out, because the official split has 11 companies in both halves (D-020).
 - Scores keep the natural rate of missing clauses, and only training data is balanced (D-021).
 - GRPO rewards are not rescaled, and a guard refuses a weak start and ends a collapse (D-022, D-042).
+- The first GRPO run was trained on too many windows with a clause and scores below SFT, so SFT is released (D-052).
+- Unsure answers become "none" below a threshold that is judged on companies it was not chosen on (D-051).
 - The gate asks for proof that a candidate is not worse overall, and blocks a slice only on a certain drop, because 82 contracts cannot show more (D-029, D-033).
 - Single answers are handed off and not whole contracts, because almost every contract has an uncertain answer (D-030).
 - The test split scores a release as it is served, once (D-034).

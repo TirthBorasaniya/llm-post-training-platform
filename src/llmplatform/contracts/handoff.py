@@ -301,15 +301,6 @@ def confidence_report(
     }
 
 
-def small_only_report(answers: WindowAnswers, settings: HandoffSection) -> dict[str, Any]:
-    """Return the confidence for a release without a large model, which hands off nothing."""
-    confidence = cross_fit(answers, settings.folds, settings.seed)
-    return {
-        **confidence_report(answers, confidence, settings),
-        "chosen": {"threshold": 0.0, "handed_off": 0.0},
-    }
-
-
 def handoff_report(
     data: EvaluationSet,
     answers: WindowAnswers,

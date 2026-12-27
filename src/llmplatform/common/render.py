@@ -358,7 +358,10 @@ def render_contracts(result: dict[str, Any]) -> str:
                 "contracts were split into parts to fit its limits."
             )
         if handoff := entry.get("handoff"):
-            receiver = f" go to {handoff['large_model']}" if handoff["share"] else " are handed off"
+            receiver = " are handed off"
+            if handoff["share"]:
+                large = handoff["large_model"]
+                receiver = f" go to {large}" if large else ' are answered "none" for being unsure'
             text += (
                 f" {name} is the release as served: {handoff['share']:.1%} of the window questions"
                 f"{receiver}. Its adapter alone has an F1 of "
@@ -495,6 +498,51 @@ def render_contracts_handoff(result: dict[str, Any]) -> str:
     return "\n\n".join(parts)
 
 
+def _changed(before: float | None, after: float | None) -> list[str]:
+    return [num(before), num(after)]
+
+
+def render_contracts_abstain(result: dict[str, Any]) -> str:
+    """Scores without and with the answer "none" below a confidence, per run and on average."""
+    metrics = result["metrics"]
+    systems, runs, mean = metrics["systems"], metrics["runs"], metrics["mean"]
+    names = ("f1", "present_recall", "absent_accuracy")
+    rows = [
+        [
+            name,
+            *(
+                cell
+                for rate in names
+                for cell in _changed(
+                    systems[name]["before"][rate]["value"], systems[name]["after"][rate]["value"]
+                )
+            ),
+            _with_interval(systems[name]["change"]["f1"]),
+        ]
+        # a results file has its keys in alphabetical order
+        for name in [*runs, *(name for name in systems if name not in runs)]
+    ]
+    average = [
+        cell for rate in names for cell in _changed(mean["before"][rate], mean["after"][rate])
+    ]
+    rows.insert(
+        len(runs),
+        [f"mean of {len(runs)} seeds", *average, _with_interval(mean["change"]["f1"])],
+    )
+    headers = ["System"]
+    for rate in ("F1", "Recall, clause present", "Accuracy, clause absent"):
+        headers += [rate, "with threshold"]
+    shares = [systems[name]["abstained"] / systems[name]["quoting_answers"] for name in runs]
+    text = (
+        "Validation scores, not test scores. The confidence model and the threshold for a company "
+        "come from the contracts of other companies. On average over the seeds, the threshold "
+        f'turns {sum(shares) / len(shares):.0%} of the answers with a quote into "none". '
+        "Intervals are 95% and "
+        "resample companies."
+    )
+    return f"{text}\n\n{table([*headers, 'Change in F1'], rows)}"
+
+
 def render_contracts_load(result: dict[str, Any]) -> str:
     """Contracts per minute by load, and what a switch under load did."""
     metrics, switch = result["metrics"], result["metrics"]["switch"]
@@ -543,12 +591,12 @@ def contract_headline(results_root: Path) -> list[str]:
     """
     Return the main numbers of the newest contract release that was scored on the test split.
 
-    Validation scores do not appear here. The model was chosen by them, so they are too high for it.
+    Before the first one, validation scores take their place and are named as such.
     """
     tested = _metrics(results_root / "contracts_test.json").get("systems", {})
     releases = [key for key in tested if key.endswith(RELEASE_SUFFIX)]
     if not releases:
-        return []
+        return validation_headline(results_root)
     # a run id starts with the time of the run
     name = max(releases, key=lambda key: str(tested[key]["run_id"]))
     release, version = tested[name], name.removesuffix(RELEASE_SUFFIX)
@@ -572,7 +620,12 @@ def contract_headline(results_root: Path) -> list[str]:
         lines.append(f"- F1 of other systems on the same contracts: {scores}.")
     large = handoff["large_model"]
     if handoff["share"]:
-        lines.append(f"- It hands {handoff['share']:.1%} of the window questions to {large}.")
+        lines.append(
+            f"- It hands {handoff['share']:.1%} of the window questions to {large}."
+            if large
+            else f'- It answers {handoff["share"]:.1%} of the window questions "none" for being '
+            "unsure."
+        )
     cost = _metrics(results_root / "contracts_handoff.json").get("systems", {})
     if "shares" in cost.get(handoff["system"], {}):
         lines.append(_cost_line(cost[handoff["system"]]))
@@ -591,6 +644,29 @@ def contract_headline(results_root: Path) -> list[str]:
             f"{num(metrics['contracts_per_minute_within_limit'], 0)} contracts per minute with a "
             f"p95 of at most {num(metrics['p95_limit_seconds'], 0)} s per contract."
         )
+    return lines
+
+
+def validation_headline(results_root: Path) -> list[str]:
+    """Return the scores on the validation contracts, which the models were chosen on."""
+    metrics = _metrics(results_root / "contracts_abstain.json")
+    if not metrics:
+        return []
+    before, after, runs = metrics["mean"]["before"], metrics["mean"]["after"], metrics["runs"]
+    lines = [
+        f"- **Validation scores, not test scores.** The small model after SFT has an F1 of "
+        f"{num(after['f1'])}, on average over {len(runs)} seeds, with a recall of "
+        f"{num(after['present_recall'])} on clauses that are present and an accuracy of "
+        f"{num(after['absent_accuracy'])} on clauses that are absent.",
+        f'- That includes answering "none" when the model is unsure. Without it, the F1 is '
+        f"{num(before['f1'])}.",
+    ]
+    systems = _metrics(results_root / "contracts_validation.json").get("systems", {})
+    others = {name: entry for name, entry in systems.items() if name not in runs and _f1(entry)}
+    if others:
+        ordered = sorted(others.items(), key=lambda item: -_f1(item[1]))
+        scores = ", ".join(f"{name} {num(_f1(entry))}" for name, entry in ordered)
+        lines.append(f"- F1 of other systems on the same contracts: {scores}.")
     return lines
 
 
@@ -672,6 +748,7 @@ BLOCKS: dict[str, Block] = {
     "contracts_test": Block("contracts_test.json", render_contracts),
     "contracts_speed": Block("contracts_speed.json", render_contracts_speed),
     "contracts_checkpoints": Block("contracts_checkpoints.json", render_contracts_checkpoints),
+    "contracts_abstain": Block("contracts_abstain.json", render_contracts_abstain),
     "contracts_handoff": Block("contracts_handoff.json", render_contracts_handoff),
     "contracts_load": Block("contracts_load.json", render_contracts_load),
     "data_manifest": Block("data_manifest.json", render_data),

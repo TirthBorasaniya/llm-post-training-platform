@@ -331,8 +331,64 @@ def test_headline_reports_the_newest_tested_release(tmp_path: Path) -> None:
     ]
 
 
+def rates_of(f1: float, recall: float, accuracy: float) -> dict[str, Any]:
+    values = {"f1": f1, "precision": 0.5, "present_recall": recall, "absent_accuracy": accuracy}
+    return {name: {"value": v, "low": v - 0.01, "high": v + 0.01} for name, v in values.items()}
+
+
+def abstain_results(folder: Path) -> Path:
+    """Write the results of two seeds and another system with and without the threshold."""
+
+    def system(before: float, after: float) -> dict[str, Any]:
+        return {
+            "before": rates_of(before, 0.6, 0.8),
+            "after": rates_of(after, 0.5, 0.9),
+            "change": rates_of(after - before, -0.1, 0.1),
+            "abstained": 20,
+            "quoting_answers": 100,
+        }
+
+    names = ("f1", "precision", "present_recall", "absent_accuracy")
+    systems = {"sft": system(0.50, 0.58), "sft_s43": system(0.54, 0.60), "grpo": system(0.4, 0.5)}
+    mean = {
+        "before": dict(zip(names, (0.52, 0.5, 0.6, 0.8), strict=True)),
+        "after": dict(zip(names, (0.59, 0.5, 0.5, 0.9), strict=True)),
+        "change": rates_of(0.07, -0.1, 0.1),
+    }
+    metrics = {"runs": ["sft", "sft_s43"], "systems": systems, "mean": mean}
+    write(folder, "contracts_abstain.json", metrics)
+    return folder
+
+
+def test_the_threshold_table_shows_every_seed_and_their_average(tmp_path: Path) -> None:
+    text = render_block("contracts_abstain", abstain_results(tmp_path))
+    assert text.startswith("Validation scores, not test scores.") and "turns 20%" in text
+    rows = [line for line in text.splitlines() if line.startswith("|")][2:]
+    assert [row.split(" | ")[0].strip("| ") for row in rows] == [
+        "sft",
+        "sft_s43",
+        "mean of 2 seeds",
+        "grpo",
+    ]
+    assert rows[2] == (
+        "| mean of 2 seeds | 0.520 | 0.590 | 0.600 | 0.500 | 0.800 | 0.900 | "
+        "0.070 (0.060 to 0.080) |"
+    )
+
+
+def test_headline_names_validation_scores_until_a_release_was_tested(tmp_path: Path) -> None:
+    results = abstain_results(tmp_path)
+    others = {"sft": 0.5, "sft_s43": 0.54, "grpo": 0.4, "word_ranker": 0.2, "always_none": 0.0}
+    systems = {name: {"overall": rates_of(value, 0.1, 0.9)} for name, value in others.items()}
+    write(results, "contracts_validation.json", {"systems": systems})
+    lines = render_block("headline", results).splitlines()
+    assert len(lines) == 3 and lines[0].startswith("- **Validation scores, not test scores.**")
+    assert "F1 of 0.590, on average over 2 seeds" in lines[0] and "the F1 is 0.520" in lines[1]
+    assert lines[2].endswith("contracts: grpo 0.400, word_ranker 0.200.")
+
+
 def test_headline_is_empty_until_a_release_was_tested(tmp_path: Path) -> None:
-    """The model was chosen by its validation score, so that one is not shown instead."""
+    """Scores of single systems on the validation contracts are in their own table."""
     results = tmp_path / "results"
     write_release_results(results)
     write(results, "contracts_test.json", {"systems": {"v1-base": system(0.1)}})

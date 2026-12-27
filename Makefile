@@ -28,7 +28,7 @@ BUNDLE ?= .cache/contracts-demo
 	serve-bench benchmark agent-traces agent-bench speculative disagg \
 	chart-check up down logs loadtest k8s-up k8s-load k8s-report k8s-down \
 	contracts-data contracts-baselines contracts-check contracts-train contracts-predict \
-	contracts-checkpoints contracts-gate contracts-handoff contracts-package contracts-load \
+	contracts-checkpoints contracts-gate contracts-handoff contracts-abstain contracts-package contracts-load \
 	contracts-test contracts-test-score contracts-large contracts-summary contracts-release-summary \
 	contracts-demo-build contracts-demo contracts-demo-requirements \
 	demo smoke results results-check
@@ -233,6 +233,12 @@ contracts-gate:
 # SYSTEM=<run>/checkpoint-<step>, with NO_LARGE=1 while the large model has not answered
 contracts-handoff:
 	uv run python scripts/contracts_release.py handoff --name $(SYSTEM) $(if $(NO_LARGE),--no-large)
+
+# scores with "none" for unsure answers, on average over runs that differ by the seed, no GPU
+# make contracts-abstain RUNS="contracts_sft contracts_sft_s43" COMPARE=contracts_grpo
+contracts-abstain:
+	uv run python scripts/contracts_release.py abstain --runs $(RUNS) \
+		$(if $(COMPARE),--compare $(COMPARE))
 
 # release folder of a checkpoint that passed the gate; make contracts-package RELEASE=v1
 # SYSTEM=<run>/checkpoint-<step>

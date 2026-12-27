@@ -39,7 +39,7 @@ class Release:
     One version: the adapter and everything that was fitted or decided for it.
 
     ``large_model`` and the checksum of its settings name the model whose answers the threshold was
-    chosen with. Both are ``None`` for a release that hands off nothing.
+    chosen with. Both are ``None`` for a release that answers "none" below its threshold instead.
     """
 
     name: str
@@ -176,7 +176,9 @@ def check_evidence(
         raise ReleaseError("the gate and the confidence are based on different answers")
     if {gate["split_sha256"], proof.handoff["split_sha256"]} != {split_sha256}:
         raise ReleaseError("the gate or the confidence was made with another split file")
-    if proof.handoff["chosen"]["threshold"] > 0 and not proof.handoff.get("large_model"):
+    # a report about abstaining has the scores after it, and needs no large model
+    alone = not proof.handoff.get("large_model") and "after" not in proof.handoff
+    if proof.handoff["chosen"]["threshold"] > 0 and alone:
         raise ReleaseError("the threshold hands off answers, but no large model is recorded")
     if gate["verdict"] != PASS:
         raise ReleaseError(f"the gate blocks {proof.system}: {', '.join(gate['blocks'])}")

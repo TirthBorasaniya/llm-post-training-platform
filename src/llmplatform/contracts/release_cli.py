@@ -3,7 +3,7 @@
 import argparse
 import logging
 import os
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -17,6 +17,7 @@ from llmplatform.common.logging_utils import configure_logging
 from llmplatform.common.models import fetch_model, load_models
 from llmplatform.common.paths import repo_root, results_dir
 from llmplatform.common.results import build_results, write_results
+from llmplatform.contracts.abstain import abstain_report, seeds_report
 from llmplatform.contracts.cli import (
     PACKAGES,
     _load,
@@ -35,7 +36,6 @@ from llmplatform.contracts.handoff import (
     SmallCost,
     handoff_report,
     measure_calls,
-    small_only_report,
 )
 from llmplatform.contracts.large_model import (
     api_usage,
@@ -290,14 +290,14 @@ def _large_report(
 
 
 def cmd_handoff(args: argparse.Namespace) -> int:
-    """Fit the confidence of a system and choose when the large model answers instead."""
+    """Fit the confidence of a system and choose below which one its answer is replaced."""
     data, settings = _validation(), load_release_config().handoff
     path = predictions_path(_roots()[1], args.name, SPLIT)
     checksum = _answers(args.name, data.contracts)[1]
     try:
         answers = read_answers(data, read_jsonl(path))
         report = (
-            small_only_report(answers, settings)
+            abstain_report(data, answers, settings)[0]
             if args.no_large
             else _large_report(data, answers, args.name, settings)
         )
@@ -312,9 +312,12 @@ def cmd_handoff(args: argparse.Namespace) -> int:
     chosen = report["chosen"]
     print(
         f"calibration error {report['calibration']['all']['error']:.4f}, "
-        f"threshold {chosen['threshold']:.4f}, handed off {chosen['handed_off']:.1%}"
+        f"threshold {chosen['threshold']:.4f}, "
+        f"{'answered none' if args.no_large else 'handed off'} {chosen['handed_off']:.1%}"
     )
-    if not args.no_large:
+    if args.no_large:
+        print(_abstain_line(args.name, report))
+    else:
         volume = chosen["break_even_contracts_per_day"]
         print(
             f"${chosen['usd_per_contract']:.4f} per contract on a fully used GPU, against "
@@ -322,6 +325,45 @@ def cmd_handoff(args: argparse.Namespace) -> int:
             + ("no volume" if volume is None else f"{volume:.0f} contracts per day")
         )
     logger.info("fitted the hand-off", extra={"path": str(result)})
+    return 0
+
+
+def _abstain_line(name: str, report: Mapping[str, Any]) -> str:
+    """Return the scores before and after abstaining, for companies that chose no threshold."""
+    parts = [
+        f"{label} {report['before'][key]['value']:.3f} to {report['after'][key]['value']:.3f}"
+        for key, label in (
+            ("f1", "F1"),
+            ("present_recall", "recall"),
+            ("absent_accuracy", "absent accuracy"),
+        )
+    ]
+    gain = report["change"]["f1"]
+    return f"{name}: {', '.join(parts)}; F1 {gain['value']:+.3f} ({gain['low']:+.3f} to " + (
+        f"{gain['high']:+.3f})"
+    )
+
+
+def cmd_abstain(args: argparse.Namespace) -> int:
+    """Measure what answering "none" below a threshold gains, for runs of several seeds."""
+    data, settings = _validation(), load_release_config().handoff
+    systems, checksums = {}, {}
+    for name in [*args.runs, *args.compare]:
+        checksums[name] = _answers(name, data.contracts)[1]
+        systems[name] = read_answers(data, read_jsonl(predictions_path(_roots()[1], name, SPLIT)))
+    seeds = seeds_report(data, {name: systems[name] for name in args.runs}, settings)
+    for name in args.compare:
+        seeds["systems"][name] = abstain_report(data, systems[name], settings)[0]
+    for name, report in seeds["systems"].items():
+        report["answers_sha256"] = checksums[name]
+        print(_abstain_line(name, report))
+    path = _write(
+        results_dir(repo_root()) / "contracts_abstain.json",
+        {"runs": args.runs, **seeds},
+        "confidence and threshold for every company are chosen on the validation contracts of "
+        "other companies",
+    )
+    logger.info("measured abstaining", extra={"path": str(path)})
     return 0
 
 
@@ -547,8 +589,14 @@ def main(argv: list[str] | None = None) -> int:
     gate.set_defaults(func=cmd_gate)
     handoff = sub.add_parser("handoff", help="fit the confidence and choose the threshold")
     handoff.add_argument("--name", required=True, help="system, such as RUN/checkpoint-500")
-    handoff.add_argument("--no-large", action="store_true", help="fit the confidence only")
+    handoff.add_argument(
+        "--no-large", action="store_true", help='answer "none" instead of asking a large model'
+    )
     handoff.set_defaults(func=cmd_handoff)
+    abstain = sub.add_parser("abstain", help='scores with "none" for unsure answers, over seeds')
+    abstain.add_argument("--runs", nargs="+", required=True, help="runs that differ by the seed")
+    abstain.add_argument("--compare", nargs="*", default=[], help="other systems for the table")
+    abstain.set_defaults(func=cmd_abstain)
     package = sub.add_parser("package", help="write the release folder of a checkpoint")
     package.add_argument("--name", required=True, help="version, such as v1")
     package.add_argument("--system", required=True, help="RUN/checkpoint-STEP that passed the gate")
