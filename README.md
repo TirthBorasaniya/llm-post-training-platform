@@ -11,6 +11,11 @@ The repository also holds stages that align, distill, quantize, and serve a 7B m
 The final measure is a set of 102 test contracts. They are opened once per release, after every choice has been made on other contracts. Until then, this list holds the scores on the 82 validation contracts and says so.
 
 <!-- results:headline:start -->
+
+- **Validation scores, not test scores.** The small model after SFT has an F1 of 0.586, on average over 3 seeds, with a recall of 0.533 on clauses that are present and an accuracy of 0.906 on clauses that are absent.
+- That includes answering "none" when the model is unsure. Without it, the F1 is 0.546.
+- F1 of other systems on the same contracts, without a threshold: contracts_grpo 0.481, contracts_sft_shared 0.466, word_ranker 0.223, word_ranker_always_quotes 0.146, base_1_5b 0.003.
+
 <!-- results:headline:end -->
 
 ## Architecture
@@ -91,7 +96,7 @@ GRPO starts from the SFT model and samples 8 answers per prompt. Half of the pro
 
 The weight on present clauses makes up for the fact that a correct quote rarely covers exactly the marked text. Rewards are not rescaled per prompt, because that would cancel the weight.
 
-This GRPO run is a negative result: it scores below the SFT model that it started from (table under [Validation contracts](#validation-contracts)). It finds more clauses, and it quotes far more often where there is none. Half of its prompts hold the clause, and a right quote earns up to 1.4 times as much as a right "none", while 94% of the real windows have no clause. The reward therefore favored a quote long before the model was sure enough for it to pay. SFT stays the released model. `configs/train/contracts_grpo_real.yaml` describes a second run whose prompts, reward, and guard follow the real mix; it has not been run (D-052).
+This GRPO run is a negative result: it scores below the SFT model that it started from (table under [Validation contracts](#validation-contracts)). It finds more clauses, and it quotes far more often where there is none. Half of its prompts hold the clause, and a right quote earns up to 1.4 times as much as a right "none", while 94% of the real windows have no clause. The reward therefore favored a quote long before the model was sure enough for it to pay. SFT stays the released model. `configs/train/contracts_grpo_real.yaml` describes a second run whose prompts, reward, and guard follow the real mix. It was not started: with a threshold of its own (see [Abstain threshold](#abstain-threshold)), the first run still scores below every SFT seed with theirs, so the training did not improve what the model can tell apart (D-052).
 
 The reward can also drive a model to answer "none" everywhere. A fixed set of validation windows is therefore answered before the first step and every 50 steps. GRPO does not start from a model that finds under 20% of the present clauses. It ends when recall on present clauses stays more than 3 points below its start, or when "none" answers on them rise by more than 10 points, and the last good checkpoint is kept.
 
@@ -105,7 +110,7 @@ A candidate and the released version answer the same validation contracts. The c
 
 ### Abstaining
 
-A quote where there is no clause costs as much as a missed clause, and 94% of the windows invite one. A logistic model therefore turns the token probabilities of an answer into the probability that it is right, and below a threshold the answer becomes "none". The threshold is the one with the highest F1 on validation contracts. To measure the gain, companies are split into five folds. The probability model and the threshold for a fold come from the other four alone, so no company has a say in its own score.
+A quote where there is no clause costs as much as a missed clause, and 94% of the windows invite one. A logistic model therefore turns the token probabilities of an answer into the probability that it is right, and below a threshold the answer becomes "none". The threshold is the one with the highest F1 on validation contracts. To measure the gain, companies are split into five folds. The probability model and the threshold for a fold come from the other four alone, so no company has a say in its own score. The gain has a price: recall falls, because some right quotes are dropped as well.
 
 ### Hand-off to the large model
 
@@ -156,8 +161,14 @@ A name that ends in `_s43` or `_s44` is the same run with another seed.
 
 | System | F1 | Recall, clause present | Accuracy, clause absent | Questions fully right | Code |
 |---|---|---|---|---|---|
+| contracts_sft | 0.550 (0.516 to 0.584) | 0.623 (0.585 to 0.658) | 0.808 (0.776 to 0.837) | 0.687 | `12460d7` |
+| contracts_sft_s43 | 0.548 (0.518 to 0.580) | 0.630 (0.599 to 0.662) | 0.811 (0.782 to 0.838) | 0.686 | `3af8e85` |
+| contracts_sft_s44 | 0.540 (0.506 to 0.574) | 0.619 (0.581 to 0.658) | 0.799 (0.769 to 0.826) | 0.684 | `3af8e85` |
+| contracts_grpo | 0.481 (0.449 to 0.516) | 0.642 (0.605 to 0.679) | 0.682 (0.641 to 0.722) | 0.595 | `3af8e85` |
+| contracts_sft_shared | 0.466 (0.434 to 0.500) | 0.563 (0.533 to 0.595) | 0.767 (0.732 to 0.799) | 0.640 | `12460d7` |
 | word_ranker | 0.223 (0.201 to 0.248) | 0.160 (0.141 to 0.180) | 0.901 (0.885 to 0.917) | 0.652 | `07475e1` |
 | word_ranker_always_quotes | 0.146 (0.131 to 0.162) | 0.175 (0.155 to 0.199) | 0.000 (0.000 to 0.000) | 0.081 | `07475e1` |
+| base_1_5b | 0.003 (0.001 to 0.007) | 0.002 (0.000 to 0.004) | 0.997 (0.995 to 0.999) | 0.641 | `12460d7` |
 | always_none | 0.000 (0.000 to 0.000) | 0.000 (0.000 to 0.000) | 1.000 (1.000 to 1.000) | 0.642 | `07475e1` |
 
 <!-- results:contracts_validation:end -->
@@ -167,6 +178,18 @@ A name that ends in `_s43` or `_s44` is the same run with another seed.
 `make contracts-abstain RUNS="<run> <run>" COMPARE=<run>` applies the threshold to saved validation answers of runs that differ by their seed, without new requests.
 
 <!-- results:contracts_abstain:start -->
+
+Validation scores, not test scores. The confidence model and the threshold for a company come from the contracts of other companies. On average over the seeds, the threshold turns 33% of the answers with a quote into "none". Intervals are 95% and resample companies.
+
+| System | F1 | with threshold | Recall, clause present | with threshold | Accuracy, clause absent | with threshold | Change in F1 |
+|---|---|---|---|---|---|---|---|
+| contracts_sft | 0.550 | 0.579 | 0.623 | 0.533 | 0.808 | 0.899 | 0.030 (0.013 to 0.046) |
+| contracts_sft_s43 | 0.548 | 0.585 | 0.630 | 0.527 | 0.811 | 0.911 | 0.037 (0.014 to 0.059) |
+| contracts_sft_s44 | 0.540 | 0.593 | 0.619 | 0.541 | 0.799 | 0.907 | 0.052 (0.037 to 0.068) |
+| mean of 3 seeds | 0.546 | 0.586 | 0.624 | 0.533 | 0.806 | 0.906 | 0.040 (0.024 to 0.054) |
+| contracts_grpo | 0.481 | 0.570 | 0.642 | 0.567 | 0.682 | 0.857 | 0.089 (0.073 to 0.105) |
+| contracts_sft_shared | 0.466 | 0.525 | 0.563 | 0.464 | 0.767 | 0.903 | 0.059 (0.035 to 0.079) |
+
 <!-- results:contracts_abstain:end -->
 
 ### Training cost
@@ -179,6 +202,17 @@ A name that ends in `_s43` or `_s44` is the same run with another seed.
 `make contracts-check` measures the speed and memory of each training path and projects the length of its full run.
 
 <!-- results:contracts_speed:start -->
+
+Hardware: 1 x NVIDIA H200, provider `slurm cluster`. Code revision `12460d7`, produced 2026-12-26T17:43:55Z.
+
+| Run | Tokens/s | Peak GiB per GPU | Steps in full | Projected hours |
+|---|---|---|---|---|
+| contracts_grpo | 3448 | 61.9 | 497 | 5.3 |
+| contracts_sft | 15705 | 7.2 | 1906 | 1.2 |
+| contracts_sft_shared | 15008 | 8.6 | 270 | 0.2 |
+
+Serving answered 75 questions per second.
+
 <!-- results:contracts_speed:end -->
 
 ### Hand-off and cost

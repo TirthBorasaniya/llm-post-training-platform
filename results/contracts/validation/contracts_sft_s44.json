@@ -1,0 +1,1149 @@
+{
+  "config_path": "configs/contracts/cuad.yaml",
+  "config_sha256": "b7c15d5736235b66e06dfd516c1df2f4a1f34d55e25bcdcb0372bf5ba866d1cd",
+  "environment": {
+    "hardware": {
+      "cpu": "x86_64 x86_64",
+      "cuda": null,
+      "driver": "570.86.15",
+      "gpu_count": 1,
+      "gpu_hourly_usd": 5.7,
+      "gpu_memory_gb": 140.4,
+      "gpu_model": "NVIDIA H200",
+      "price_date": "2026-10-07",
+      "price_source": "uvik.net/blog/gpu-price-index",
+      "provider_label": "slurm cluster"
+    },
+    "packages": {
+      "numpy": "2.4.6"
+    },
+    "python": "3.11.18",
+    "runtime": "venv"
+  },
+  "git_sha": "3af8e85",
+  "metrics": {
+    "answers": {
+      "answers": 25666,
+      "malformed": 41,
+      "quotes": 3364,
+      "quotes_not_in_text": 40
+    },
+    "by_clause": {
+      "Agreement Date": {
+        "absent": 2,
+        "absent_accuracy": {
+          "high": 1.0,
+          "low": 0.0,
+          "value": 0.5
+        },
+        "absent_share": 0.024390243902439025,
+        "f1": {
+          "high": 0.8902458693941778,
+          "low": 0.7142857142857143,
+          "value": 0.8070175438596491
+        },
+        "marked_spans": 80,
+        "precision": {
+          "high": 0.875,
+          "low": 0.6399313725490198,
+          "value": 0.7582417582417582
+        },
+        "present": 80,
+        "present_recall": {
+          "high": 0.927710843373494,
+          "low": 0.7820121951219513,
+          "value": 0.8625
+        },
+        "question_accuracy": {
+          "high": 0.8375,
+          "low": 0.6455018083182641,
+          "value": 0.7439024390243902
+        },
+        "questions": 82
+      },
+      "Anti-Assignment": {
+        "absent": 13,
+        "absent_accuracy": {
+          "high": 1.0,
+          "low": 0.5,
+          "value": 0.7692307692307693
+        },
+        "absent_share": 0.15853658536585366,
+        "f1": {
+          "high": 0.7534917425008425,
+          "low": 0.6275828262339419,
+          "value": 0.6893939393939394
+        },
+        "marked_spans": 129,
+        "precision": {
+          "high": 0.7663629283489096,
+          "low": 0.5944005270092226,
+          "value": 0.674074074074074
+        },
+        "present": 69,
+        "present_recall": {
+          "high": 0.7786275184582655,
+          "low": 0.6363636363636364,
+          "value": 0.7054263565891473
+        },
+        "question_accuracy": {
+          "high": 0.6746987951807228,
+          "low": 0.44996794871794876,
+          "value": 0.5609756097560976
+        },
+        "questions": 82
+      },
+      "Audit Rights": {
+        "absent": 44,
+        "absent_accuracy": {
+          "high": 1.0,
+          "low": 0.8461111111111111,
+          "value": 0.9318181818181818
+        },
+        "absent_share": 0.5365853658536586,
+        "f1": {
+          "high": 0.6705219313158789,
+          "low": 0.5353828996282528,
+          "value": 0.6007326007326007
+        },
+        "marked_spans": 130,
+        "precision": {
+          "high": 0.6842105263157895,
+          "low": 0.4864751623131512,
+          "value": 0.5734265734265734
+        },
+        "present": 38,
+        "present_recall": {
+          "high": 0.7256637168141593,
+          "low": 0.540795918367347,
+          "value": 0.6307692307692307
+        },
+        "question_accuracy": {
+          "high": 0.7558139534883721,
+          "low": 0.5421686746987951,
+          "value": 0.6463414634146342
+        },
+        "questions": 82
+      },
+      "Cap On Liability": {
+        "absent": 28,
+        "absent_accuracy": {
+          "high": 0.9666666666666667,
+          "low": 0.72,
+          "value": 0.8571428571428571
+        },
+        "absent_share": 0.34146341463414637,
+        "f1": {
+          "high": 0.7628895774983612,
+          "low": 0.6140350877192983,
+          "value": 0.6940298507462687
+        },
+        "marked_spans": 139,
+        "precision": {
+          "high": 0.8050903704814759,
+          "low": 0.6304302155644866,
+          "value": 0.7209302325581395
+        },
+        "present": 54,
+        "present_recall": {
+          "high": 0.7655282465150403,
+          "low": 0.5644171779141104,
+          "value": 0.6690647482014388
+        },
+        "question_accuracy": {
+          "high": 0.6097560975609756,
+          "low": 0.385518999073216,
+          "value": 0.5
+        },
+        "questions": 82
+      },
+      "Change Of Control": {
+        "absent": 61,
+        "absent_accuracy": {
+          "high": 0.819672131147541,
+          "low": 0.5872416891284817,
+          "value": 0.7049180327868853
+        },
+        "absent_share": 0.7439024390243902,
+        "f1": {
+          "high": 0.5454545454545454,
+          "low": 0.2856701940035274,
+          "value": 0.4126984126984127
+        },
+        "marked_spans": 45,
+        "precision": {
+          "high": 0.4487903225806448,
+          "low": 0.20404715940430232,
+          "value": 0.32098765432098764
+        },
+        "present": 21,
+        "present_recall": {
+          "high": 0.8,
+          "low": 0.4145943796394486,
+          "value": 0.5777777777777777
+        },
+        "question_accuracy": {
+          "high": 0.7160493827160493,
+          "low": 0.5,
+          "value": 0.6097560975609756
+        },
+        "questions": 82
+      },
+      "Document Name": {
+        "absent": 0,
+        "absent_accuracy": {
+          "high": null,
+          "low": null,
+          "value": null
+        },
+        "absent_share": 0.0,
+        "f1": {
+          "high": 0.41712405241817,
+          "low": 0.20808819321238484,
+          "value": 0.3118279569892473
+        },
+        "marked_spans": 82,
+        "precision": {
+          "high": 0.3913155535634244,
+          "low": 0.17923783515392255,
+          "value": 0.27884615384615385
+        },
+        "present": 82,
+        "present_recall": {
+          "high": 0.4588235294117647,
+          "low": 0.24417895632444697,
+          "value": 0.35365853658536583
+        },
+        "question_accuracy": {
+          "high": 0.4470588235294118,
+          "low": 0.23170731707317074,
+          "value": 0.34146341463414637
+        },
+        "questions": 82
+      },
+      "Effective Date": {
+        "absent": 18,
+        "absent_accuracy": {
+          "high": 0.9524350649350646,
+          "low": 0.5624375000000001,
+          "value": 0.7777777777777778
+        },
+        "absent_share": 0.21951219512195122,
+        "f1": {
+          "high": 0.7432432432432432,
+          "low": 0.5030622261174408,
+          "value": 0.6219512195121951
+        },
+        "marked_spans": 75,
+        "precision": {
+          "high": 0.7464835680751174,
+          "low": 0.42990268015756544,
+          "value": 0.5730337078651685
+        },
+        "present": 64,
+        "present_recall": {
+          "high": 0.7887323943661971,
+          "low": 0.569620253164557,
+          "value": 0.68
+        },
+        "question_accuracy": {
+          "high": 0.7108433734939759,
+          "low": 0.5,
+          "value": 0.6097560975609756
+        },
+        "questions": 82
+      },
+      "Exclusivity": {
+        "absent": 51,
+        "absent_accuracy": {
+          "high": 0.8125,
+          "low": 0.5555555555555556,
+          "value": 0.6862745098039216
+        },
+        "absent_share": 0.6219512195121951,
+        "f1": {
+          "high": 0.5777777777777777,
+          "low": 0.3954769412692156,
+          "value": 0.4861878453038674
+        },
+        "marked_spans": 70,
+        "precision": {
+          "high": 0.4943851092727497,
+          "low": 0.3090559440559441,
+          "value": 0.3963963963963964
+        },
+        "present": 31,
+        "present_recall": {
+          "high": 0.7457627118644068,
+          "low": 0.5,
+          "value": 0.6285714285714286
+        },
+        "question_accuracy": {
+          "high": 0.65,
+          "low": 0.43037974683544306,
+          "value": 0.5365853658536586
+        },
+        "questions": 82
+      },
+      "Expiration Date": {
+        "absent": 13,
+        "absent_accuracy": {
+          "high": 0.9285714285714286,
+          "low": 0.4,
+          "value": 0.6923076923076923
+        },
+        "absent_share": 0.15853658536585366,
+        "f1": {
+          "high": 0.9161290322580645,
+          "low": 0.7700928381962865,
+          "value": 0.8481012658227848
+        },
+        "marked_spans": 75,
+        "precision": {
+          "high": 0.9113924050632911,
+          "low": 0.6931818181818182,
+          "value": 0.8072289156626506
+        },
+        "present": 69,
+        "present_recall": {
+          "high": 0.9571428571428572,
+          "low": 0.8227631350788973,
+          "value": 0.8933333333333333
+        },
+        "question_accuracy": {
+          "high": 0.8674698795180723,
+          "low": 0.6867469879518072,
+          "value": 0.7804878048780488
+        },
+        "questions": 82
+      },
+      "Governing Law": {
+        "absent": 8,
+        "absent_accuracy": {
+          "high": 1.0,
+          "low": 1.0,
+          "value": 1.0
+        },
+        "absent_share": 0.0975609756097561,
+        "f1": {
+          "high": 0.9932885906040269,
+          "low": 0.9440924000279154,
+          "value": 0.968944099378882
+        },
+        "marked_spans": 79,
+        "precision": {
+          "high": 0.9878085512782838,
+          "low": 0.9058823529411765,
+          "value": 0.9512195121951219
+        },
+        "present": 74,
+        "present_recall": {
+          "high": 1.0,
+          "low": 0.961038961038961,
+          "value": 0.9873417721518988
+        },
+        "question_accuracy": {
+          "high": 0.9876543209876543,
+          "low": 0.8888888888888888,
+          "value": 0.9390243902439024
+        },
+        "questions": 82
+      },
+      "Insurance": {
+        "absent": 49,
+        "absent_accuracy": {
+          "high": 0.9814814814814815,
+          "low": 0.8297872340425532,
+          "value": 0.9183673469387755
+        },
+        "absent_share": 0.5975609756097561,
+        "f1": {
+          "high": 0.7582512315270935,
+          "low": 0.5033991079875659,
+          "value": 0.632258064516129
+        },
+        "marked_spans": 77,
+        "precision": {
+          "high": 0.7432432432432432,
+          "low": 0.516823209269663,
+          "value": 0.6282051282051282
+        },
+        "present": 33,
+        "present_recall": {
+          "high": 0.8167045454545452,
+          "low": 0.47473776223776226,
+          "value": 0.6363636363636364
+        },
+        "question_accuracy": {
+          "high": 0.8148467432950189,
+          "low": 0.6234899569583932,
+          "value": 0.7195121951219512
+        },
+        "questions": 82
+      },
+      "Ip Ownership Assignment": {
+        "absent": 60,
+        "absent_accuracy": {
+          "high": 0.9122807017543859,
+          "low": 0.711864406779661,
+          "value": 0.8166666666666667
+        },
+        "absent_share": 0.7317073170731707,
+        "f1": {
+          "high": 0.5747333167948399,
+          "low": 0.28983761131482455,
+          "value": 0.42016806722689076
+        },
+        "marked_spans": 42,
+        "precision": {
+          "high": 0.4852941176470588,
+          "low": 0.21051315789473685,
+          "value": 0.3246753246753247
+        },
+        "present": 22,
+        "present_recall": {
+          "high": 0.7805408271474017,
+          "low": 0.4249810606060606,
+          "value": 0.5952380952380952
+        },
+        "question_accuracy": {
+          "high": 0.7901234567901234,
+          "low": 0.5975609756097561,
+          "value": 0.6951219512195121
+        },
+        "questions": 82
+      },
+      "License Grant": {
+        "absent": 38,
+        "absent_accuracy": {
+          "high": 1.0,
+          "low": 0.8285093167701865,
+          "value": 0.9210526315789473
+        },
+        "absent_share": 0.4634146341463415,
+        "f1": {
+          "high": 0.7363660978011158,
+          "low": 0.5705696291903188,
+          "value": 0.6518518518518519
+        },
+        "marked_spans": 143,
+        "precision": {
+          "high": 0.8041996047430829,
+          "low": 0.5714285714285714,
+          "value": 0.6929133858267716
+        },
+        "present": 44,
+        "present_recall": {
+          "high": 0.7211538461538461,
+          "low": 0.5263072453861928,
+          "value": 0.6153846153846154
+        },
+        "question_accuracy": {
+          "high": 0.75,
+          "low": 0.5431838464970995,
+          "value": 0.6463414634146342
+        },
+        "questions": 82
+      },
+      "Minimum Commitment": {
+        "absent": 56,
+        "absent_accuracy": {
+          "high": 0.8983050847457628,
+          "low": 0.6935173697270473,
+          "value": 0.8035714285714286
+        },
+        "absent_share": 0.6829268292682927,
+        "f1": {
+          "high": 0.46445497630331756,
+          "low": 0.24817518248175183,
+          "value": 0.3670886075949367
+        },
+        "marked_spans": 70,
+        "precision": {
+          "high": 0.44871794871794873,
+          "low": 0.20253164556962025,
+          "value": 0.32954545454545453
+        },
+        "present": 26,
+        "present_recall": {
+          "high": 0.525657894736842,
+          "low": 0.2982456140350877,
+          "value": 0.4142857142857143
+        },
+        "question_accuracy": {
+          "high": 0.7160493827160493,
+          "low": 0.5,
+          "value": 0.6097560975609756
+        },
+        "questions": 82
+      },
+      "Non-Compete": {
+        "absent": 57,
+        "absent_accuracy": {
+          "high": 0.9508196721311475,
+          "low": 0.7910054988216811,
+          "value": 0.8771929824561403
+        },
+        "absent_share": 0.6951219512195121,
+        "f1": {
+          "high": 0.6086956521739131,
+          "low": 0.38095238095238093,
+          "value": 0.5087719298245614
+        },
+        "marked_spans": 54,
+        "precision": {
+          "high": 0.6065573770491803,
+          "low": 0.34615384615384615,
+          "value": 0.48333333333333334
+        },
+        "present": 25,
+        "present_recall": {
+          "high": 0.6744331395348836,
+          "low": 0.39432847082494976,
+          "value": 0.5370370370370371
+        },
+        "question_accuracy": {
+          "high": 0.7804878048780488,
+          "low": 0.5802469135802469,
+          "value": 0.6829268292682927
+        },
+        "questions": 82
+      },
+      "Non-Transferable License": {
+        "absent": 58,
+        "absent_accuracy": {
+          "high": 0.9333333333333333,
+          "low": 0.7453787878787881,
+          "value": 0.8448275862068966
+        },
+        "absent_share": 0.7073170731707317,
+        "f1": {
+          "high": 0.6024178907410463,
+          "low": 0.3098507712944333,
+          "value": 0.4489795918367347
+        },
+        "marked_spans": 53,
+        "precision": {
+          "high": 0.65,
+          "low": 0.3333333333333333,
+          "value": 0.4888888888888889
+        },
+        "present": 24,
+        "present_recall": {
+          "high": 0.6666666666666666,
+          "low": 0.2608695652173913,
+          "value": 0.41509433962264153
+        },
+        "question_accuracy": {
+          "high": 0.8,
+          "low": 0.6070877425044092,
+          "value": 0.7073170731707317
+        },
+        "questions": 82
+      },
+      "Notice Period To Terminate Renewal": {
+        "absent": 59,
+        "absent_accuracy": {
+          "high": 0.8548387096774194,
+          "low": 0.6333333333333333,
+          "value": 0.7457627118644068
+        },
+        "absent_share": 0.7195121951219512,
+        "f1": {
+          "high": 0.8450704225352113,
+          "low": 0.5671641791044776,
+          "value": 0.7164179104477612
+        },
+        "marked_spans": 24,
+        "precision": {
+          "high": 0.7317073170731707,
+          "low": 0.3958333333333333,
+          "value": 0.5581395348837209
+        },
+        "present": 23,
+        "present_recall": {
+          "high": 1.0,
+          "low": 1.0,
+          "value": 1.0
+        },
+        "question_accuracy": {
+          "high": 0.8902439024390244,
+          "low": 0.7195121951219512,
+          "value": 0.8048780487804879
+        },
+        "questions": 82
+      },
+      "Parties": {
+        "absent": 0,
+        "absent_accuracy": {
+          "high": null,
+          "low": null,
+          "value": null
+        },
+        "absent_share": 0.0,
+        "f1": {
+          "high": 0.8052344875488784,
+          "low": 0.5950647307644598,
+          "value": 0.703851261620186
+        },
+        "marked_spans": 398,
+        "precision": {
+          "high": 0.8506517735995348,
+          "low": 0.6318469149374742,
+          "value": 0.7464788732394366
+        },
+        "present": 82,
+        "present_recall": {
+          "high": 0.8038840326796362,
+          "low": 0.5115268174538068,
+          "value": 0.6658291457286433
+        },
+        "question_accuracy": {
+          "high": 0.55,
+          "low": 0.35,
+          "value": 0.45121951219512196
+        },
+        "questions": 82
+      },
+      "Post-Termination Services": {
+        "absent": 46,
+        "absent_accuracy": {
+          "high": 0.6111111111111112,
+          "low": 0.2926829268292683,
+          "value": 0.45652173913043476
+        },
+        "absent_share": 0.5609756097560976,
+        "f1": {
+          "high": 0.4301171705482424,
+          "low": 0.25806451612903225,
+          "value": 0.3431372549019608
+        },
+        "marked_spans": 82,
+        "precision": {
+          "high": 0.37963501291989665,
+          "low": 0.2,
+          "value": 0.28688524590163933
+        },
+        "present": 36,
+        "present_recall": {
+          "high": 0.5465155038759689,
+          "low": 0.32651952085181896,
+          "value": 0.4268292682926829
+        },
+        "question_accuracy": {
+          "high": 0.4634146341463415,
+          "low": 0.24691358024691357,
+          "value": 0.35365853658536583
+        },
+        "questions": 82
+      },
+      "Renewal Term": {
+        "absent": 46,
+        "absent_accuracy": {
+          "high": 0.9583333333333334,
+          "low": 0.7608695652173914,
+          "value": 0.8695652173913043
+        },
+        "absent_share": 0.5609756097560976,
+        "f1": {
+          "high": 0.8282900432900433,
+          "low": 0.611764705882353,
+          "value": 0.723404255319149
+        },
+        "marked_spans": 42,
+        "precision": {
+          "high": 0.7954545454545454,
+          "low": 0.5226799242424243,
+          "value": 0.6538461538461539
+        },
+        "present": 36,
+        "present_recall": {
+          "high": 0.9117966751918156,
+          "low": 0.6976744186046512,
+          "value": 0.8095238095238095
+        },
+        "question_accuracy": {
+          "high": 0.8625,
+          "low": 0.6666666666666666,
+          "value": 0.7682926829268293
+        },
+        "questions": 82
+      },
+      "Revenue/Profit Sharing": {
+        "absent": 50,
+        "absent_accuracy": {
+          "high": 0.8868448637316559,
+          "low": 0.6666666666666666,
+          "value": 0.78
+        },
+        "absent_share": 0.6097560975609756,
+        "f1": {
+          "high": 0.5060372494344187,
+          "low": 0.29627805145046526,
+          "value": 0.4
+        },
+        "marked_spans": 69,
+        "precision": {
+          "high": 0.43309315109196245,
+          "low": 0.21232357824823578,
+          "value": 0.30952380952380953
+        },
+        "present": 32,
+        "present_recall": {
+          "high": 0.7027027027027027,
+          "low": 0.43283582089552236,
+          "value": 0.5652173913043478
+        },
+        "question_accuracy": {
+          "high": 0.691358024691358,
+          "low": 0.48146976090014065,
+          "value": 0.5853658536585366
+        },
+        "questions": 82
+      },
+      "Termination For Convenience": {
+        "absent": 47,
+        "absent_accuracy": {
+          "high": 0.7755102040816326,
+          "low": 0.4799791666666667,
+          "value": 0.6382978723404256
+        },
+        "absent_share": 0.573170731707317,
+        "f1": {
+          "high": 0.7200232558139533,
+          "low": 0.4827586206896552,
+          "value": 0.6071428571428571
+        },
+        "marked_spans": 42,
+        "precision": {
+          "high": 0.6166666666666667,
+          "low": 0.36363636363636365,
+          "value": 0.4857142857142857
+        },
+        "present": 35,
+        "present_recall": {
+          "high": 0.9473684210526315,
+          "low": 0.6530612244897959,
+          "value": 0.8095238095238095
+        },
+        "question_accuracy": {
+          "high": 0.7560975609756098,
+          "low": 0.55,
+          "value": 0.6585365853658537
+        },
+        "questions": 82
+      },
+      "rare clauses, pooled (19)": {
+        "absent": 1354,
+        "absent_accuracy": {
+          "high": 0.8353534715449874,
+          "low": 0.7760574495891343,
+          "value": 0.8064992614475628
+        },
+        "absent_share": 0.8690629011553274,
+        "f1": {
+          "high": 0.3528434807624218,
+          "low": 0.2594014401440144,
+          "value": 0.30580539656582173
+        },
+        "marked_spans": 407,
+        "precision": {
+          "high": 0.269933180403685,
+          "low": 0.19022316080531682,
+          "value": 0.22916666666666666
+        },
+        "present": 204,
+        "present_recall": {
+          "high": 0.5231344462364697,
+          "low": 0.39729222563968325,
+          "value": 0.4594594594594595
+        },
+        "question_accuracy": {
+          "high": 0.7744360902255639,
+          "low": 0.708188646593328,
+          "value": 0.7426187419768935
+        },
+        "questions": 1558
+      }
+    },
+    "by_length": {
+      "1 of 3, shortest first": {
+        "absent": 834,
+        "absent_accuracy": {
+          "high": 0.9072126240094244,
+          "low": 0.8355994123426684,
+          "value": 0.8741007194244604
+        },
+        "absent_share": 0.7264808362369338,
+        "contracts": 28,
+        "f1": {
+          "high": 0.6812789226680084,
+          "low": 0.5590625054009118,
+          "value": 0.6201117318435754
+        },
+        "marked_spans": 479,
+        "precision": {
+          "high": 0.6277879173740804,
+          "low": 0.4881365373756678,
+          "value": 0.5596638655462185
+        },
+        "present": 314,
+        "present_recall": {
+          "high": 0.7609566611602371,
+          "low": 0.6301344773947514,
+          "value": 0.6951983298538622
+        },
+        "question_accuracy": {
+          "high": 0.8358449477351916,
+          "low": 0.7611698465774981,
+          "value": 0.7996515679442509
+        },
+        "questions": 1148
+      },
+      "2 of 3, shortest first": {
+        "absent": 702,
+        "absent_accuracy": {
+          "high": 0.8263345205631921,
+          "low": 0.7451376799464345,
+          "value": 0.7863247863247863
+        },
+        "absent_share": 0.6341463414634146,
+        "contracts": 27,
+        "f1": {
+          "high": 0.6341470937843247,
+          "low": 0.5509350936263846,
+          "value": 0.5947955390334573
+        },
+        "marked_spans": 702,
+        "precision": {
+          "high": 0.5724070055616317,
+          "low": 0.476125408703273,
+          "value": 0.5263157894736842
+        },
+        "present": 405,
+        "present_recall": {
+          "high": 0.7289077877987723,
+          "low": 0.6341915622621773,
+          "value": 0.6837606837606838
+        },
+        "question_accuracy": {
+          "high": 0.7254065040650406,
+          "low": 0.6472795497185742,
+          "value": 0.6865401987353207
+        },
+        "questions": 1107
+      },
+      "3 of 3, shortest first": {
+        "absent": 622,
+        "absent_accuracy": {
+          "high": 0.7543568688094586,
+          "low": 0.6670926168632592,
+          "value": 0.7122186495176849
+        },
+        "absent_share": 0.5618789521228545,
+        "contracts": 27,
+        "f1": {
+          "high": 0.5241983595929988,
+          "low": 0.4350724041475204,
+          "value": 0.47912243453644726
+        },
+        "marked_spans": 1226,
+        "precision": {
+          "high": 0.481067142069517,
+          "low": 0.3707083810770994,
+          "value": 0.423125
+        },
+        "present": 485,
+        "present_recall": {
+          "high": 0.6068389057750759,
+          "low": 0.4977720318914858,
+          "value": 0.5522022838499184
+        },
+        "question_accuracy": {
+          "high": 0.6117073170731707,
+          "low": 0.5134744427587816,
+          "value": 0.5627822944896116
+        },
+        "questions": 1107
+      }
+    },
+    "by_type": {
+      "alliance and development": {
+        "absent": 535,
+        "absent_accuracy": {
+          "high": 0.856130358870798,
+          "low": 0.7597117233975935,
+          "value": 0.811214953271028
+        },
+        "absent_share": 0.6213704994192799,
+        "contracts": 21,
+        "f1": {
+          "high": 0.5966396075046333,
+          "low": 0.44237284317519365,
+          "value": 0.5181134654818865
+        },
+        "marked_spans": 633,
+        "precision": {
+          "high": 0.5514195442705332,
+          "low": 0.36764350324268974,
+          "value": 0.4566265060240964
+        },
+        "present": 326,
+        "present_recall": {
+          "high": 0.6729576885507171,
+          "low": 0.5394088736830673,
+          "value": 0.5987361769352291
+        },
+        "question_accuracy": {
+          "high": 0.7439024390243902,
+          "low": 0.6073138639281129,
+          "value": 0.6782810685249709
+        },
+        "questions": 861
+      },
+      "distribution and resale": {
+        "absent": 172,
+        "absent_accuracy": {
+          "high": 0.7843137254901961,
+          "low": 0.6444444444444445,
+          "value": 0.7034883720930233
+        },
+        "absent_share": 0.5993031358885017,
+        "contracts": 7,
+        "f1": {
+          "high": 0.632742285237698,
+          "low": 0.5,
+          "value": 0.5641952983725136
+        },
+        "marked_spans": 233,
+        "precision": {
+          "high": 0.5782386468100753,
+          "low": 0.416619850187266,
+          "value": 0.4875
+        },
+        "present": 115,
+        "present_recall": {
+          "high": 0.7348012889366272,
+          "low": 0.5906201550387598,
+          "value": 0.6695278969957081
+        },
+        "question_accuracy": {
+          "high": 0.7134146341463414,
+          "low": 0.5539488966318236,
+          "value": 0.6341463414634146
+        },
+        "questions": 287
+      },
+      "franchise": {
+        "absent": 38,
+        "absent_accuracy": {
+          "high": 0.6521739130434783,
+          "low": 0.6,
+          "value": 0.631578947368421
+        },
+        "absent_share": 0.4634146341463415,
+        "contracts": 2,
+        "f1": {
+          "high": 0.47126436781609193,
+          "low": 0.45528455284552843,
+          "value": 0.46464646464646464
+        },
+        "marked_spans": 147,
+        "precision": {
+          "high": 0.4659090909090909,
+          "low": 0.45161290322580644,
+          "value": 0.46
+        },
+        "present": 44,
+        "present_recall": {
+          "high": 0.47674418604651164,
+          "low": 0.45901639344262296,
+          "value": 0.46938775510204084
+        },
+        "question_accuracy": {
+          "high": 0.43902439024390244,
+          "low": 0.34146341463414637,
+          "value": 0.3902439024390244
+        },
+        "questions": 82
+      },
+      "license and intellectual property": {
+        "absent": 292,
+        "absent_accuracy": {
+          "high": 0.8666666666666667,
+          "low": 0.7169710422762586,
+          "value": 0.791095890410959
+        },
+        "absent_share": 0.647450110864745,
+        "contracts": 11,
+        "f1": {
+          "high": 0.6489649127476964,
+          "low": 0.4804095665461016,
+          "value": 0.5524861878453039
+        },
+        "marked_spans": 319,
+        "precision": {
+          "high": 0.6096289291769923,
+          "low": 0.41377834921170226,
+          "value": 0.49382716049382713
+        },
+        "present": 159,
+        "present_recall": {
+          "high": 0.7214308318264014,
+          "low": 0.5434409226684368,
+          "value": 0.6269592476489029
+        },
+        "question_accuracy": {
+          "high": 0.7649667405764967,
+          "low": 0.6062572590011615,
+          "value": 0.6807095343680709
+        },
+        "questions": 451
+      },
+      "marketing and sponsorship": {
+        "absent": 530,
+        "absent_accuracy": {
+          "high": 0.876829797780616,
+          "low": 0.7590065008479367,
+          "value": 0.8207547169811321
+        },
+        "absent_share": 0.6803594351732991,
+        "contracts": 19,
+        "f1": {
+          "high": 0.6387805227439581,
+          "low": 0.5428544875199149,
+          "value": 0.5864811133200796
+        },
+        "marked_spans": 450,
+        "precision": {
+          "high": 0.5914599483204134,
+          "low": 0.47297062361387815,
+          "value": 0.5305755395683454
+        },
+        "present": 249,
+        "present_recall": {
+          "high": 0.7282729713078683,
+          "low": 0.6017952606821368,
+          "value": 0.6555555555555556
+        },
+        "question_accuracy": {
+          "high": 0.7926989730423619,
+          "low": 0.649375,
+          "value": 0.7214377406931964
+        },
+        "questions": 779
+      },
+      "services": {
+        "absent": 387,
+        "absent_accuracy": {
+          "high": 0.8844182027649768,
+          "low": 0.7686159169550174,
+          "value": 0.8320413436692506
+        },
+        "absent_share": 0.6742160278745645,
+        "contracts": 14,
+        "f1": {
+          "high": 0.6413043776588444,
+          "low": 0.42105016985869725,
+          "value": 0.5121412803532008
+        },
+        "marked_spans": 381,
+        "precision": {
+          "high": 0.595512837341174,
+          "low": 0.35303535207186326,
+          "value": 0.4419047619047619
+        },
+        "present": 187,
+        "present_recall": {
+          "high": 0.7368693284936477,
+          "low": 0.45318205758426966,
+          "value": 0.6089238845144357
+        },
+        "question_accuracy": {
+          "high": 0.8004434589800443,
+          "low": 0.642239467849224,
+          "value": 0.7247386759581882
+        },
+        "questions": 574
+      },
+      "supply and manufacturing": {
+        "absent": 204,
+        "absent_accuracy": {
+          "high": 0.8655647651840545,
+          "low": 0.6570982142857144,
+          "value": 0.7696078431372549
+        },
+        "absent_share": 0.6219512195121951,
+        "contracts": 8,
+        "f1": {
+          "high": 0.6436923952884239,
+          "low": 0.49572649572649574,
+          "value": 0.5628318584070796
+        },
+        "marked_spans": 244,
+        "precision": {
+          "high": 0.5640425666287735,
+          "low": 0.44577467765800044,
+          "value": 0.4953271028037383
+        },
+        "present": 124,
+        "present_recall": {
+          "high": 0.7717391304347826,
+          "low": 0.5430707130441016,
+          "value": 0.6516393442622951
+        },
+        "question_accuracy": {
+          "high": 0.7642276422764228,
+          "low": 0.5609756097560976,
+          "value": 0.6646341463414634
+        },
+        "questions": 328
+      }
+    },
+    "clauses": 41,
+    "contracts": 82,
+    "min_overlap": 0.5,
+    "overall": {
+      "absent": 2158,
+      "absent_accuracy": {
+        "high": 0.8256516964116001,
+        "low": 0.7685491093366092,
+        "value": 0.798887859128823
+      },
+      "absent_share": 0.6418798334324807,
+      "f1": {
+        "high": 0.5740666844110046,
+        "low": 0.5056009114193096,
+        "value": 0.5404425099746101
+      },
+      "marked_spans": 2407,
+      "precision": {
+        "high": 0.5190395615904336,
+        "low": 0.4392168627938871,
+        "value": 0.47956227872545865
+      },
+      "present": 1204,
+      "present_recall": {
+        "high": 0.6576993759145078,
+        "low": 0.5807574002119392,
+        "value": 0.6190278354798504
+      },
+      "question_accuracy": {
+        "high": 0.7176052514639163,
+        "low": 0.649127313227617,
+        "value": 0.6844140392623439
+      },
+      "questions": 3362
+    },
+    "predictions_sha256": "0d81effdb58f425fc7f1adc700e3f086339ea7d9c20bf30bdaa58b76fbe17300",
+    "release": null,
+    "split": "validation",
+    "split_sha256": "a86e46a89e6abfd9768b9bfe2b905b639cb8383ba6b613efdd4e3eebd45f1c58",
+    "system": "contracts_sft_s44"
+  },
+  "notes": "every clause question of every contract in the split, at the natural absent rate",
+  "run_id": "2026-12-27T00-09-43Z_contracts_validation_contracts_sft_s44",
+  "schema_version": 1,
+  "sync_sha": null,
+  "timestamp_utc": "2026-12-27T00:09:43Z"
+}

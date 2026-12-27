@@ -1,6 +1,6 @@
 {
   "config_path": "configs/contracts/cuad.yaml",
-  "config_sha256": "b7c15d5736235b66e06dfd516c1df2f4a1f34d55e25bcdcb0372bf5ba866d1cd",
+  "config_sha256": "0d4d6dc8eb2fb5aeee7e6f842b71ca2b59e97a10a8070b9290ea0fbd2ee84540",
   "environment": {
     "hardware": {
       "cpu": "arm64 arm",
@@ -24,7 +24,7 @@
     "python": "3.11.17",
     "runtime": null
   },
-  "git_sha": "07475e1",
+  "git_sha": "4c23180",
   "metrics": {
     "split": "validation",
     "split_sha256": "a86e46a89e6abfd9768b9bfe2b905b639cb8383ba6b613efdd4e3eebd45f1c58",
@@ -65,6 +65,234 @@
           "questions": 3362
         },
         "run_id": "2026-12-25T16-59-49Z_contracts_validation_always_none",
+        "split_sha256": "a86e46a89e6abfd9768b9bfe2b905b639cb8383ba6b613efdd4e3eebd45f1c58"
+      },
+      "base_1_5b": {
+        "contracts": 82,
+        "git_sha": "12460d7",
+        "overall": {
+          "absent": 2158,
+          "absent_accuracy": {
+            "high": 0.9990954829560762,
+            "low": 0.9950125162658601,
+            "value": 0.9972196478220574
+          },
+          "absent_share": 0.6418798334324807,
+          "f1": {
+            "high": 0.006984002399649586,
+            "low": 0.0007659534409233109,
+            "value": 0.003284072249589491
+          },
+          "marked_spans": 2407,
+          "precision": {
+            "high": 0.4,
+            "low": 0.02702702702702703,
+            "value": 0.13793103448275862
+          },
+          "present": 1204,
+          "present_recall": {
+            "high": 0.0035295593785227624,
+            "low": 0.0003856240287302357,
+            "value": 0.0016618196925633569
+          },
+          "question_accuracy": {
+            "high": 0.6686508526670633,
+            "low": 0.612622399569584,
+            "value": 0.6409875074360499
+          },
+          "questions": 3362
+        },
+        "run_id": "2026-12-26T17-58-16Z_contracts_validation_base_1_5b",
+        "split_sha256": "a86e46a89e6abfd9768b9bfe2b905b639cb8383ba6b613efdd4e3eebd45f1c58"
+      },
+      "contracts_grpo": {
+        "contracts": 82,
+        "git_sha": "3af8e85",
+        "overall": {
+          "absent": 2158,
+          "absent_accuracy": {
+            "high": 0.7222386912604303,
+            "low": 0.6409872467199238,
+            "value": 0.6821130676552364
+          },
+          "absent_share": 0.6418798334324807,
+          "f1": {
+            "high": 0.5157406910350347,
+            "low": 0.44860637213871285,
+            "value": 0.48087091757387246
+          },
+          "marked_spans": 2407,
+          "precision": {
+            "high": 0.42175578876651176,
+            "low": 0.3516007552276607,
+            "value": 0.38429033059905543
+          },
+          "present": 1204,
+          "present_recall": {
+            "high": 0.6787243174652562,
+            "low": 0.6050123123654487,
+            "value": 0.6422933111757374
+          },
+          "question_accuracy": {
+            "high": 0.6373027259684362,
+            "low": 0.5536269109752514,
+            "value": 0.5954788816180845
+          },
+          "questions": 3362
+        },
+        "run_id": "2026-12-27T02-33-34Z_contracts_validation_contracts_grpo",
+        "split_sha256": "a86e46a89e6abfd9768b9bfe2b905b639cb8383ba6b613efdd4e3eebd45f1c58"
+      },
+      "contracts_sft": {
+        "contracts": 82,
+        "git_sha": "12460d7",
+        "overall": {
+          "absent": 2158,
+          "absent_accuracy": {
+            "high": 0.8369542289485343,
+            "low": 0.775679052284561,
+            "value": 0.8081556997219648
+          },
+          "absent_share": 0.6418798334324807,
+          "f1": {
+            "high": 0.5839618265095818,
+            "low": 0.5159819601229444,
+            "value": 0.5497891069136255
+          },
+          "marked_spans": 2407,
+          "precision": {
+            "high": 0.5331377706152179,
+            "low": 0.4545407393436439,
+            "value": 0.49212081418253445
+          },
+          "present": 1204,
+          "present_recall": {
+            "high": 0.6581038226807652,
+            "low": 0.5848364705974487,
+            "value": 0.622766929788118
+          },
+          "question_accuracy": {
+            "high": 0.7218379790940765,
+            "low": 0.6508181537511578,
+            "value": 0.6867935752528257
+          },
+          "questions": 3362
+        },
+        "run_id": "2026-12-26T19-44-41Z_contracts_validation_contracts_sft",
+        "split_sha256": "a86e46a89e6abfd9768b9bfe2b905b639cb8383ba6b613efdd4e3eebd45f1c58"
+      },
+      "contracts_sft_s43": {
+        "contracts": 82,
+        "git_sha": "3af8e85",
+        "overall": {
+          "absent": 2158,
+          "absent_accuracy": {
+            "high": 0.837572249623884,
+            "low": 0.7815621067607826,
+            "value": 0.8113994439295644
+          },
+          "absent_share": 0.6418798334324807,
+          "f1": {
+            "high": 0.580365953334089,
+            "low": 0.5178329926555088,
+            "value": 0.5480491329479769
+          },
+          "marked_spans": 2407,
+          "precision": {
+            "high": 0.5242436006534446,
+            "low": 0.44818852508993356,
+            "value": 0.48481943112815595
+          },
+          "present": 1204,
+          "present_recall": {
+            "high": 0.6616060025714547,
+            "low": 0.5991840846370118,
+            "value": 0.6302451184046531
+          },
+          "question_accuracy": {
+            "high": 0.720774501558403,
+            "low": 0.6502082093991671,
+            "value": 0.685901249256395
+          },
+          "questions": 3362
+        },
+        "run_id": "2026-12-26T22-09-00Z_contracts_validation_contracts_sft_s43",
+        "split_sha256": "a86e46a89e6abfd9768b9bfe2b905b639cb8383ba6b613efdd4e3eebd45f1c58"
+      },
+      "contracts_sft_s44": {
+        "contracts": 82,
+        "git_sha": "3af8e85",
+        "overall": {
+          "absent": 2158,
+          "absent_accuracy": {
+            "high": 0.8256516964116001,
+            "low": 0.7685491093366092,
+            "value": 0.798887859128823
+          },
+          "absent_share": 0.6418798334324807,
+          "f1": {
+            "high": 0.5740666844110046,
+            "low": 0.5056009114193096,
+            "value": 0.5404425099746101
+          },
+          "marked_spans": 2407,
+          "precision": {
+            "high": 0.5190395615904336,
+            "low": 0.4392168627938871,
+            "value": 0.47956227872545865
+          },
+          "present": 1204,
+          "present_recall": {
+            "high": 0.6576993759145078,
+            "low": 0.5807574002119392,
+            "value": 0.6190278354798504
+          },
+          "question_accuracy": {
+            "high": 0.7176052514639163,
+            "low": 0.649127313227617,
+            "value": 0.6844140392623439
+          },
+          "questions": 3362
+        },
+        "run_id": "2026-12-27T00-09-43Z_contracts_validation_contracts_sft_s44",
+        "split_sha256": "a86e46a89e6abfd9768b9bfe2b905b639cb8383ba6b613efdd4e3eebd45f1c58"
+      },
+      "contracts_sft_shared": {
+        "contracts": 82,
+        "git_sha": "12460d7",
+        "overall": {
+          "absent": 2158,
+          "absent_accuracy": {
+            "high": 0.7988981975312373,
+            "low": 0.7317652283853437,
+            "value": 0.7669138090824837
+          },
+          "absent_share": 0.6418798334324807,
+          "f1": {
+            "high": 0.49983417100884625,
+            "low": 0.4344597479464308,
+            "value": 0.465979381443299
+          },
+          "marked_spans": 2407,
+          "precision": {
+            "high": 0.438263692419945,
+            "low": 0.35919321185004965,
+            "value": 0.39730442426018164
+          },
+          "present": 1204,
+          "present_recall": {
+            "high": 0.5951124874118832,
+            "low": 0.5326610682054604,
+            "value": 0.563356875778978
+          },
+          "question_accuracy": {
+            "high": 0.6792705234979179,
+            "low": 0.6015279716426682,
+            "value": 0.6395002974419988
+          },
+          "questions": 3362
+        },
+        "run_id": "2026-12-26T18-48-38Z_contracts_validation_contracts_sft_shared",
         "split_sha256": "a86e46a89e6abfd9768b9bfe2b905b639cb8383ba6b613efdd4e3eebd45f1c58"
       },
       "word_ranker": {
@@ -146,8 +374,8 @@
     }
   },
   "notes": "scores are copied from the results file of each system",
-  "run_id": "2026-12-25T16-59-51Z_contracts_validation",
+  "run_id": "2026-12-27T03-41-48Z_contracts_validation",
   "schema_version": 1,
   "sync_sha": null,
-  "timestamp_utc": "2026-12-25T16:59:51Z"
+  "timestamp_utc": "2026-12-27T03:41:48Z"
 }

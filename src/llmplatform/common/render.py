@@ -666,7 +666,7 @@ def validation_headline(results_root: Path) -> list[str]:
     if others:
         ordered = sorted(others.items(), key=lambda item: -_f1(item[1]))
         scores = ", ".join(f"{name} {num(_f1(entry))}" for name, entry in ordered)
-        lines.append(f"- F1 of other systems on the same contracts: {scores}.")
+        lines.append(f"- F1 of other systems on the same contracts, without a threshold: {scores}.")
     return lines
 
 

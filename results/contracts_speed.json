@@ -1,0 +1,68 @@
+{
+  "config_path": "configs/contracts/cuad.yaml",
+  "config_sha256": "b7c15d5736235b66e06dfd516c1df2f4a1f34d55e25bcdcb0372bf5ba866d1cd",
+  "environment": {
+    "hardware": {
+      "cpu": "x86_64 x86_64",
+      "cuda": null,
+      "driver": "570.86.15",
+      "gpu_count": 1,
+      "gpu_hourly_usd": 5.7,
+      "gpu_memory_gb": 140.4,
+      "gpu_model": "NVIDIA H200",
+      "price_date": "2026-10-07",
+      "price_source": "uvik.net/blog/gpu-price-index",
+      "provider_label": "slurm cluster"
+    },
+    "packages": {
+      "numpy": "2.4.6"
+    },
+    "python": "3.11.18",
+    "runtime": "venv"
+  },
+  "git_sha": "12460d7",
+  "metrics": {
+    "answers_per_second": 74.82427806962014,
+    "gpus": 1,
+    "training": {
+      "contracts_grpo": {
+        "finite": true,
+        "first_loss": 0.06520425677299499,
+        "full_run_steps": 497,
+        "git_sha": "12460d7",
+        "last_loss": 0.010855564475059509,
+        "peak_memory_gib_per_gpu": 61.870479583740234,
+        "projected_hours": 5.254706545487311,
+        "seconds_per_step": 38.062260691658594,
+        "tokens_per_second": 3447.5534982807117
+      },
+      "contracts_sft": {
+        "finite": true,
+        "first_loss": 0.1405585765838623,
+        "full_run_steps": 1906,
+        "git_sha": null,
+        "last_loss": 0.09620701670646667,
+        "peak_memory_gib_per_gpu": 7.234828948974609,
+        "projected_hours": 1.22864309145645,
+        "seconds_per_step": 2.320627035279758,
+        "tokens_per_second": 15704.617521878738
+      },
+      "contracts_sft_shared": {
+        "finite": true,
+        "first_loss": 0.12103501558303834,
+        "full_run_steps": 270,
+        "git_sha": null,
+        "last_loss": 0.059535205364227295,
+        "peak_memory_gib_per_gpu": 8.588085174560547,
+        "projected_hours": 0.2362067571870284,
+        "seconds_per_step": 3.149423429160379,
+        "tokens_per_second": 15008.105789255884
+      }
+    }
+  },
+  "notes": "measured on 50 optimizer steps after 10 warm-up steps; full-run hours are projected",
+  "run_id": "2026-12-26T17-43-55Z_contracts_speed",
+  "schema_version": 1,
+  "sync_sha": null,
+  "timestamp_utc": "2026-12-26T17:43:55Z"
+}

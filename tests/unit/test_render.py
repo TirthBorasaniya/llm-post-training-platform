@@ -384,7 +384,7 @@ def test_headline_names_validation_scores_until_a_release_was_tested(tmp_path: P
     lines = render_block("headline", results).splitlines()
     assert len(lines) == 3 and lines[0].startswith("- **Validation scores, not test scores.**")
     assert "F1 of 0.590, on average over 2 seeds" in lines[0] and "the F1 is 0.520" in lines[1]
-    assert lines[2].endswith("contracts: grpo 0.400, word_ranker 0.200.")
+    assert lines[2].endswith("without a threshold: grpo 0.400, word_ranker 0.200.")
 
 
 def test_headline_is_empty_until_a_release_was_tested(tmp_path: Path) -> None:
