@@ -29,11 +29,18 @@ ml = [
     "mlflow-skinny==3.18.0",
     "peft==0.21.2",
     "safetensors==0.8.0",
+    "sentencepiece==0.2.3",
     "sqlalchemy==2.1.10",
     "tokenizers==0.23.3",
     "torch==2.15.0",
     "transformers==5.22.1",
     "trl==1.17.1",
+]
+# the clause finder in demo/, on a CPU
+demo = [
+    "llama-cpp-python==0.3.38",
+    "pypdf==7.4.2",
+    "streamlit==1.69.0",
 ]
 
 [dependency-groups]
@@ -46,6 +53,15 @@ dev = [
     "ruff==0.17.3",
     "types-pyyaml==6.0.12.20261103",
 ]
+
+# prebuilt CPU packages; the package index has the source only
+[[tool.uv.index]]
+name = "llama-cpp-python-cpu"
+url = "https://abetlen.github.io/llama-cpp-python/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+llama-cpp-python = { index = "llama-cpp-python-cpu" }
 
 [tool.uv.build-backend]
 module-name = "llmplatform"
@@ -78,7 +94,7 @@ markers = [
 [tool.mypy]
 python_version = "3.11"
 mypy_path = ["src", "space"]
-files = ["src", "tests", "space", "scripts"]
+files = ["src", "tests", "space", "demo", "scripts"]
 ignore_missing_imports = true
 check_untyped_defs = true
 warn_unused_ignores = true

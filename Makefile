@@ -19,6 +19,7 @@ SEED ?=
 SPLIT ?=
 RELEASE ?=
 LIMIT ?=
+BUNDLE ?= .cache/contracts-demo
 
 .PHONY: setup lint test check test-launch test-slow test-integration clean \
 	sync pull-results setup-envs env-info compile-envs check-wheels \
@@ -29,6 +30,7 @@ LIMIT ?=
 	contracts-data contracts-baselines contracts-check contracts-train contracts-predict \
 	contracts-checkpoints contracts-gate contracts-handoff contracts-package contracts-load \
 	contracts-test contracts-test-score contracts-large contracts-summary contracts-release-summary \
+	contracts-demo-build contracts-demo contracts-demo-requirements \
 	demo smoke results results-check
 
 # ============= Development =============
@@ -283,3 +285,18 @@ k8s-down:
 
 demo:
 	scripts/demo.sh
+
+# files of the clause finder from a merged model, on a CPU; make contracts-demo-build
+# RUN_NAME=contracts_sft [CHECKPOINT=<folder>]
+contracts-demo-build:
+	uv run --extra ml --extra demo python scripts/contracts_demo.py build --name $(RUN_NAME) \
+		$(if $(CHECKPOINT),--checkpoint $(CHECKPOINT))
+
+# the clause finder on this machine; make contracts-demo [BUNDLE=<folder or URL>]
+contracts-demo:
+	CONTRACTS_DEMO_BUNDLE=$(BUNDLE) uv run --extra demo streamlit run demo/clause_finder.py
+
+# after a change of the demo packages in uv.lock
+contracts-demo-requirements:
+	uv export --frozen --extra demo --no-dev --no-emit-project --no-hashes --no-annotate \
+		--emit-index-url -o demo/requirements.txt

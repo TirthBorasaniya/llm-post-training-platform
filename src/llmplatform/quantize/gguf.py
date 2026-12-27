@@ -93,6 +93,20 @@ def verify_command(
     ]
 
 
+def quantize_with_library(source: str | Path, target: str | Path, quant_type: str) -> Path:
+    """Quantize a float GGUF through ``llama-cpp-python``, which needs no build of llama.cpp."""
+    import ctypes
+
+    import llama_cpp
+
+    params = llama_cpp.llama_model_quantize_default_params()
+    params.ftype = getattr(llama_cpp, f"LLAMA_FTYPE_MOSTLY_{quant_type}")
+    paths = [str(path).encode() for path in (source, target)]
+    if llama_cpp.llama_model_quantize(*paths, ctypes.byref(params)):
+        raise RuntimeError(f"llama.cpp could not quantize {source} to {quant_type}")
+    return Path(target)
+
+
 # ============= Pipeline =============
 
 

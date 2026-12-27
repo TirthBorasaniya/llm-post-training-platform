@@ -1,0 +1,20 @@
+# Clause finder in demo/: a quantized model on the CPU of a free host.
+version: 1
+quant_type: Q4_K_M
+# holds a window of 2,048 tokens, the longest question, and the longest answer
+context_tokens: 3072
+# Streamlit Community Cloud gives an app at most two cores
+threads: 2
+# windows read of one contract; two thirds of the validation contracts have no more
+max_parts: 6
+# clause types in at least this share of the training contracts are asked first
+common_share: 0.33
+# validation contracts, which the model was not trained on: for each of three contract types the one
+# with the most marked clause types among those of at most two windows
+examples:
+  - title: LUCIDINC_04_15_2011-EX-10.9-DISTRIBUTOR AGREEMENT
+    label: Distributor agreement
+  - title: NmfSlfIInc_20200115_10-12GA_EX-10.5_11946987_EX-10.5_Trademark License Agreement
+    label: Trademark license agreement
+  - title: GAINSCOINC_01_21_2010-EX-10.41-SPONSORSHIP AGREEMENT
+    label: Sponsorship agreement
