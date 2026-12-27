@@ -11,17 +11,6 @@ from llmplatform.common.paths import repo_root
 # ============= Models =============
 
 
-class Ports(BaseModel):
-    """Ports of the two servers, the router, and the prefill bootstrap channel."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    prefill: int
-    decode: int
-    router: int
-    bootstrap: int
-
-
 class RouterSection(BaseModel):
     """Router settings."""
 
@@ -59,7 +48,6 @@ class DisaggConfig(ConfigModel):
 
     model: str
     transfer_backend: str
-    ports: Ports
     router: RouterSection
     workload: MixedWorkload
     server: ServerSection

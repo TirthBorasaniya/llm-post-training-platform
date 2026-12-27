@@ -24,6 +24,7 @@ from llmplatform.serve.engines import (
     build_command,
     build_env,
 )
+from llmplatform.serve.ports import free_ports, listener_problem
 
 logger = logging.getLogger(__name__)
 
@@ -41,6 +42,7 @@ TERMINATE_GRACE_SECONDS = 30.0
 PLACEHOLDER_BASE_URL = "{base_url}"
 PLACEHOLDER_OPENAI_URL = "{openai_url}"
 PLACEHOLDER_METRICS_URL = "{metrics_url}"
+PLACEHOLDER_PORT = "{port}"
 
 
 # ============= Readiness =============
@@ -146,11 +148,28 @@ def wait_for_health(
     raise ServerStartError(f"server not healthy after {timeout:.0f} s at {url}: {problem}")
 
 
+def missing_models(client: httpx.Client, url: str, names: list[str]) -> str | None:
+    """Return which of ``names`` the server at ``url`` does not list, or ``None`` for all listed."""
+    try:
+        response = client.get(url)
+        response.raise_for_status()
+        listed = [str(card["id"]) for card in response.json()["data"]]
+    except (httpx.HTTPError, ValueError, KeyError, TypeError) as error:
+        return f"{url} lists no models: {type(error).__name__}: {error}"
+    missing = [name for name in names if name not in listed]
+    return f"the server has {listed} and not {missing}" if missing else None
+
+
 # ============= Process =============
 
 
 class ManagedProcess:
-    """Context manager owning one background process, its log file, and its readiness probe."""
+    """
+    Context manager owning one background process, its log file, and its readiness probe.
+
+    Other people's servers run on the same machine of a cluster. A healthy answer therefore counts
+    only when the process that listens on the port is the one started here.
+    """
 
     def __init__(
         self,
@@ -176,6 +195,11 @@ class ManagedProcess:
         that this process starts to send requests to it.
         """
         exempt_loopback()
+        if port_is_open(self.health_url):
+            raise ServerStartError(
+                f"another server already answers at {self.health_url}; "
+                "without a port of its own, a server gets a free one"
+            )
         self.log_path.parent.mkdir(parents=True, exist_ok=True)
         logger.info("starting process", extra={"command": " ".join(self.command)})
         log_handle = open(self.log_path, "ab")  # noqa: SIM115 - closed in stop()
@@ -197,9 +221,16 @@ class ManagedProcess:
                     port_is_open(self.health_url) or log_says_started(self.log_path, log_start)
                 ),
             )
+            self.check_identity(self.process)
         except ServerStartError:
             self.stop()
             raise
+
+    def check_identity(self, process: subprocess.Popen[bytes]) -> None:
+        """Raise unless the healthy server is the process that was started, or a child of it."""
+        problem = listener_problem(int(urlsplit(self.health_url).port or 0), process.pid)
+        if problem is not None:
+            raise ServerStartError(f"the server that answers is not the one of this job: {problem}")
 
     def stop(self) -> None:
         """Terminate the process group, escalating to SIGKILL after a grace period."""
@@ -239,6 +270,17 @@ class ManagedServer(ManagedProcess):
         )
         self.spec = spec
 
+    def check_identity(self, process: subprocess.Popen[bytes]) -> None:
+        """Raise unless the server is the one that was started and lists all of its models."""
+        super().check_identity(process)
+        names = self.spec.model_names()
+        if not names:
+            return
+        with http_client(timeout=HEALTH_TIMEOUT_SECONDS) as client:
+            problem = missing_models(client, f"{self.spec.openai_url()}/models", names)
+        if problem is not None:
+            raise ServerStartError(problem)
+
 
 # ============= CLI =============
 
@@ -249,6 +291,7 @@ def substitute(arguments: list[str], spec: ServerSpec) -> list[str]:
         PLACEHOLDER_BASE_URL: spec.base_url(),
         PLACEHOLDER_OPENAI_URL: spec.openai_url(),
         PLACEHOLDER_METRICS_URL: spec.metrics_url(),
+        PLACEHOLDER_PORT: str(spec.resolved_port()),
     }
     result = []
     for argument in arguments:
@@ -302,11 +345,11 @@ def build_parser() -> argparse.ArgumentParser:
     """Return the parser for ``python -m llmplatform.serve.launch``."""
     parser = argparse.ArgumentParser(
         description="Run a command against a managed inference server. Put the command after --; "
-        "{base_url}, {openai_url}, and {metrics_url} are replaced with the server addresses."
+        "{base_url}, {openai_url}, {metrics_url}, and {port} are replaced with its addresses."
     )
     parser.add_argument("--engine", choices=["sglang", "vllm", "llamacpp"], required=True)
     parser.add_argument("--model", required=True)
-    parser.add_argument("--port", type=int, default=None)
+    parser.add_argument("--port", type=int, default=None, help="default: any free port")
     parser.add_argument("--served-model-name", default=None)
     parser.add_argument("--quantization", default=None)
     parser.add_argument("--no-prefix-cache", action="store_true")
@@ -342,6 +385,8 @@ def main(argv: list[str] | None = None) -> int:
     command = args.command[1:] if args.command and args.command[0] == "--" else args.command
     if not command:
         raise SystemExit("a command to run after -- is required")
+    if spec.port is None:
+        (spec.port,) = free_ports(1)
     prepare_adapters(spec, Path(args.log).parent / "adapter_kernels")
     with ManagedServer(spec, args.log, args.ready_timeout):
         completed = subprocess.run(substitute(command, spec), check=False)

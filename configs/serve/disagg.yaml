@@ -2,11 +2,6 @@
 version: 1
 model: teacher
 transfer_backend: nixl
-ports:
-  prefill: 30000
-  decode: 30001
-  router: 8000
-  bootstrap: 8998
 router:
   policy: round_robin
 workload:

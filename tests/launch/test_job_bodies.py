@@ -90,6 +90,9 @@ def script_calls(run: JobRun) -> list[list[str]]:
     """Return calls to the repository's Python entry points, including those under accelerate."""
     found = []
     for command in [*run.commands("python"), *run.commands("accelerate")]:
+        if command[:2] == ["-m", "llmplatform.serve.launch"]:
+            # the command it runs is recorded as well, with the port and the addresses filled in
+            continue
         for index, argument in enumerate(command):
             if re.fullmatch(r"scripts/\w+\.py", argument):
                 found.append(command[index:])

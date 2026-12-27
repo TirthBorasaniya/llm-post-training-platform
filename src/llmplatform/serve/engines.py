@@ -9,6 +9,8 @@ from typing import Literal
 DEFAULT_PORTS = {"sglang": 30000, "vllm": 8000, "llamacpp": 8080}
 LLAMACPP_BINARY = "llama-server"
 DEFAULT_HOST = "127.0.0.1"
+# followed by name=path for every adapter
+LORA_FLAG = "--lora-modules"
 Engine = Literal["sglang", "vllm", "llamacpp"]
 
 
@@ -76,6 +78,22 @@ class ServerSpec:
     def metrics_url(self) -> str:
         """Return the Prometheus metrics endpoint."""
         return f"{self.base_url()}/metrics"
+
+    def model_names(self) -> list[str]:
+        """
+        Return the names that requests may use: the model and its adapters.
+
+        llama.cpp takes any name, so there is none to check.
+        """
+        if self.engine == "llamacpp":
+            return []
+        names = [self.served_model_name or self.model_path]
+        if LORA_FLAG in self.extra_args:
+            for argument in self.extra_args[self.extra_args.index(LORA_FLAG) + 1 :]:
+                if argument.startswith("--"):
+                    break
+                names.append(argument.split("=", 1)[0])
+        return names
 
 
 # ============= Builders =============

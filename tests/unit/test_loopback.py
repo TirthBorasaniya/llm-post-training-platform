@@ -33,9 +33,11 @@ import http.server, sys
 
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
+        body = b'{"data": [{"id": "/m"}]}'
         self.send_response(int(sys.argv[1]))
-        self.send_header("Content-Length", "0")
+        self.send_header("Content-Length", str(len(body)))
         self.end_headers()
+        self.wfile.write(body)
 
 print("INFO:     Application startup complete.", flush=True)
 http.server.ThreadingHTTPServer(("127.0.0.1", int(sys.argv[2])), Handler).serve_forever()

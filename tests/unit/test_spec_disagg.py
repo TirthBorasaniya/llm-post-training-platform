@@ -9,9 +9,10 @@ from typing import Any
 import httpx
 import pytest
 
+from llmplatform.disagg import launch as disagg_launch
 from llmplatform.disagg.config import load_disagg
 from llmplatform.disagg.e7 import breaking_rate, build_e7, slo_met
-from llmplatform.disagg.launch import router_command, server_specs
+from llmplatform.disagg.launch import Ports, router_command, server_specs, start_stack
 from llmplatform.disagg.workload import build_mixed_workload, make_prompt
 from llmplatform.serve.engines import build_command, build_env
 from llmplatform.smoke.tiny import build_tiny_model
@@ -23,6 +24,8 @@ from llmplatform.speculative.export_draft import pad_draft, zero_padded_rows
 from llmplatform.speculative.run import AcceptLengthSampler, collect_greedy_texts
 
 pytestmark = pytest.mark.unit
+
+PORTS = Ports(prefill=30000, decode=30001, router=8000, bootstrap=8998)
 
 
 # ============= Equality =============
@@ -170,21 +173,21 @@ def test_e6_speedup_and_equality() -> None:
 
 def test_router_commands_for_both_setups() -> None:
     config = load_disagg()
-    pd = router_command("disaggregated", config, "py")
+    pd = router_command("disaggregated", config, PORTS, "py")
     assert pd[:3] == ["py", "-m", "sglang_router.launch_router"]
     assert "--pd-disaggregation" in pd
     prefill = pd.index("--prefill")
     assert pd[prefill + 1 : prefill + 3] == ["http://127.0.0.1:30000", "8998"]
     assert pd[pd.index("--decode") + 1] == "http://127.0.0.1:30001"
-    colocated = router_command("colocated", config)
+    colocated = router_command("colocated", config, PORTS)
     assert "--pd-disaggregation" not in colocated and "--worker-urls" in colocated
     with pytest.raises(ValueError):
-        router_command("other", config)
+        router_command("other", config, PORTS)
 
 
 def test_server_specs_pin_one_gpu_each() -> None:
     config = load_disagg()
-    prefill, decode = server_specs("disaggregated", config, "/m")
+    prefill, decode = server_specs("disaggregated", config, "/m", PORTS)
     assert build_env(prefill) == {"CUDA_VISIBLE_DEVICES": "0"} and build_env(decode) == {
         "CUDA_VISIBLE_DEVICES": "1"
     }
@@ -192,9 +195,33 @@ def test_server_specs_pin_one_gpu_each() -> None:
     decode_command = build_command(decode)
     assert decode_command[decode_command.index("--disaggregation-mode") + 1] == "decode"
     assert decode_command[decode_command.index("--disaggregation-transfer-backend") + 1] == "nixl"
-    replicas = server_specs("colocated", config, "/m")
+    replicas = server_specs("colocated", config, "/m", PORTS)
     assert all(spec.disaggregation is None for spec in replicas)
     assert [spec.resolved_port() for spec in replicas] == [30000, 30001]
+
+
+def test_every_start_takes_free_ports(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Two starts on one machine, or another user's server, never meet on a port."""
+    from contextlib import ExitStack, nullcontext
+
+    numbers = iter(range(20000, 20008))
+    monkeypatch.setattr(disagg_launch, "free_ports", lambda n: [next(numbers) for _ in range(n)])
+    started: list[tuple[Any, ...]] = []
+
+    def start(*arguments: Any, **_: Any) -> Any:
+        started.append(arguments)
+        return nullcontext()
+
+    for name in ("ManagedServer", "ManagedProcess"):
+        monkeypatch.setattr(disagg_launch, name, start)
+    for first in (20000, 20004):
+        started.clear()
+        with ExitStack() as stack:
+            url = start_stack(stack, "disaggregated", load_disagg(), "/m", tmp_path)
+        prefill, decode, router = (item[0] for item in started)
+        assert [prefill.port, decode.port] == [first, first + 1]
+        assert url == f"http://127.0.0.1:{first + 2}" and started[2][1] == f"{url}/health"
+        assert {f"http://127.0.0.1:{first}", str(first + 3)} <= set(router)
 
 
 def test_mixed_workload_is_seeded_unique_and_mixed() -> None:

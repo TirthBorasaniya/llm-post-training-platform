@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from llmplatform.disagg.config import load_disagg
-from llmplatform.disagg.launch import SETUPS, router_command, server_specs
+from llmplatform.disagg.launch import SETUPS, Ports, router_command, server_specs
 from llmplatform.quantize.config import load_quantize
 from llmplatform.serve.engines import build_command
 from tests.launch.engine_source import declared_flags, used_flags
@@ -30,13 +30,13 @@ def router_flags(path: Path) -> set[str]:
 def test_split_serving_commands_use_declared_flags(
     setup: str, engine_source: Callable[[str], Path]
 ) -> None:
-    config = load_disagg()
+    config, ports = load_disagg(), Ports(20000, 20001, 20002, 20003)
     server = engine_source("sglang") / "srt"
     declared = declared_flags([server / "server_args.py", *(server / "arg_groups").rglob("*.py")])
-    for spec in server_specs(setup, config, "/model"):
+    for spec in server_specs(setup, config, "/model", ports):
         assert used_flags(build_command(spec)) <= declared
     router = router_flags(engine_source("sglang-router") / "router_args.py")
-    assert used_flags(router_command(setup, config)) <= router
+    assert used_flags(router_command(setup, config, ports)) <= router
 
 
 def class_fields(path: Path, name: str) -> set[str]:

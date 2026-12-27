@@ -19,8 +19,6 @@ for model in ${MODELS//,/ }; do
   MODEL_PATH="$(PYTHONPATH="$REPO_DIR/src" "$(bootstrap_python)" -m llmplatform.common.models resolve "$model")"
   for name in "${CONFIGS[@]}"; do
     engine="${name%%_*}"
-    PORT=8000
-    [ "$engine" = "sglang" ] && PORT=30000
     FLAGS=()
     case "$name" in *_cache_off) FLAGS+=(--no-prefix-cache) ;; esac
     [ "$engine" = "vllm" ] && FLAGS+=(--env VLLM_SERVER_DEV_MODE=1)
@@ -28,7 +26,7 @@ for model in ${MODELS//,/ }; do
       --model "$MODEL_PATH" --served-model-name "$model" ${FLAGS[@]+"${FLAGS[@]}"} \
       --log "logs/agent_${name}_${model}.log" -- \
       python scripts/bench.py agent --config-name "$name" --model "$model" \
-      --served-model-name "$model" --port "$PORT"
+      --served-model-name "$model" --port '{port}'
   done
 done
 run_in_env core python scripts/bench.py e8
