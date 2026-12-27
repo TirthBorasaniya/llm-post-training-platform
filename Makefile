@@ -30,7 +30,7 @@ BUNDLE ?= .cache/contracts-demo
 	contracts-data contracts-baselines contracts-check contracts-train contracts-predict \
 	contracts-checkpoints contracts-gate contracts-handoff contracts-abstain contracts-package contracts-load \
 	contracts-test contracts-test-score contracts-large contracts-summary contracts-release-summary \
-	contracts-demo-build contracts-demo contracts-demo-requirements \
+	contracts-demo-build contracts-demo-score contracts-demo contracts-demo-requirements \
 	demo smoke results results-check
 
 # ============= Development =============
@@ -297,6 +297,11 @@ demo:
 contracts-demo-build:
 	uv run --extra ml --extra demo python scripts/contracts_demo.py build --name $(RUN_NAME) \
 		$(if $(CHECKPOINT),--checkpoint $(CHECKPOINT))
+
+# the same in a CPU job, which also scores the 4-bit model on the validation contracts
+# make contracts-demo-score RUN_NAME=contracts_sft
+contracts-demo-score:
+	$(RUN) contracts_demo --gpus 0 -- --run $(RUN_NAME)
 
 # the clause finder on this machine; make contracts-demo [BUNDLE=<folder or URL>]
 contracts-demo:

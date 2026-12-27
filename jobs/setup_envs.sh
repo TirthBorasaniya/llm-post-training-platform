@@ -7,7 +7,7 @@
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 
-REQUIRED_ENVS=(core train distill eval quantize serve-sglang serve-vllm)
+REQUIRED_ENVS=(core train distill eval quantize demo serve-sglang serve-vllm)
 OPTIONAL_ENVS=(distill-vllm eval-vllm grpo)
 PYTHON_VERSION="3.11"
 USE_FALLBACK=0

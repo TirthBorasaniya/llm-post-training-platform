@@ -39,7 +39,7 @@ def test_setup_stops_before_installing_on_an_old_driver(job_runs: dict[str, JobR
     run = job_runs["setup-old-driver"]
     assert run.status != 0 and run.commands("uv") == []
     assert "driver 570.86.15 is too old" in run.output and "nothing was installed" in run.output
-    assert "setup_envs -- core train serve-vllm grpo" in run.output
+    assert "setup_envs -- core train demo serve-vllm grpo" in run.output
     installs = [argv for argv in job_runs["setup-envs"].commands("uv") if argv[0] == "pip"]
     assert [argv[-1].rsplit("/", 1)[-1] for argv in installs] == [
         f"{name}.txt" for name in ("core", "train", "grpo", "serve-vllm")

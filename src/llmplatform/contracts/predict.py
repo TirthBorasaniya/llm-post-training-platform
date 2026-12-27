@@ -12,6 +12,7 @@ from typing import Any
 from llmplatform.common.io import read_appended
 from llmplatform.common.server_client import Poster, RetryingClient
 from llmplatform.contracts.answers import locate, parse_answer, window_prompt
+from llmplatform.contracts.finder import ClauseModel
 from llmplatform.contracts.source import Contract, Span
 from llmplatform.contracts.windows import Window, merge_spans
 
@@ -145,6 +146,31 @@ def server_answerer(
     def answer(prompts: Sequence[str]) -> list[dict[str, Any]]:
         with ThreadPoolExecutor(max_workers=concurrency) as pool:
             return list(pool.map(one, prompts))
+
+    return answer
+
+
+def copies_answerer(models: Sequence[ClauseModel], group: int) -> Answerer:
+    """
+    Return an answerer that divides the questions among copies of a model on a CPU.
+
+    A copy gets ``group`` questions in a row, those about one window, and reads the window once.
+    llama.cpp computes outside the interpreter, so copies in threads work at the same time.
+    """
+    free = list(models)
+
+    def ask(prompts: Sequence[str]) -> list[dict[str, Any]]:
+        model = free.pop()
+        try:
+            with model.lock:
+                return [{"answer": model.answer(prompt)} for prompt in prompts]
+        finally:
+            free.append(model)
+
+    def answer(prompts: Sequence[str]) -> list[dict[str, Any]]:
+        groups = [prompts[start : start + group] for start in range(0, len(prompts), group)]
+        with ThreadPoolExecutor(len(models)) as pool:
+            return [row for rows in pool.map(ask, groups) for row in rows]
 
     return answer
 

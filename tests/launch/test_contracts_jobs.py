@@ -15,6 +15,8 @@ from tests.launch.conftest import SHARED_WINDOWS, JobRun
 
 pytestmark = pytest.mark.unit
 
+DEMO = "scripts/contracts_demo.py"
+
 
 def fits(run: JobRun) -> list[tuple[str, list[str]]]:
     """Return the environment and arguments of every training call."""
@@ -236,3 +238,20 @@ def test_grpo_environment_has_a_vllm_that_the_pinned_trainer_supports(root: Path
     pinned = re.search(r"^vllm==(\S+)$", (root / "envs/grpo.txt").read_text(), flags=re.MULTILINE)
     assert limits is not None and pinned is not None
     assert Version(limits.group(1)) <= Version(pinned.group(1)) < Version(limits.group(2))
+
+
+def test_the_demo_job_scores_the_files_it_built(job_runs: dict[str, JobRun]) -> None:
+    def scripts(name: str) -> list[list[str]]:
+        run = job_runs[name]
+        assert {call["env"] for call in run.calls if call["argv"][:1] == [DEMO]} == {"demo"}
+        return [argv[1:] for argv in run.commands("python") if argv[0] == DEMO]
+
+    build, score = scripts("contracts-demo")
+    assert (build[0], score[0]) == ("build", "score")
+    assert build[build.index("--output") + 1] == score[score.index("--bundle") + 1]
+    assert int(score[score.index("--cpus") + 1]) >= 1
+    (submitted,) = job_runs["contracts-demo"].commands("sbatch")
+    assert "--cpus-per-task=32" in submitted
+    assert not [option for option in submitted if option.startswith("--gres")]
+    # files of an earlier job are not built a second time
+    assert [argv[0] for argv in scripts("contracts-demo-again")] == ["score"]

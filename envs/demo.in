@@ -1,0 +1,14 @@
+# the 4-bit model of the clause finder: conversion, quantization, and answers, on a CPU
+# PyTorch from PyPI would bring CUDA libraries, and PyPI has llama-cpp-python as source only
+--find-links https://download.pytorch.org/whl/cpu/torch/
+--find-links https://abetlen.github.io/llama-cpp-python/whl/cpu/llama-cpp-python/
+httpx==0.28.1
+huggingface-hub==2.4.0
+llama-cpp-python==0.3.38
+numpy==2.4.6
+pydantic==2.14.2
+pydantic-settings==2.16.2
+pyyaml==6.0.3
+sentencepiece==0.2.3
+torch==2.15.0+cpu
+transformers==5.22.1

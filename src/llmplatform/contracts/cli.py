@@ -28,7 +28,7 @@ logger = logging.getLogger(__name__)
 
 # ============= Constants =============
 
-PACKAGES = ["numpy", "torch", "transformers", "trl", "peft", "vllm"]
+PACKAGES = ["numpy", "torch", "transformers", "trl", "peft", "vllm", "llama-cpp-python"]
 DATA_SUBDIR = "contracts"
 RESULTS_SUBDIR = "contracts"
 EVALUATED_SPLITS = ("validation", "test")
@@ -339,6 +339,9 @@ def cmd_score(args: argparse.Namespace) -> int:
     rows = read_jsonl(path)
     predictions, quality = collect(contracts, rows)
     extra = {"answers": quality, "predictions_sha256": sha256_file(path)}
+    source = path.with_suffix(".source.json")
+    if source.is_file():  # checksum of the file that gave the answers
+        extra |= read_json(source)
     large = load_large_model_config()
     if args.name == large.name:
         calls = read_jsonl(ledger_path(_roots()[1]))

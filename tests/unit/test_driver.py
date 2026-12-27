@@ -24,7 +24,8 @@ def test_every_environment_with_pytorch_names_its_cuda_version(root: Path) -> No
     for path in sorted((root / "envs").glob("*.txt")):
         text = path.read_text()
         if "\ntorch==" in f"\n{text}":
-            assert cuda_version(text) is not None, path.name
+            # a build for the CPU runs without a driver, and must not bring CUDA libraries along
+            assert (cuda_version(text) is None) == ("+cpu\n" in text), path.name
 
 
 def test_the_oldest_drivers_are_those_of_nvidia() -> None:
@@ -39,12 +40,12 @@ def test_the_pins_of_the_contract_jobs_run_on_driver_570(root: Path) -> None:
 
 
 def test_environments_that_need_a_newer_driver_are_named(root: Path) -> None:
-    report = check_driver(root / "envs", ["core", "distill", "train"], "570.86.15")
-    assert report.fits == ["core", "train"] and list(report.too_new) == ["distill"]
+    report = check_driver(root / "envs", ["core", "distill", "train", "demo"], "570.86.15")
+    assert report.fits == ["core", "train", "demo"] and list(report.too_new) == ["distill"]
     text = report.message("570.86.15")
     for part in ("570.86.15", "distill needs CUDA 13", "driver 580"):
         assert part in text
-    assert "setup_envs -- core train" in text
+    assert "setup_envs -- core train demo" in text
     assert check_driver(root / "envs", ["distill"], "580.65.06").too_new == {}
 
 

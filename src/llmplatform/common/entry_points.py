@@ -97,6 +97,16 @@ ENTRY_POINTS = {
         "llmcompressor.modifiers.quantization:QuantizationModifier",
         "llmcompressor.modifiers.transform.awq:AWQModifier",
     ),
+    "demo": (
+        "llmplatform.contracts.demo_cli",
+        "llama_cpp",
+        "llama_cpp.llama_chat_format:Jinja2ChatFormatter",
+        # for the converter of llama.cpp
+        "sentencepiece",
+        "torch",
+        "transformers:AutoConfig",
+        "transformers:AutoTokenizer",
+    ),
     "serve-sglang": (
         "sglang.launch_server",
         "sglang.srt.entrypoints.http_server",

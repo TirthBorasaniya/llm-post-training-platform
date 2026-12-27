@@ -22,6 +22,7 @@ COPIED = ["src", "configs", "jobs", "scripts", "slurm", "local", "envs", "eval",
 ENVIRONMENTS = [
     "core",
     "train",
+    "demo",
     "distill",
     "distill-vllm",
     "eval",
@@ -49,6 +50,7 @@ class JobCase:
     failing: str = ""  # a recorded command containing this text exits with an error
     partition: str | None = "gpu"
     finished: tuple[str, ...] = ()  # training parts that an earlier check job completed
+    files: tuple[str, ...] = ()  # what an earlier job wrote, under the storage root
 
 
 @dataclass
@@ -141,6 +143,14 @@ JOB_CASES = [
     JobCase("contracts-checkpoints", "contracts_checkpoints", 1, ("--run", "contracts_sft")),
     JobCase("contracts-load", "contracts_load", 1, ("--release", "v1", "--next", "v2")),
     JobCase("contracts-test", "contracts_test", 1, ("--release", "v2"), backend="slurm"),
+    JobCase("contracts-demo", "contracts_demo", 0, ("--run", "contracts_sft"), backend="slurm"),
+    JobCase(
+        "contracts-demo-again",
+        "contracts_demo",
+        0,
+        ("--run", "contracts_sft"),
+        files=("contracts-demo/contracts_sft/bundle.json",),
+    ),
 ]
 FAILURE_CASES = [
     # without names it installs everything, and some environments need a newer driver
@@ -187,6 +197,7 @@ def build_machine(root: Path, base: Path) -> None:
         write_script(folder / "accelerate", f'{shim} accelerate {name} "$@"')
         (folder / "activate").write_text(f'export PATH="{folder}:$PATH"\n')
     write_script(platform / "llama.cpp/build/bin/llama", "exit 0")
+    (platform / "llama.cpp/convert_hf_to_gguf.py").touch()
 
     # engine clients are found as a command (vllm) or as modules of the running interpreter
     modules = base / "modules"
@@ -269,6 +280,9 @@ def run_case(base: Path, case: JobCase) -> JobRun:
     (platform / "data/contracts").mkdir(parents=True)
     (platform / "data/contracts/manifest.json").write_text("{}")
     write_trained_run(platform)
+    for file in case.files:
+        (platform / file).parent.mkdir(parents=True, exist_ok=True)
+        (platform / file).touch()
     for name in case.finished:
         (platform / "checkpoints/check" / name / "merged").mkdir(parents=True)
         (platform / "checkpoints/check" / name / "DONE").touch()

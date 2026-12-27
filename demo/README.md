@@ -2,7 +2,7 @@
 
 A page that reads a contract, marks the clauses it finds in the text, and lists the other clause types as not found. The small model of this repository answers on the CPU of the host, quantized to 4 bits.
 
-It is not legal advice. The model misses clauses and marks wrong passages, and "not found" does not mean that a contract has no such clause. The scores in this repository belong to the model before quantization; the 4-bit model has not been scored.
+It is not legal advice. The model misses clauses and marks wrong passages, and "not found" does not mean that a contract has no such clause. The scores in this repository belong to the model before quantization. The 4-bit model gets a score of its own on the validation contracts, and until that is in the main README, it is not known what quantization costs.
 
 ## Build the files
 
@@ -22,6 +22,15 @@ The command converts the model to GGUF, quantizes it, answers every question abo
 The converter belongs to the llama.cpp release named in `configs/quantize.yaml`. If it is missing, the command ends with the `git clone` that fetches it. While it works, the folder also holds the model in 16 bits, which is about three times as large.
 
 Build the files again after a change of the prompt or the windows. Saved answers then no longer match, and the page would ask the model about its examples.
+
+On a cluster, one CPU job builds the files and scores the 4-bit model on all validation contracts:
+
+```bash
+scripts/run_job.sh setup_envs -- demo
+make contracts-demo-score RUN_NAME=contracts_sft
+```
+
+The files are then in `contracts-demo/<run>` of the storage root. The score uses the library, the windows, and the prompts of the page, and reads every contract to the end. Several copies of the model share the cores. A stopped job continues with the same command. The processor needs AVX2.
 
 ## Run it
 

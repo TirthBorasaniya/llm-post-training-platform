@@ -17,6 +17,7 @@ CHECKED = {
     "datasets",
     "deepspeed",
     "gguf",
+    "llama_cpp",
     "llmcompressor",
     "mlflow",
     "peft",

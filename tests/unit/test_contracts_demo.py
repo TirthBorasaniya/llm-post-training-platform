@@ -1,5 +1,6 @@
 """Tests for the clause finder: search, page, uploads, and the files it runs on."""
 
+import json
 import re
 import threading
 import tomllib
@@ -13,7 +14,7 @@ import pytest
 
 from llmplatform.common.hashing import sha256_bytes
 from llmplatform.contracts import bundle as bundle_module
-from llmplatform.contracts import demo_cli
+from llmplatform.contracts import cli, demo_cli
 from llmplatform.contracts.answers import format_answer, window_prompt
 from llmplatform.contracts.bundle import (
     BUNDLE_FILE,
@@ -31,6 +32,7 @@ from llmplatform.contracts.bundle import (
 from llmplatform.contracts.config import WindowSection, load_contracts_config
 from llmplatform.contracts.finder import Finding, Progress, find_clauses, prompt_key
 from llmplatform.contracts.page import clause_list, marked_text
+from llmplatform.contracts.predict import copies_answerer
 from llmplatform.contracts.source import Contract, Corpus, Span
 from llmplatform.contracts.split import Split, SplitName, SplitRow, read_split
 from llmplatform.contracts.uploads import MAX_UPLOAD_MEGABYTES, clean_text, read_upload
@@ -423,6 +425,66 @@ def test_the_build_command_writes_a_complete_bundle(
     assert built.answers == {prompt_key(prompt): '["one two"]' for prompt in model.prompts[:1]} | {
         prompt_key(prompt): "[]" for prompt in model.prompts[1:]
     }
+
+
+def test_copies_of_a_model_share_the_questions_by_window() -> None:
+    together = threading.Barrier(2, timeout=30)
+
+    def reply(window: str, clause: str) -> str:
+        if clause == "Law":
+            together.wait()  # until the other copy is in another window
+        return format_answer([f"{window} {clause}"])
+
+    models = [ScriptedModel(reply) for _ in range(2)]
+    prompts = [
+        window_prompt(window, clause, question)
+        for window in ("one", "two", "three", "four")
+        for clause, question in QUESTIONS.items()
+    ]
+    answers = copies_answerer(models, len(QUESTIONS))(prompts)
+    assert [row["answer"] for row in answers] == [
+        format_answer([f"{window} {clause}"])
+        for window in ("one", "two", "three", "four")
+        for clause in QUESTIONS
+    ]
+    for model in models:
+        # both questions about a window go to one copy, one after the other
+        pairs = zip(model.prompts[::2], model.prompts[1::2], strict=True)
+        assert all(prompts.index(b) == prompts.index(a) + 1 for a, b in pairs)
+        assert not model.lock.locked()
+
+
+def test_the_quantized_model_is_scored_and_a_stopped_run_continues(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bundle: tuple[Bundle, Path]
+) -> None:
+    corpus, split = small_corpus()
+    model = ScriptedModel(quoting(Law="one two"))
+    load = load_contracts_config(), corpus, split
+    for module in (cli, demo_cli):
+        monkeypatch.setattr(module, "_load", lambda: load)
+        monkeypatch.setattr(module, "_roots", lambda: (tmp_path, tmp_path))
+    monkeypatch.setattr(cli, "results_dir", lambda root: tmp_path / "results")
+    monkeypatch.setattr(demo_cli, "GgufModel", lambda *_: model)
+    described, folder = bundle
+    command = ["score", "--bundle", str(folder), "--cpus", "4"]
+    assert demo_cli.main(command) == 0
+    name = "m_q4_k_m"
+    result = tmp_path / f"results/contracts/validation/{name}.json"
+    metrics = json.loads(result.read_text())["metrics"]
+    # the one validation contract has neither clause, and the model quotes one
+    assert metrics["model_sha256"] == described.sha256
+    assert metrics["overall"]["absent_accuracy"]["value"] == 0.5
+    answers = cli.predictions_path(tmp_path, name, "validation")
+    whole, asked = answers.read_bytes(), len(model.prompts)
+    assert whole.count(b"\n") == asked == 2
+    answers.write_bytes(whole[: whole.index(b"\n") + 10])
+    assert demo_cli.main(command) == 0
+    assert answers.read_bytes() == whole and len(model.prompts) == asked + 1
+    # another build under the same name does not take over these answers
+    (folder / described.file).write_bytes(b"other weights")
+    write_bundle(folder, described.model_copy(update={"sha256": sha256_bytes(b"other weights")}))
+    with pytest.raises(SystemExit, match="another model file"):
+        demo_cli.main(command)
 
 
 def test_a_missing_converter_is_named_with_the_command_that_fetches_it(tmp_path: Path) -> None:

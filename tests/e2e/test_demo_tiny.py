@@ -13,6 +13,7 @@ import numpy as np
 import pytest
 
 from llmplatform.common.hashing import sha256_file
+from llmplatform.common.io import read_jsonl
 from llmplatform.contracts import bundle as bundle_module
 from llmplatform.contracts.answers import format_answer, window_prompt
 from llmplatform.contracts.bundle import (
@@ -25,8 +26,9 @@ from llmplatform.contracts.bundle import (
 )
 from llmplatform.contracts.finder import GgufModel, find_clauses
 from llmplatform.contracts.page import clause_list, marked_text
-from llmplatform.contracts.predict import chat_texts
+from llmplatform.contracts.predict import chat_texts, collect, copies_answerer, run_predictions
 from llmplatform.contracts.source import Contract
+from llmplatform.contracts.windows import cut_contract
 from llmplatform.quantize.gguf import CONVERT_SCRIPT
 from llmplatform.smoke.contracts import (
     CLAUSES,
@@ -178,6 +180,27 @@ def test_the_converted_model_computes_the_same_probabilities(
             found = torch.tensor(logits).log_softmax(-1).numpy()
             likely = expected > np.log(1e-3)
             np.testing.assert_allclose(found[likely], expected[likely], atol=0.01)
+
+
+def test_the_scored_passages_are_those_that_the_page_finds(
+    bundle: Path, data: SmallData, tmp_path: Path
+) -> None:
+    """The score is about copies that share the work, and the page has one model."""
+    saved, path = open_bundle(str(bundle), bundle)
+    models = [GgufModel(path, CONTEXT_TOKENS, ANSWER_TOKENS, threads=1) for _ in range(3)]
+    windows = {
+        contract.title: cut_contract(contract, models[0].offsets(contract.text), saved.windows)
+        for contract in data.validation
+    }
+    answerer, output = copies_answerer(models, len(QUESTIONS)), tmp_path / "answers.jsonl"
+    count = run_predictions(data.validation, windows, QUESTIONS, answerer, output, batch_size=12)
+    assert count == len(QUESTIONS) * sum(map(len, windows.values()))
+    scored, _ = collect(data.validation, read_jsonl(output))
+    for contract in data.validation:
+        *_, last = find_clauses(contract.text, QUESTIONS, models[0], saved.windows, MAX_PARTS)
+        shown = {clause: list(finding.spans) for clause, finding in last.findings.items()}
+        assert shown == {clause: scored[contract.title, clause] for clause in QUESTIONS}
+    assert any(scored.values())
 
 
 # ============= Page =============

@@ -167,6 +167,7 @@ These are validation scores, not test scores. Every choice before a release is m
 | `base_1_5b` | the small model before training |
 | `contracts_sft`, `contracts_sft_shared` | the small model after SFT, with one question per example and with shared windows |
 | `contracts_grpo` | the small model after GRPO |
+| `contracts_sft_q4_k_m` | `contracts_sft` with 4-bit weights on a CPU, as the clause finder runs it |
 | `gpt_oss_120b` | the large model, with a whole contract and all questions in one request |
 
 A name that ends in `_s43` or `_s44` is the same run with another seed.
