@@ -21,14 +21,14 @@ done
 case "$STAGE" in
   contracts_sft) ENV_NAME="train" ;;
   # vLLM generation when its environment exists, else Transformers generation
-  contracts_grpo) ENV_NAME="$(pick_env grpo train)" ;;
-  *) die "usage: jobs/contracts_train.sh --stage contracts_sft|contracts_grpo [--run NAME]" ;;
+  contracts_grpo | contracts_grpo_real) ENV_NAME="$(pick_env grpo train)" ;;
+  *) die "usage: jobs/contracts_train.sh --stage contracts_sft|contracts_grpo|contracts_grpo_real [--run NAME]" ;;
 esac
 ARGS=(--config "configs/train/$STAGE.yaml" --output-dir "$CKPT_ROOT/${RUN:-$STAGE}" "$@")
 
 log_hardware
 log "training environment: $ENV_NAME"
-if [ "$STAGE" = contracts_grpo ]; then
+if [ "$STAGE" != contracts_sft ]; then
   # the configured micro-batch works on every GPU, only slower, so training goes on without a trial
   run_in_env "$ENV_NAME" python scripts/train.py micro-batch "${ARGS[@]}" ||
     log "the micro-batch trial failed; training with the configured micro-batch"

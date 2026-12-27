@@ -213,13 +213,19 @@ def draw_mix(cases: Sequence[Case], present: int, absent: int, seed: int) -> lis
 def build_rows(
     train: Sequence[Case], validation: Sequence[Case], builder: RowBuilder
 ) -> dict[str, list[dict[str, Any]]]:
-    """Return the rows of every training file, keyed by file name."""
+    """
+    Return the rows of every training file, keyed by file name.
+
+    The files with ``real`` in their name take windows without a clause as they occur, instead of
+    balancing them per clause.
+    """
     settings = builder.settings
     sft = balance_cases(
         train, settings.absent_per_present, settings.hard_absent_share, settings.seed
     )
     even = balance_cases(train, 1.0, settings.hard_absent_share, settings.seed + 1)
     present = round(settings.grpo_prompts * settings.grpo_present_share)
+    fewer = round(settings.grpo_prompts * settings.grpo_real_present_share)
     return {
         "contracts_sft.jsonl": builder.single(sft),
         "contracts_sft_shared.jsonl": builder.shared(sft),
@@ -228,5 +234,13 @@ def build_rows(
         ),
         "contracts_probe.jsonl": builder.reward_rows(
             draw_mix(validation, settings.probe_present, settings.probe_absent, settings.seed + 3)
+        ),
+        "contracts_grpo_real.jsonl": builder.reward_rows(
+            draw_mix(train, fewer, settings.grpo_prompts - fewer, settings.seed + 4)
+        ),
+        "contracts_probe_real.jsonl": builder.reward_rows(
+            draw_mix(
+                validation, settings.probe_present, settings.probe_real_absent, settings.seed + 5
+            )
         ),
     }

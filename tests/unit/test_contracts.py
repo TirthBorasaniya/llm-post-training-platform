@@ -392,6 +392,9 @@ def test_rows_hold_exact_quotes_and_both_formats_ask_the_same_questions() -> Non
             assert row["window"][start:end].startswith("law of state")
     present = sum(bool(row["marked"]) for row in rows["contracts_grpo.jsonl"])
     assert present == 4 and len(rows["contracts_grpo.jsonl"]) == 8
+    # the prompts at the real mix: a fifth of eight, and windows without a clause as they occur
+    fewer = sum(bool(row["marked"]) for row in rows["contracts_grpo_real.jsonl"])
+    assert fewer == 2 and len(rows["contracts_grpo_real.jsonl"]) == 8
 
 
 def test_examples_over_the_limit_are_dropped_not_cut() -> None:
@@ -659,6 +662,8 @@ GUARD = SimpleNamespace(
     enforce=True,
     compare_windows=0,
     batch_size=4,
+    real_present_share=None,
+    max_f1_drop=None,
 )
 
 
@@ -758,6 +763,88 @@ def test_a_speed_run_records_what_the_guard_would_do(tmp_path: Path) -> None:
     probe(healthy, [0.40, 0.42], enforce=False)
     report = guard_report(healthy, GUARD)
     assert report["can_learn"] and report["stopped_at_step"] is None and report["reason"] is None
+
+
+def test_the_f1_at_the_real_mix_is_that_of_counted_windows() -> None:
+    from llmplatform.contracts.guard import f1_at_share
+
+    # 100 windows with the clause: 70 found, 20 "none", 1 malformed, 2 invented, 7 elsewhere;
+    # 1,000 without it: 980 answered "none"
+    row = {
+        "present_recall": 0.70,
+        "present_answered_none": 0.20,
+        "present_malformed": 0.01,
+        "present_not_in_text": 0.02,
+        "absent_accuracy": 0.98,
+    }
+    assert f1_at_share(row, 100 / 1100) == pytest.approx(2 * 70 / (2 * 70 + 30 + 7 + 20))
+    assert f1_at_share({**row, "present_recall": 0.0}, 0.06) == 0.0
+
+
+def test_the_guard_at_the_real_mix_allows_caution_and_stops_more_quoting(root: Path) -> None:
+    from llmplatform.contracts.guard import drawback, stop_step
+    from llmplatform.train.config import load_train_config
+
+    config = load_train_config(root / "configs/train/contracts_grpo_real.yaml")
+    assert config.grpo is not None
+    rest = {"present_malformed": 0.0, "present_not_in_text": 0.0}
+    start = {
+        "present_recall": 0.71,
+        "present_answered_none": 0.20,
+        "absent_accuracy": 0.985,
+        **rest,
+    }
+    # finds less and quotes much less without reason, which counts in 94 percent of the windows
+    careful = {
+        "present_recall": 0.64,
+        "present_answered_none": 0.30,
+        "absent_accuracy": 0.995,
+        **rest,
+    }
+    # what the first run did: finds more, and its false quotes more than double
+    eager = {
+        "present_recall": 0.75,
+        "present_answered_none": 0.15,
+        "absent_accuracy": 0.965,
+        **rest,
+    }
+    assert drawback(careful, start, config.grpo.probe) is None
+    assert drawback(eager, start, config.grpo.probe) == "the F1 at the real mix fell"
+    # the guard of the first run judged both the other way round
+    assert drawback(careful, start, GUARD) == "present recall fell"
+    assert drawback(eager, start, GUARD) is None
+    history = [
+        {"step": 50 * i, **row} for i, row in enumerate((start, eager, careful, eager, eager))
+    ]
+    assert stop_step(history, config.grpo.probe) == 200
+
+
+def test_the_second_grpo_run_changes_only_the_mix_and_what_depends_on_it(root: Path) -> None:
+    from llmplatform.train.config import load_train_config
+
+    first, second = (
+        load_train_config(root / f"configs/train/{name}.yaml").model_dump()
+        for name in ("contracts_grpo", "contracts_grpo_real")
+    )
+
+    def leaves(value: Any, path: str = "") -> dict[str, Any]:
+        if not isinstance(value, dict):
+            return {path: value}
+        return {
+            k: v for name, item in value.items() for k, v in leaves(item, f"{path}.{name}").items()
+        }
+
+    before, after = leaves(first), leaves(second)
+    assert {name for name in before if before[name] != after[name]} == {
+        ".data.file",
+        ".output.subdir",
+        ".grpo.present_weight",
+        ".grpo.probe.file",
+        ".grpo.probe.max_recall_drop",
+        ".grpo.probe.max_none_rise",
+        ".grpo.probe.real_present_share",
+        ".grpo.probe.max_f1_drop",
+    }
 
 
 def test_noise_rarely_ends_a_run() -> None:

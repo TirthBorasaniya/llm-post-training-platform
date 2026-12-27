@@ -105,6 +105,9 @@ class ProbeSection(_Section):
     max_recall_drop: float
     patience: int
     max_none_rise: float
+    # share of windows that hold the clause in reality, and how far the F1 at this share may fall
+    real_present_share: float | None = None
+    max_f1_drop: float | None = None
     # off only for runs that measure speed: the checks are recorded and nothing is stopped
     enforce: bool
     # with vLLM, windows that the training model answers too at the last check, for comparison

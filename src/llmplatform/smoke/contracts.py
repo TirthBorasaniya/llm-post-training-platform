@@ -138,6 +138,7 @@ def small_config() -> ContractsConfig:
                     "grpo_prompts": 48,
                     "probe_present": 10,
                     "probe_absent": 10,
+                    "probe_real_absent": 10,
                     "questions_per_window": 2,
                 }
             ),

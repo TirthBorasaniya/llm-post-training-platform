@@ -14,6 +14,7 @@ from llmplatform.contracts.guard import (
     PROBE_FILENAME,
     can_learn,
     drawback,
+    f1_at_share,
     probe_metrics,
     read_history,
     stop_step,
@@ -163,6 +164,8 @@ class ProbeCallback(TrainerCallback):
         started = time.perf_counter()
         answers = self._engine() if self._engine else self._generate(model, self.prompts)
         row: dict[str, Any] = {"step": step, **probe_metrics(self.rows, answers)}
+        if self.settings.real_present_share is not None:
+            row["f1_at_real_mix"] = f1_at_share(row, self.settings.real_present_share)
         row["seconds"] = time.perf_counter() - started
         row["generator"] = "vllm" if self._engine else "transformers"
         if self._engine and o_last and self.settings.compare_windows:

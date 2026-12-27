@@ -1,0 +1,72 @@
+# Second GRPO run from the merged SFT model. The first one learned to quote too much, because half
+# of its prompts hold the clause and 6 percent of real windows do (D-052). Prompts, reward, and
+# guard of this one follow the real mix; everything else is as in contracts_grpo.yaml.
+version: 1
+stage: grpo
+seed: 42
+
+model:
+  init: contracts_sft
+data:
+  file: contracts/contracts_grpo_real.jsonl
+lora:
+  r: 32
+  alpha: 64
+  dropout: 0.0
+  target_modules: all-linear
+quantization:
+  enabled: false
+optim:
+  learning_rate: 1.0e-5
+  lr_scheduler_type: constant_with_warmup
+  warmup_ratio: 0.05
+  num_train_epochs: 1
+  max_steps: -1
+  # batch sizes count completions: 8 prompts with 8 completions each per optimizer step. Two at a
+  # time fit next to the generation engine on a 16 GB GPU; the job raises this to what the GPU has
+  # room for, with fewer accumulation steps and the same update
+  per_device_train_batch_size: 2
+  gradient_accumulation_steps: 32
+  weight_decay: 0.0
+  max_grad_norm: 1.0
+  gradient_checkpointing: true
+lengths:
+  max_length: 3072
+objective:
+  beta: 0.0
+  simpo_gamma: 0.0
+checkpointing:
+  save_steps: 50
+  save_total_limit: 4
+  logging_steps: 5
+tracking:
+  enabled: true
+  experiment: llmplatform-contracts
+output:
+  subdir: contracts_grpo_real
+grpo:
+  num_generations: 8
+  max_completion_length: 512
+  temperature: 1.0
+  # with a fifth of the prompts present and an overlap of about 0.7, quoting pays once the model is
+  # 27 percent sure at the real mix; the first run paid from 6 percent on
+  present_weight: 1.0
+  use_vllm: auto
+  vllm_gpu_memory_utilization: 0.35
+  probe:
+    file: contracts_probe_real.jsonl
+    every_steps: 50
+    # with 8 samples per prompt, this recall gives at least one found clause in up to 83 percent
+    # of the present prompts; at 2 percent it would be 15, and the rest teach nothing but "none"
+    min_start_recall: 0.20
+    # this run is meant to quote less, so recall may fall; these two limits only stop a collapse
+    max_recall_drop: 0.15
+    patience: 2
+    max_none_rise: 0.20
+    # what may not get worse is the F1 over windows when 6 percent of them hold the clause
+    real_present_share: 0.06
+    max_f1_drop: 0.03
+    enforce: true
+    compare_windows: 0
+    # used without vLLM only
+    batch_size: 32

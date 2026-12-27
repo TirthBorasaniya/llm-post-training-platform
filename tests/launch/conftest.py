@@ -122,6 +122,7 @@ JOB_CASES = [
         backend="slurm",
     ),
     JobCase("contracts-grpo", "contracts_train", 1, ("--stage", "contracts_grpo")),
+    JobCase("contracts-grpo-real", "contracts_train", 1, ("--stage", "contracts_grpo_real")),
     JobCase(
         "contracts-grpo-no-trial",
         "contracts_train",

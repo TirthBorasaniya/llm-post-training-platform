@@ -37,11 +37,16 @@ training:
   max_example_tokens: { single: 3072, shared: 4096 }
   grpo_prompts: 4000
   grpo_present_share: 0.5
+  # prompts for a second GRPO run: with its present weight of 1, a quote earns more than none once
+  # the model is 27 percent sure at the real mix, about half of the F1 it can reach (D-052)
+  grpo_real_present_share: 0.2
   max_answer_tokens: 512
   # fixed validation windows watched during GRPO; with 600 present windows an unchanged model
   # falls 3 points twice in a row in under 1% of runs, with 150 in about a fifth
   probe_present: 600
   probe_absent: 200
+  # for the second run: false quotes are rare per window, so more windows are needed to see them
+  probe_real_absent: 2000
 scoring:
   # shared text over combined text at which a quote counts as found
   min_overlap: 0.5

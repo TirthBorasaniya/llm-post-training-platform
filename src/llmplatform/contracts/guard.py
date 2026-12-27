@@ -53,6 +53,20 @@ def probe_metrics(rows: Sequence[dict[str, Any]], answers: Sequence[str]) -> dic
     }
 
 
+def f1_at_share(row: Mapping[str, Any], present_share: float) -> float:
+    """
+    Return the F1 over windows of which ``present_share`` hold the clause.
+
+    The probe holds far more of them than reality. A present window with another passage quoted
+    counts as missed and as a false quote.
+    """
+    found = present_share * row["present_recall"]
+    unquoted = sum(row[f"present_{kind}"] for kind in ("answered_none", "malformed", "not_in_text"))
+    elsewhere = present_share * max(0.0, 1.0 - row["present_recall"] - unquoted)
+    false = (1.0 - present_share) * (1.0 - row["absent_accuracy"]) + elsewhere
+    return float(2 * found / (found + present_share + false)) if found else 0.0
+
+
 # ============= Rules =============
 
 
@@ -72,6 +86,10 @@ def drawback(row: Mapping[str, Any], start: Mapping[str, Any], settings: Any) ->
         return "present recall fell"
     if row["present_answered_none"] > start["present_answered_none"] + settings.max_none_rise:
         return 'more present windows are answered "none"'
+    if settings.real_present_share is not None and settings.max_f1_drop is not None:
+        first, now = (f1_at_share(item, settings.real_present_share) for item in (start, row))
+        if now < first - settings.max_f1_drop:
+            return "the F1 at the real mix fell"
     return None
 
 
@@ -79,8 +97,8 @@ def stop_step(history: Sequence[Mapping[str, Any]], settings: Any) -> int | None
     """
     Return the step of the check that ends the run, or ``None``.
 
-    Lower recall ends it after ``patience`` checks in a row, because a single one can be noise. A
-    rise of "none" answers is far outside the noise and ends it at once.
+    Lower recall or F1 ends it after ``patience`` checks in a row, because a single one can be
+    noise. A rise of "none" answers is far outside the noise and ends it at once.
     """
     low = 0
     for row in history[1:]:

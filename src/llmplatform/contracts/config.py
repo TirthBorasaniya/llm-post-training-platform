@@ -76,9 +76,11 @@ class TrainingSection(_Section):
     max_example_tokens: ExampleLimits
     grpo_prompts: int
     grpo_present_share: float
+    grpo_real_present_share: float
     max_answer_tokens: int
     probe_present: int
     probe_absent: int
+    probe_real_absent: int
 
 
 class ScoringSection(_Section):
