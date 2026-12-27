@@ -20,7 +20,8 @@ def http_client(**options: Any) -> httpx.Client:
     """
     Return a client that never uses a proxy for this machine.
 
-    Other hosts go through the proxy of the environment, which downloads may need.
+    Other hosts go through the proxy of the environment, which downloads may need. For requests
+    from many threads, use ``server_client.ClientPool``.
     """
     return httpx.Client(mounts=dict.fromkeys(_loopback_patterns()), **options)
 

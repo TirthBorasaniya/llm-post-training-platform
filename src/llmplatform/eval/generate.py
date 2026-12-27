@@ -5,10 +5,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
-import httpx
-
 from llmplatform.common.io import write_jsonl
-from llmplatform.common.loopback import http_client
+from llmplatform.common.server_client import Poster, RetryingClient
 from llmplatform.eval.config import GenerationSpec
 
 logger = logging.getLogger(__name__)
@@ -105,7 +103,7 @@ def generate_openai(
     prompt_rows: list[dict[str, Any]],
     spec: GenerationSpec,
     concurrency: int = 8,
-    client: httpx.Client | None = None,
+    client: Poster | None = None,
 ) -> list[dict[str, Any]]:
     """
     Request a greedy response per prompt from an OpenAI-compatible chat endpoint.
@@ -113,7 +111,7 @@ def generate_openai(
     The server applies the model's chat template, so SGLang, vLLM, and llama.cpp servers all
     receive the same plain user message.
     """
-    http = client or http_client(timeout=REQUEST_TIMEOUT_SECONDS)
+    http = client or RetryingClient(REQUEST_TIMEOUT_SECONDS)
     url = f"{base_url.rstrip('/')}/chat/completions"
 
     def work(row: dict[str, Any]) -> dict[str, Any]:

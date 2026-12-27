@@ -9,10 +9,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
-import httpx
-
 from llmplatform.common.io import read_jsonl, write_json, write_jsonl
-from llmplatform.common.loopback import http_client
+from llmplatform.common.server_client import Poster, RetryingClient
 from llmplatform.distill.config import TeacherGenSection
 
 logger = logging.getLogger(__name__)
@@ -28,7 +26,7 @@ PARTIAL_SUFFIX = ".partial"
 
 
 def request_completion(
-    client: httpx.Client,
+    client: Poster,
     url: str,
     model_name: str,
     prompt: list[dict[str, str]],
@@ -57,7 +55,7 @@ def generate_completions(
     spec: TeacherGenSection,
     output_path: str | Path,
     gpus: int,
-    client: httpx.Client | None = None,
+    client: Poster | None = None,
     clock: Callable[[], float] = time.monotonic,
 ) -> dict[str, Any]:
     """
@@ -78,7 +76,7 @@ def generate_completions(
     if partial.is_file():
         done = {row["id"]: row for row in read_jsonl(partial)}
     pending = [row for row in prompt_rows if row["id"] not in done]
-    http = client or http_client(timeout=REQUEST_TIMEOUT_SECONDS)
+    http = client or RetryingClient(REQUEST_TIMEOUT_SECONDS)
     url = f"{base_url.rstrip('/')}/chat/completions"
     lock = threading.Lock()
     started = clock()

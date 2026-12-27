@@ -9,10 +9,8 @@ from itertools import islice
 from pathlib import Path
 from typing import Any
 
-import httpx
-
 from llmplatform.common.io import iter_jsonl
-from llmplatform.common.loopback import http_client
+from llmplatform.common.server_client import Poster, RetryingClient
 from llmplatform.contracts.answers import locate, parse_answer, window_prompt
 from llmplatform.contracts.source import Contract, Span
 from llmplatform.contracts.windows import Window, merge_spans
@@ -118,10 +116,14 @@ def server_answerer(
     model_name: str,
     max_new_tokens: int,
     concurrency: int,
-    client: httpx.Client | None = None,
+    client: Poster | None = None,
 ) -> Answerer:
-    """Return an answerer that queries an OpenAI-compatible chat server in parallel."""
-    http = client or http_client(timeout=REQUEST_TIMEOUT_SECONDS)
+    """
+    Return an answerer that queries an OpenAI-compatible chat server in parallel.
+
+    The default client repeats requests that get no answer.
+    """
+    http = client or RetryingClient(REQUEST_TIMEOUT_SECONDS)
     url = f"{base_url.rstrip('/')}/chat/completions"
 
     def one(prompt: str) -> dict[str, Any]:

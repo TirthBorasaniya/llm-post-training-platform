@@ -13,6 +13,7 @@ import httpx
 from llmplatform.bench.agent_bench import flush_cache
 from llmplatform.bench.client import percentile
 from llmplatform.common.loopback import http_client
+from llmplatform.common.server_client import ClientPool, Poster
 from llmplatform.contracts.confidence import read_answers
 from llmplatform.contracts.evaluation import EvaluationSet
 from llmplatform.contracts.predict import (
@@ -112,7 +113,8 @@ class ContractService:
     Answers all clause questions of a contract with the release in use.
 
     The release is read once per contract, so adapter, confidence, and threshold always belong
-    together. Uncertain answers are counted; the large model is not called.
+    together. Uncertain answers are counted; the large model is not called. A request without an
+    answer is not repeated, because the load test counts it as a failure.
     """
 
     def __init__(
@@ -122,16 +124,14 @@ class ContractService:
         base_url: str,
         max_new_tokens: int,
         concurrency: int,
-        client: httpx.Client | None = None,
+        client: Poster | None = None,
     ) -> None:
         self.data = data
         self.store = store
         self.base_url = base_url.rstrip("/")
         self.max_new_tokens = max_new_tokens
         self.concurrency = concurrency
-        self.client = client or http_client(
-            timeout=REQUEST_TIMEOUT_SECONDS, limits=httpx.Limits(max_connections=None)
-        )
+        self.client = client or ClientPool(REQUEST_TIMEOUT_SECONDS)
         self._lock = threading.Lock()
 
     def flush(self) -> None:
