@@ -77,9 +77,9 @@ class RetryingClient:
     """
     Repeats requests that get no answer, for a job that needs all of them.
 
-    A request is repeated when its connection fails or the server reports an error of its own
-    (5xx), after waits that double. Everything else is returned as it is. A refusal (4xx) would
-    only be repeated by the server, and an answer of the model counts even if it is wrong.
+    A request is repeated when its connection fails, when it times out, or when the server reports
+    an error of its own (5xx), after waits that double. Everything else is returned as it is. The
+    server would only repeat a refusal (4xx), and an answer of the model counts even if it is wrong.
 
     ``ServerFailureError`` ends the job when no request got an answer for ``PATIENCE_SECONDS``, or
     when more than ``FAILED_REQUESTS`` and more than ``FAILED_SHARE`` of all requests failed. From

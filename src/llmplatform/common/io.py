@@ -1,11 +1,14 @@
 """JSON and JSON Lines readers and atomic writers."""
 
 import json
+import logging
 import os
 import tempfile
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 # ============= JSON =============
 
@@ -66,6 +69,25 @@ def iter_jsonl(path: str | Path) -> Iterator[dict[str, Any]]:
 def read_jsonl(path: str | Path) -> list[dict[str, Any]]:
     """Load every record of a JSON Lines file into a list."""
     return list(iter_jsonl(path))
+
+
+def read_appended(path: str | Path) -> list[dict[str, Any]]:
+    """
+    Load what an earlier job appended to a JSON Lines file, so that the next one can continue it.
+
+    A job that is killed while it writes leaves an incomplete last line. The line is cut off, or
+    the next record would be joined to it. A file that does not exist has no records.
+    """
+    target = Path(path)
+    if not target.is_file():
+        return []
+    content = target.read_bytes()
+    complete = content.rfind(b"\n") + 1
+    if complete < len(content):
+        logger.warning("cutting off an incomplete last line", extra={"path": str(target)})
+        with open(target, "rb+") as handle:
+            handle.truncate(complete)
+    return read_jsonl(target)
 
 
 def write_jsonl(path: str | Path, rows: Iterable[dict[str, Any]]) -> Path:

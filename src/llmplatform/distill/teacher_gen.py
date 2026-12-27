@@ -9,7 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
-from llmplatform.common.io import read_jsonl, write_json, write_jsonl
+from llmplatform.common.io import read_appended, write_json, write_jsonl
 from llmplatform.common.server_client import Poster, RetryingClient
 from llmplatform.distill.config import TeacherGenSection
 
@@ -72,9 +72,7 @@ def generate_completions(
     """
     out = Path(output_path)
     partial = out.with_name(out.name + PARTIAL_SUFFIX)
-    done: dict[str, dict[str, Any]] = {}
-    if partial.is_file():
-        done = {row["id"]: row for row in read_jsonl(partial)}
+    done = {row["id"]: row for row in read_appended(partial)}
     pending = [row for row in prompt_rows if row["id"] not in done]
     http = client or RetryingClient(REQUEST_TIMEOUT_SECONDS)
     url = f"{base_url.rstrip('/')}/chat/completions"

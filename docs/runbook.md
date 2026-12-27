@@ -49,7 +49,7 @@ An ordered sequence from a clean checkout to a full set of results. Commands tha
 
 ## 7. Contract clause extraction
 
-Every step needs one GPU except the first two and the large model. The settings aim at 16 GB of memory on a GPU with bf16 support, and `make contracts-check` measures the peak of each training run. A run continues from its newest checkpoint after a session or job limit, with the same command and the same `PLATFORM_ROOT`.
+Every step needs one GPU except the first two and the large model. The settings aim at 16 GB of memory on a GPU with bf16 support, and `make contracts-check` measures the peak of each training run. A run continues from its newest checkpoint after a session or job limit, with the same command and the same `PLATFORM_ROOT`. A job that asks a server repeats requests that get no answer, and stops when nobody got one for two minutes. The same command then keeps the saved answers and asks only the missing questions.
 
 1. `make contracts-baselines` on the development machine scores the baselines and writes the validation table.
 2. `make contracts-data` downloads CUAD (18 MB) and the base model (3.1 GB) and writes the training files (about 270 MB).

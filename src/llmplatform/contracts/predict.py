@@ -9,7 +9,7 @@ from itertools import islice
 from pathlib import Path
 from typing import Any
 
-from llmplatform.common.io import iter_jsonl
+from llmplatform.common.io import read_appended
 from llmplatform.common.server_client import Poster, RetryingClient
 from llmplatform.contracts.answers import locate, parse_answer, window_prompt
 from llmplatform.contracts.source import Contract, Span
@@ -180,9 +180,10 @@ def run_predictions(
     """
     Answer every question that ``output`` does not hold yet and append the rows.
 
-    Returns the number of new answers. A stopped run continues where it ended.
+    Returns the number of new answers. A stopped run continues where it ended, with the rows in
+    the order of an uninterrupted one.
     """
-    done = {_key(row) for row in iter_jsonl(output)} if output.is_file() else set()
+    done = {_key(row) for row in read_appended(output)}
     output.parent.mkdir(parents=True, exist_ok=True)
     todo = (
         item

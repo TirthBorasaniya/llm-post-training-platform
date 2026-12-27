@@ -244,7 +244,8 @@ def cmd_predict(args: argparse.Namespace) -> int:
         args.batch_size,
     )
     timing = {"new_answers": count, "seconds": time.monotonic() - started}
-    write_json(output.with_suffix(".timing.json"), timing)
+    if count:  # a run that finds every answer there keeps the speed that was measured
+        write_json(output.with_suffix(".timing.json"), timing)
     logger.info("answered", extra=timing)
     return 0
 
