@@ -92,6 +92,8 @@ class JobSpec(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     gpus: int = 1
+    # CPU cores, unless the ones that come with its GPUs are enough
+    cpus: int | None = Field(default=None, gt=0)
     # fits the short partition, which usually starts sooner
     short: bool = False
 
@@ -291,7 +293,7 @@ def sbatch_args(
         f"--time={limit}",
         f"--output={log_dir}/%x-%j.out",
         f"--error={log_dir}/%x-%j.err",
-        f"--cpus-per-task={max(1, count) * slurm.cpus_per_gpu}",
+        f"--cpus-per-task={config.jobs[job].cpus or max(1, count) * slurm.cpus_per_gpu}",
         f"--mem={max(1, count) * slurm.mem_per_gpu_gb}G",
     ]
     if count > 0:

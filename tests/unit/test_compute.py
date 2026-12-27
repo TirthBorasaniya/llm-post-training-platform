@@ -108,6 +108,9 @@ def test_sbatch_args_smoke_and_cpu(tmp_path: Path) -> None:
     cpu = sbatch_args(config, "gguf")
     assert "--partition=pc" in cpu
     assert not any(item.startswith("--gres") for item in cpu)
+    assert "--cpus-per-task=8" in cpu
+    config.jobs["gguf"].cpus = 32
+    assert "--cpus-per-task=32" in sbatch_args(config, "gguf")
 
 
 def test_gpu_limit_enforced(tmp_path: Path) -> None:
