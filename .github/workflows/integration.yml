@@ -1,7 +1,8 @@
 name: integration
 
 # Tiny-model tests and the CPU smoke pipeline. The Hub tokenizer is public, so no secret is
-# needed. The GGUF step needs a llama.cpp checkout, so it is skipped here.
+# needed. The GGUF step of the pipeline needs a compiled llama.cpp, so it is skipped here; the
+# clause finder is tested with the converter and the packages it runs on.
 on:
   push:
     branches: [main]
@@ -24,7 +25,11 @@ jobs:
           version: "0.13.7"
           python-version: "3.11"
       - name: Install locked dependencies
-        run: uv sync --frozen --extra ml
+        run: uv sync --frozen --extra ml --extra demo
+      - name: Fetch the GGUF converter
+        run: |
+          tag="$(uv run --no-sync python scripts/quantize.py list llama-cpp-tag)"
+          git clone --depth 1 --branch "$tag" https://github.com/ggml-org/llama.cpp .cache/llama.cpp
       - name: Tiny-model tests
         run: uv run pytest -m slow tests/e2e
       - name: CPU smoke pipeline
