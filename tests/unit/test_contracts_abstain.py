@@ -8,8 +8,10 @@ from typing import Any
 import numpy as np
 import pytest
 
+from llmplatform.common.hashing import sha256_text
 from llmplatform.common.io import read_json, write_jsonl
 from llmplatform.contracts import abstain, confidence, release_cli
+from llmplatform.contracts import cli as contracts_cli
 from llmplatform.contracts.abstain import (
     abstain_elsewhere,
     abstain_report,
@@ -25,13 +27,16 @@ from llmplatform.contracts.confidence import (
     folds_of,
     read_answers,
 )
+from llmplatform.contracts.config import load_contracts_config
 from llmplatform.contracts.evaluation import EvaluationSet, question_counts
 from llmplatform.contracts.handoff import Combiner
 from llmplatform.contracts.predict import collect
 from llmplatform.contracts.release_config import load_release_config
 from llmplatform.contracts.releases import Release
-from llmplatform.contracts.scoring import score
+from llmplatform.contracts.scoring import ContractInfo, score
 from llmplatform.contracts.sealed_test import release_predictions
+from llmplatform.contracts.source import Corpus
+from llmplatform.contracts.split import Split, SplitName, SplitRow
 from tests.unit.test_contracts_handoff import make_split, small_rows
 
 pytestmark = pytest.mark.unit
@@ -245,3 +250,63 @@ def test_the_command_reports_the_seeds_and_what_they_are_compared_with(
     assert metrics["mean"]["after"]["f1"] == pytest.approx(np.mean(values))
     assert metrics["split"] == "validation" and json.dumps(metrics)
     assert "a: F1 0." in capsys.readouterr().out
+
+
+# ============= Gate =============
+
+
+def test_the_gate_judges_a_system_as_it_is_served(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data = make_split(60, 30, companies=20)
+    rows = small_rows(data, 31, 0.2)
+    path = release_cli.predictions_path(tmp_path, "sft", "validation")
+    write_jsonl(path, rows)
+    monkeypatch.setenv("DATA_ROOT", str(tmp_path))
+    monkeypatch.setattr(release_cli, "_validation", lambda: data)
+    for module in (release_cli, contracts_cli):
+        monkeypatch.setattr(module, "results_dir", lambda root=None: tmp_path / "results")
+    raw, checksum, threshold = release_cli._served(data, "sft")
+    assert threshold == 0.0
+    assert (raw == question_counts(data, collect(data.contracts, rows)[0])).all()
+
+    assert release_cli.main(["handoff", "--name", "sft", "--no-large"]) == 0
+    report = read_json(tmp_path / "results/contracts/handoff/sft.json")["metrics"]
+    served, same, threshold = release_cli._served(data, "sft")
+    assert (same, threshold) == (checksum, report["chosen"]["threshold"]) and threshold > 0
+    # decided by other companies, like the gain that is reported
+    found, extra, missed = served.sum(axis=(0, 1))[:3]
+    assert report["after"]["f1"]["value"] == pytest.approx(2 * found / (2 * found + extra + missed))
+    assert served[..., 1].sum() < raw[..., 1].sum()
+
+    write_jsonl(path, small_rows(data, 32, 0.2))
+    with pytest.raises(SystemExit, match="about other answers"):
+        release_cli._served(data, "sft")
+
+
+def test_the_first_release_is_compared_with_the_word_ranker(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from llmplatform.smoke.contracts import CLAUSES, QUESTIONS, synthetic_contracts
+
+    train, validation = synthetic_contracts(40, 1), synthetic_contracts(20, 2)
+    names: dict[str, SplitName] = {item.title: "train" for item in train}
+    names |= {item.title: "validation" for item in validation}
+    contracts = [*train, *validation]
+    split = Split(
+        "x",
+        tuple(
+            SplitRow(item.title, sha256_text(item.text), names[item.title], i, "t")
+            for i, item in enumerate(contracts)
+        ),
+    )
+    config = load_contracts_config()
+    corpus = Corpus(contracts, QUESTIONS, frozenset())
+    monkeypatch.setattr(release_cli, "_load", lambda: (config, corpus, split))
+    info = {item.title: ContractInfo(i, "t") for i, item in enumerate(validation)}
+    data = EvaluationSet(validation, {}, QUESTIONS, info, config.scoring)
+    counts, checksum, threshold = release_cli._served(data, release_cli.WORD_RANKER)
+    assert (checksum, threshold) == (release_cli._served(data, release_cli.WORD_RANKER)[1], 0.0)
+    # it finds the one sentence that each clause of these contracts consists of
+    present = sum(bool(spans) for item in validation for spans in item.clauses.values())
+    assert counts.shape[:2] == (20, len(CLAUSES)) and counts[..., 0].sum() > present / 2

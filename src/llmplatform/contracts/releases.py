@@ -180,6 +180,8 @@ def check_evidence(
     alone = not proof.handoff.get("large_model") and "after" not in proof.handoff
     if proof.handoff["chosen"]["threshold"] > 0 and alone:
         raise ReleaseError("the threshold hands off answers, but no large model is recorded")
+    if gate["candidate_threshold"] != proof.handoff["chosen"]["threshold"]:
+        raise ReleaseError("the gate judged another threshold; run it after the hand-off")
     if gate["verdict"] != PASS:
         raise ReleaseError(f"the gate blocks {proof.system}: {', '.join(gate['blocks'])}")
     if in_use is not None and gate["released"] != in_use.system:

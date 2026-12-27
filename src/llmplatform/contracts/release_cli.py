@@ -8,16 +8,19 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+import numpy as np
+
 from llmplatform.common.compute import hardware_record, load_compute
 from llmplatform.common.config import config_ref
 from llmplatform.common.hardware import HardwareRecord, package_versions
-from llmplatform.common.hashing import sha256_file
+from llmplatform.common.hashing import sha256_file, sha256_json
 from llmplatform.common.io import read_json, read_jsonl, write_json
 from llmplatform.common.logging_utils import configure_logging
 from llmplatform.common.models import fetch_model, load_models
 from llmplatform.common.paths import repo_root, results_dir
 from llmplatform.common.results import build_results, write_results
-from llmplatform.contracts.abstain import abstain_report, seeds_report
+from llmplatform.contracts.abstain import abstain_elsewhere, abstain_report, seeds_report
+from llmplatform.contracts.baselines import SentenceRanker, always_none
 from llmplatform.contracts.cli import (
     PACKAGES,
     _load,
@@ -29,10 +32,11 @@ from llmplatform.contracts.cli import (
     result_path,
     write_score,
 )
-from llmplatform.contracts.confidence import WindowAnswers, read_answers
+from llmplatform.contracts.confidence import WindowAnswers, cross_fit, read_answers
 from llmplatform.contracts.config import load_contracts_config
-from llmplatform.contracts.evaluation import EvaluationSet
+from llmplatform.contracts.evaluation import EvaluationSet, question_counts
 from llmplatform.contracts.handoff import (
+    Combiner,
     SmallCost,
     handoff_report,
     measure_calls,
@@ -70,6 +74,8 @@ TEST: SplitName = "test"
 RELEASE_SYSTEM = "release"
 HARDWARE_SUFFIX = ".hardware.json"
 CHECKPOINTS = "checkpoints"
+# the best system without a language model, which the first release has to replace
+WORD_RANKER = "word_ranker"
 GATE = "gate"
 HANDOFF = "handoff"
 STACKED_DIRNAME = "stacked"
@@ -111,6 +117,47 @@ def _answers(
     if not path.is_file():
         raise SystemExit(f"{path} does not exist; answer the {split} questions first")
     return collect(contracts, read_jsonl(path))[0], sha256_file(path)
+
+
+def _served(data: EvaluationSet, name: str) -> tuple[np.ndarray, str, float]:
+    """
+    Return the counts of a system as a release would serve it, for the gate.
+
+    A system with a hand-off report is judged with its threshold. The decision about an answer
+    comes from the contracts of other companies, as in that report.
+
+    Returns
+    -------
+    counts : np.ndarray
+        Counts of ``evaluation.question_counts``.
+    checksum : str
+        Checksum of the answers behind them.
+    threshold : float
+        The threshold of the hand-off report, or zero without one.
+    """
+    if name == WORD_RANKER:
+        # it has no saved answers, and fitting it takes seconds
+        config, corpus, split = _load()
+        ranker = SentenceRanker(config.scoring).fit(contracts_in(corpus, split, "train"))
+        found = ranker.predict(data.contracts)
+        rows = [[*question, list(spans)] for question, spans in sorted(found.items())]
+        return question_counts(data, found), sha256_json(rows), 0.0
+    predictions, checksum = _answers(name, data.contracts)
+    path = result_path(HANDOFF, name)
+    report = read_json(path)["metrics"] if path.is_file() else None
+    if report is not None and report["answers_sha256"] != checksum:
+        raise SystemExit(f"{path} is about other answers; run the hand-off of {name} again")
+    if report is None or not report["chosen"]["threshold"]:
+        return question_counts(data, predictions), checksum, 0.0
+    settings, threshold = load_release_config().handoff, float(report["chosen"]["threshold"])
+    answers = read_answers(data, read_jsonl(predictions_path(_roots()[1], name, SPLIT)))
+    if large := report.get("large_model"):
+        combiner = Combiner(data, answers, _answers(large, data.contracts)[0])
+        replaced = cross_fit(answers, settings.folds, settings.seed) < threshold
+    else:
+        combiner = Combiner(data, answers, always_none(data.contracts))
+        replaced = abstain_elsewhere(data, combiner, settings)[0]
+    return combiner.counts(replaced), checksum, threshold
 
 
 def _large_settings(name: str, split: SplitName) -> str:
@@ -222,12 +269,12 @@ def cmd_checkpoints(args: argparse.Namespace) -> int:
 
 def cmd_gate(args: argparse.Namespace) -> int:
     """Decide whether a candidate may replace the released version; status 1 when it may not."""
-    from llmplatform.contracts.gate import BLOCK, gate_text, run_gate
+    from llmplatform.contracts.gate import BLOCK, compare_counts, gate_text
 
     data = _validation()
-    released, released_sha256 = _answers(args.released, data.contracts)
-    candidate, candidate_sha256 = _answers(args.candidate, data.contracts)
-    report = run_gate(data, released, candidate, load_release_config().gate)
+    released, released_sha256, released_threshold = _served(data, args.released)
+    candidate, candidate_sha256, candidate_threshold = _served(data, args.candidate)
+    report = compare_counts(data, [released, candidate], load_release_config().gate)
     path = _write(
         result_path(GATE, args.candidate),
         {
@@ -235,9 +282,11 @@ def cmd_gate(args: argparse.Namespace) -> int:
             "released": args.released,
             "candidate_sha256": candidate_sha256,
             "released_sha256": released_sha256,
+            "candidate_threshold": candidate_threshold,
+            "released_threshold": released_threshold,
             **report,
         },
-        "both versions answered every validation question",
+        "both systems answered every validation question and are judged as they would be served",
     )
     print(gate_text(report))
     logger.info("compared with the released version", extra={"path": str(path)})
@@ -585,7 +634,9 @@ def main(argv: list[str] | None = None) -> int:
         command.add_argument("--run", required=True, help="directory under the checkpoint root")
     gate = sub.add_parser("gate", help="compare a candidate with the released version")
     gate.add_argument("--candidate", required=True, help="system, such as RUN/checkpoint-500")
-    gate.add_argument("--released", required=True, help="system that is in use, or a first model")
+    gate.add_argument(
+        "--released", required=True, help=f"system in use, or {WORD_RANKER} for the first release"
+    )
     gate.set_defaults(func=cmd_gate)
     handoff = sub.add_parser("handoff", help="fit the confidence and choose the threshold")
     handoff.add_argument("--name", required=True, help="system, such as RUN/checkpoint-500")

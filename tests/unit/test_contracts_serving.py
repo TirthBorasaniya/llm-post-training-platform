@@ -60,6 +60,7 @@ def evidence(adapter: Path, system: str, threshold: float = 0.4, **gate: Any) ->
         adapter_sha256=sha256_file(adapter / "adapter_model.safetensors"),
         gate={
             "candidate_sha256": "answers",
+            "candidate_threshold": threshold,
             "released": "base_1_5b",
             "split_sha256": SPLIT_SHA,
             "verdict": "pass",
@@ -148,6 +149,16 @@ def test_a_release_names_the_large_model_its_threshold_was_chosen_with(
     alone["chosen"] = {"threshold": 0.4}
     with pytest.raises(ReleaseError, match="large model"):
         build_release(store, "v4", adapter, replace(proof, handoff=alone), SPLIT_SHA)
+
+
+def test_the_gate_must_judge_the_threshold_of_the_release(
+    store: ReleaseStore, tmp_path: Path
+) -> None:
+    adapter = write_adapter(tmp_path / "next", "new weights")
+    # a gate that ran before the hand-off saw the answers without a threshold
+    proof = evidence(adapter, "x", threshold=0.4, candidate_threshold=0.0)
+    with pytest.raises(ReleaseError, match="run it after the hand-off"):
+        build_release(store, "v3", adapter, proof, SPLIT_SHA)
 
 
 def test_the_gate_must_compare_with_the_release_in_use(store: ReleaseStore, tmp_path: Path) -> None:

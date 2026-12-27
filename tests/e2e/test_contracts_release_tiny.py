@@ -420,8 +420,16 @@ def test_a_checkpoint_becomes_a_release(
     # answers with a known weakness, because it depends on the machine what the tiny model learns
     given, cautious = rows_with_unsure_quotes(data)
     write_jsonl(predictions_path(commands.parent / "data", system, "validation"), given)
-    assert release_cli.main(["gate", "--candidate", system, "--released", system]) == 0
+    gate = ["gate", "--candidate", system, "--released", system]
+    assert release_cli.main(gate) == 0
     assert release_cli.main(["handoff", "--name", system, "--no-large"]) == 0
+    # the gate has not seen the answers with the threshold yet
+    with pytest.raises(SystemExit, match="run it after the hand-off"):
+        release_cli.main(package)
+    assert release_cli.main(gate) == 0
+    judged = read_json(commands / f"contracts/gate/{system}.json")["metrics"]
+    after = read_json(commands / f"contracts/handoff/{system}.json")["metrics"]["after"]
+    assert judged["overall"]["f1"]["candidate"] == pytest.approx(after["f1"]["value"])
     assert release_cli.main(package) == 0
     assert release_cli.main(["releases", "--activate", "v1"]) == 0
     release = release_cli._release_store().current()
@@ -454,7 +462,7 @@ def test_load_test_switches_and_rolls_back_between_trained_versions(
             name,
             sha256_file(adapter / "adapter_model.safetensors"),
             {"candidate_sha256": "a", "released": "x", "split_sha256": "s"}
-            | {"verdict": "pass", "to_accept": []},
+            | {"candidate_threshold": 0.8, "verdict": "pass", "to_accept": []},
             {"answers_sha256": "a", "split_sha256": "s", "confidence": model}
             | {"chosen": {"threshold": 0.8}, "large_model": "large"},
         )
@@ -515,7 +523,7 @@ def test_sealed_test_scores_the_release_with_its_adapter_and_hand_off(
             f"system-{name}",
             sha256_file(adapter / "adapter_model.safetensors"),
             {"candidate_sha256": "a", "released": released, "split_sha256": split_sha256}
-            | {"verdict": "pass", "to_accept": []},
+            | {"candidate_threshold": threshold, "verdict": "pass", "to_accept": []},
             {"answers_sha256": "a", "split_sha256": split_sha256}
             | {"confidence": ConfidenceModel.constant(0.7).to_dict()}
             | {"chosen": {"threshold": threshold}}

@@ -106,7 +106,7 @@ A quote has to be in the contract word for word, apart from white space. It coun
 
 ### Release gate
 
-A candidate and the released version answer the same validation contracts. The candidate has to show that it loses at most 3 points of F1, present recall, and absent accuracy. A clause type, contract type, or length group with at least 20 present cases blocks it when the F1 there falls by more than 5 points and the drop is certain after correcting for the number of groups. Other drops of that size are listed for a person to accept.
+A candidate and the released version answer the same validation contracts, and both are judged as they are served, with their thresholds. The first release is compared with the word ranker, the best system without a language model (D-053). The candidate has to show that it loses at most 3 points of F1, present recall, and absent accuracy. A clause type, contract type, or length group with at least 20 present cases blocks it when the F1 there falls by more than 5 points and the drop is certain after correcting for the number of groups. Other drops of that size are listed for a person to accept.
 
 ### Abstaining
 
