@@ -617,7 +617,7 @@ def test_test_split_is_opened_once_per_release(
 @pytest.mark.parametrize("name", ["contracts_sft", "contracts_sft/checkpoint-500", "v1"])
 @pytest.mark.parametrize("command", ["predict", "score"])
 def test_a_trained_model_reaches_the_test_split_only_as_a_release(
-    monkeypatch: pytest.MonkeyPatch, command: str, name: str
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, command: str, name: str
 ) -> None:
     """Its merged weights or its adapter alone would open the split for something not served."""
 
@@ -625,6 +625,8 @@ def test_a_trained_model_reaches_the_test_split_only_as_a_release(
         raise AssertionError("the test contracts were read")
 
     monkeypatch.setattr(cli, "_load", load)
+    # the repository holds the test results of v1, which closes the split for that release
+    monkeypatch.setattr(cli, "results_dir", lambda root: tmp_path)
     server = ["--base-url", "http://h/v1"] if command == "predict" else []
     with pytest.raises(SystemExit, match="contracts_release.py"):
         cli.main([command, "--name", name, "--split", "test", "--release", "v1", *server])
