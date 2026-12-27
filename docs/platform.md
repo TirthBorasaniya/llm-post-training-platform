@@ -109,7 +109,7 @@ On a GPU node, `docs/gpu_validation.md` lists the commands. The results file is 
 
 ## Demo
 
-`space/` is a Gradio app that serves the distilled and base students side by side through `llama-cpp-python` on the Space's CPU, with a per-session rate limit and a cap on new tokens. A free-tier Space sleeps when idle. `make demo` runs it locally. It needs `GGUF_REPO`, the published GGUF repository, and builds its own environment from `space/requirements.txt`.
+`space/` is a Gradio app that serves the distilled and base students side by side through `llama-cpp-python` on the Space's CPU, with a per-session rate limit and a cap on new tokens. Creating a Gradio Space needs a paid plan, and it sleeps when idle. `make demo` runs it locally. It needs `GGUF_REPO`, the published GGUF repository, and builds its own environment from `space/requirements.txt`.
 
 ## Limitations
 

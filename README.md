@@ -36,6 +36,7 @@ flowchart LR
 | Contract extraction | `src/llmplatform/contracts`, `configs/contracts` | Split, windows, reward, scoring, baselines, checkpoint scores, release gate, hand-off, releases, load test |
 | Training | `src/llmplatform/train`, `configs/train` | SFT and GRPO with resume, collapse guard, micro-batch trial, step profile, merging |
 | Serving | `src/llmplatform/serve` | Server launchers with health checks and adapter settings |
+| Clause finder | `demo/` | A page that marks the clauses of a contract with the quantized model on a CPU |
 | Jobs and machines | `jobs/`, `slurm/`, `local/`, `configs/compute.yaml` | One set of job bodies that run under `sbatch` or directly on one machine |
 | Environments | `envs/` | One pinned environment per stage, checked for its CUDA version |
 | Results | `results/`, `scripts/render_results.py` | JSON files with code revision, hardware, and price, and the tables made from them |
@@ -107,6 +108,10 @@ A candidate and the released version answer the same validation contracts. The c
 ### Releases and serving
 
 A release is one folder with the adapter, its confidence model, the threshold, and the checksum of the split. It cannot be built from an adapter that the gate blocks, or from results that belong to another adapter. vLLM serves the base model and loads adapters while it runs. A switch replaces one pointer file, so all parts of a release change together, even if the process is killed. A contract that has started finishes on its release.
+
+### Clause finder
+
+`demo/` is a page for a host without a GPU. A visitor pastes or uploads a contract, and the page marks each clause it finds in the text and lists the other types as not found. The model is quantized to 4 bits and answers through llama.cpp with the windows and prompts of the evaluation. The examples are validation contracts with saved answers of the same model. The page is not legal advice: the model misses clauses and marks wrong passages. [demo/README.md](demo/README.md) shows how to build, run, and host it.
 
 ### Jobs and results
 
@@ -188,7 +193,7 @@ A name that ends in `_s43` or `_s44` is the same run with another seed.
 - Single answers are handed off and not whole contracts, because almost every contract has an uncertain answer (D-030).
 - The test split scores a release as it is served, once (D-034).
 
-Not part of this repository: a hosted service, a judge model for contracts, training on several machines, and legal advice.
+Not part of this repository: a production service, a judge model for contracts, training on several machines, and legal advice.
 
 ## Limitations
 
@@ -197,6 +202,7 @@ Not part of this repository: a hosted service, a judge model for contracts, trai
 - A window question is asked without the rest of the contract, and the 8 of 13,823 marked passages that fit whole into no window count as missed.
 - Clause types with fewer than 20 present cases are pooled, and the test set has no case of one type ("Price Restrictions").
 - The 82 validation contracts are too few to prove small changes. The release gate finds the collapse of a clause type, not a moderate drop. It still blocks some candidates that are equal to the released version and passes some that are 1 or 2 points worse (D-033).
+- The clause finder runs a quantized model, whose quality has not been measured. It has no hand-off, so it shows answers that a release would give to the large model.
 - The hand-off is evaluated on saved answers; no service here calls the large model. Its answers come from requests about whole contracts, and the price of a request about one window is derived from them. The output tokens of a request with few questions are partly assumed (`configs/contracts/release.yaml`).
 - The load test keeps a fixed number of contracts in flight, so it does not show queueing under irregular arrivals. It counts the answers that would go to the large model and does not call it.
 - Costs cover GPU time and API requests at the list prices named in the results files, and nothing else.
@@ -221,7 +227,8 @@ docker/       base image for the local backend
 envs/         per-environment requirement sources and pinned files
 charts/llm-serve/   Helm chart
 k8s/ k6/      kind, monitoring, KEDA values, dashboard, load profile
-space/        Gradio demo
+demo/         clause finder on a CPU (Streamlit)
+space/        demo of the 7B stages (Gradio)
 scripts/      thin command-line entry points
 eval/         the CUAD split, judge prompts, and agent trace inputs
 docs/         runbook, compute backends, architecture, data, 7B stages, GPU validation

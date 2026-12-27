@@ -25,4 +25,4 @@ Set these variables in the Space settings:
 
 Each session is limited to six requests per minute and 256 new tokens per answer.
 The requirements file adds the prebuilt CPU wheel index of `llama-cpp-python`, so the build does not compile it from source.
-A Space on the free tier sleeps when idle.
+Creating a Gradio Space needs a paid plan; `make demo` runs the same page locally. A Space on the free hardware sleeps when idle.

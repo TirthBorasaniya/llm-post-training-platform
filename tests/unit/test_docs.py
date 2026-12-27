@@ -99,7 +99,7 @@ def test_make_targets_named_in_docs_exist(root: Path) -> None:
 
 def test_paths_named_in_docs_exist(root: Path) -> None:
     pattern = re.compile(
-        r"`((?:configs|scripts|jobs|src|docs|charts|k8s|k6|space|envs|slurm|local|docker|eval|tests)"
+        r"`((?:configs|scripts|jobs|src|docs|charts|k8s|k6|demo|space|envs|slurm|local|docker|eval|tests)"
         r"/[A-Za-z0-9_./-]+)`"
     )
     missing = []
