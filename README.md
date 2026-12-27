@@ -8,15 +8,18 @@ The repository also holds stages that align, distill, quantize, and serve a 7B m
 
 ## Headline results
 
-The final measure is a set of 102 test contracts. They are opened once per release, after every choice has been made on other contracts. Until then, this list holds the scores on the 82 validation contracts and says so.
+The final measure is a set of 102 test contracts. They were opened once, for release v1, after every choice had been made on other contracts, and nothing was changed afterwards. Scores on the validation contracts have their own tables [below](#validation-contracts).
 
 <!-- results:headline:start -->
 
-- **Validation scores, not test scores.** The small model after SFT has an F1 of 0.586, on average over 3 seeds, with a recall of 0.533 on clauses that are present and an accuracy of 0.906 on clauses that are absent.
-- That includes answering "none" when the model is unsure. Without it, the F1 is 0.546.
-- F1 of other systems on the same contracts, without a threshold: contracts_grpo 0.481, contracts_sft_shared 0.466, word_ranker 0.223, word_ranker_always_quotes 0.146, base_1_5b 0.003.
+- Release v1 on 102 test contracts: F1 0.596 (0.558 to 0.635), recall 0.539 on clauses that are present, accuracy 0.931 on clauses that are absent.
+- F1 of other systems on the same contracts: word_ranker 0.196, word_ranker_always_quotes 0.123, base_1_5b 0.003, always_none 0.000.
+- It answers 2.5% of the window questions "none" for being unsure.
+- Its last training stage took 1.18 GPU hours.
 
 <!-- results:headline:end -->
+
+`word_ranker` is plain word matching, `base_1_5b` the small model before training, and `always_none` answers that no contract has any clause.
 
 ## Architecture
 
@@ -136,7 +139,20 @@ A table is filled once its results file exists. Every table names its hardware o
 
 `make contracts-test RELEASE=<name>` answers the test questions with the adapter of the release in use. `make contracts-test-score RELEASE=<name>` applies its confidence model and threshold, takes the handed-off answers from the large model, and scores the result once. Nothing is fitted on these contracts. A row named `<release>-release` is the release as served; the other rows of a release are systems measured on the same contracts for comparison.
 
+Release v1 was tested once, on 27 December 2026. The system, the scores to report, and the expected result were written down before (D-053), and nothing about the release or its scoring was changed afterwards. A first attempt to collect its answers failed because the server never started on that node. No question was answered in it, and no score of the release was seen before the answers were complete.
+
 <!-- results:contracts_test:start -->
+
+102 contracts and 4182 questions, of which 70.3% have no matching clause. Intervals are 95% and resample companies. Hardware is named in each system's results file. v1-release is the release as served: 2.5% of the window questions are answered "none" for being unsure. Its adapter alone has an F1 of 0.584.
+
+| System | F1 | Recall, clause present | Accuracy, clause absent | Questions fully right | Code |
+|---|---|---|---|---|---|
+| v1-release | 0.596 (0.558 to 0.635) | 0.539 (0.496 to 0.586) | 0.931 (0.916 to 0.944) | 0.797 | `ce77b9e` |
+| v1-word_ranker | 0.196 (0.175 to 0.218) | 0.138 (0.121 to 0.157) | 0.928 (0.915 to 0.940) | 0.707 | `ce77b9e` |
+| v1-word_ranker_always_quotes | 0.123 (0.109 to 0.137) | 0.161 (0.141 to 0.183) | 0.000 (0.000 to 0.000) | 0.063 | `ce77b9e` |
+| v1-base_1_5b | 0.003 (0.001 to 0.006) | 0.002 (0.000 to 0.003) | 1.000 (0.999 to 1.000) | 0.703 | `ce77b9e` |
+| v1-always_none | 0.000 (0.000 to 0.000) | 0.000 (0.000 to 0.000) | 1.000 (1.000 to 1.000) | 0.703 | `ce77b9e` |
+
 <!-- results:contracts_test:end -->
 
 ### Validation contracts

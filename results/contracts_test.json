@@ -1,0 +1,263 @@
+{
+  "config_path": "configs/contracts/cuad.yaml",
+  "config_sha256": "0d4d6dc8eb2fb5aeee7e6f842b71ca2b59e97a10a8070b9290ea0fbd2ee84540",
+  "environment": {
+    "hardware": {
+      "cpu": "x86_64 x86_64",
+      "cuda": null,
+      "driver": null,
+      "gpu_count": 0,
+      "gpu_hourly_usd": null,
+      "gpu_memory_gb": null,
+      "gpu_model": "none",
+      "price_date": null,
+      "price_source": null,
+      "provider_label": "slurm cluster"
+    },
+    "packages": {
+      "numpy": "2.4.6"
+    },
+    "python": "3.11.18",
+    "runtime": null
+  },
+  "git_sha": "ce77b9e",
+  "metrics": {
+    "split": "test",
+    "split_sha256": "a86e46a89e6abfd9768b9bfe2b905b639cb8383ba6b613efdd4e3eebd45f1c58",
+    "systems": {
+      "v1-always_none": {
+        "contracts": 102,
+        "git_sha": "ce77b9e",
+        "overall": {
+          "absent": 2938,
+          "absent_accuracy": {
+            "high": 1.0,
+            "low": 1.0,
+            "value": 1.0
+          },
+          "absent_share": 0.7025346724055476,
+          "f1": {
+            "high": 0.0,
+            "low": 0.0,
+            "value": 0.0
+          },
+          "marked_spans": 2571,
+          "precision": {
+            "high": null,
+            "low": null,
+            "value": null
+          },
+          "present": 1244,
+          "present_recall": {
+            "high": 0.0,
+            "low": 0.0,
+            "value": 0.0
+          },
+          "question_accuracy": {
+            "high": 0.7300656660412758,
+            "low": 0.6750429329159602,
+            "value": 0.7025346724055476
+          },
+          "questions": 4182
+        },
+        "run_id": "2026-12-27T19-50-36Z_contracts_test_always_none",
+        "split_sha256": "a86e46a89e6abfd9768b9bfe2b905b639cb8383ba6b613efdd4e3eebd45f1c58"
+      },
+      "v1-base_1_5b": {
+        "contracts": 102,
+        "git_sha": "ce77b9e",
+        "overall": {
+          "absent": 2938,
+          "absent_accuracy": {
+            "high": 1.0,
+            "low": 0.9989572380681662,
+            "value": 0.9996596324029953
+          },
+          "absent_share": 0.7025346724055476,
+          "f1": {
+            "high": 0.0063470865428386005,
+            "low": 0.000704219155127881,
+            "value": 0.0030698388334612432
+          },
+          "marked_spans": 2571,
+          "precision": {
+            "high": 0.2857142857142857,
+            "low": 0.024984756097561005,
+            "value": 0.11428571428571428
+          },
+          "present": 1244,
+          "present_recall": {
+            "high": 0.0032184765430748738,
+            "low": 0.0003562237618210966,
+            "value": 0.0015558148580318942
+          },
+          "question_accuracy": {
+            "high": 0.7307831010452962,
+            "low": 0.675655487804878,
+            "value": 0.7032520325203252
+          },
+          "questions": 4182
+        },
+        "run_id": "2026-12-27T16-11-53Z_contracts_test_base_1_5b",
+        "split_sha256": "a86e46a89e6abfd9768b9bfe2b905b639cb8383ba6b613efdd4e3eebd45f1c58"
+      },
+      "v1-release": {
+        "contracts": 102,
+        "git_sha": "ce77b9e",
+        "handoff": {
+          "large_model": null,
+          "share": 0.02502998800479808,
+          "small_only": {
+            "absent": 2938,
+            "absent_accuracy": {
+              "high": 0.8914560533060168,
+              "low": 0.8449938759627309,
+              "value": 0.869639210347175
+            },
+            "absent_share": 0.7025346724055476,
+            "f1": {
+              "high": 0.6263044726025838,
+              "low": 0.539317044850813,
+              "value": 0.5842497339482086
+            },
+            "marked_spans": 2571,
+            "precision": {
+              "high": 0.5831631406228179,
+              "low": 0.486578983093375,
+              "value": 0.5370068470818389
+            },
+            "present": 1244,
+            "present_recall": {
+              "high": 0.682013274769676,
+              "low": 0.5996078466592046,
+              "value": 0.6406067677946324
+            },
+            "question_accuracy": {
+              "high": 0.7852737694514954,
+              "low": 0.7191566386096341,
+              "value": 0.75298900047824
+            },
+            "questions": 4182
+          },
+          "system": "contracts_sft/checkpoint-1906",
+          "threshold": 0.14329418395329244
+        },
+        "overall": {
+          "absent": 2938,
+          "absent_accuracy": {
+            "high": 0.9442860770070376,
+            "low": 0.9155348816098764,
+            "value": 0.9312457454050375
+          },
+          "absent_share": 0.7025346724055476,
+          "f1": {
+            "high": 0.6345202155577717,
+            "low": 0.5579162272539289,
+            "value": 0.5960464116888697
+          },
+          "marked_spans": 2571,
+          "precision": {
+            "high": 0.6996214226173937,
+            "low": 0.6302927599502393,
+            "value": 0.6658665386461834
+          },
+          "present": 1244,
+          "present_recall": {
+            "high": 0.5860107830657457,
+            "low": 0.49557573548061284,
+            "value": 0.5394788020225593
+          },
+          "question_accuracy": {
+            "high": 0.8241589333149343,
+            "low": 0.7682897229457731,
+            "value": 0.796987087517934
+          },
+          "questions": 4182
+        },
+        "run_id": "2026-12-27T19-40-41Z_contracts_test_release",
+        "split_sha256": "a86e46a89e6abfd9768b9bfe2b905b639cb8383ba6b613efdd4e3eebd45f1c58"
+      },
+      "v1-word_ranker": {
+        "contracts": 102,
+        "git_sha": "ce77b9e",
+        "overall": {
+          "absent": 2938,
+          "absent_accuracy": {
+            "high": 0.9395478656484095,
+            "low": 0.9148275309066778,
+            "value": 0.927501701837985
+          },
+          "absent_share": 0.7025346724055476,
+          "f1": {
+            "high": 0.2180725613010226,
+            "low": 0.1745816738697983,
+            "value": 0.19580805295091008
+          },
+          "marked_spans": 2571,
+          "precision": {
+            "high": 0.3628690991803929,
+            "low": 0.30717416855621893,
+            "value": 0.33649289099526064
+          },
+          "present": 1244,
+          "present_recall": {
+            "high": 0.15744440720343492,
+            "low": 0.12066374252088849,
+            "value": 0.1380785686503306
+          },
+          "question_accuracy": {
+            "high": 0.7338390257831762,
+            "low": 0.6788617886178862,
+            "value": 0.7070779531324725
+          },
+          "questions": 4182
+        },
+        "run_id": "2026-12-27T19-50-38Z_contracts_test_word_ranker",
+        "split_sha256": "a86e46a89e6abfd9768b9bfe2b905b639cb8383ba6b613efdd4e3eebd45f1c58"
+      },
+      "v1-word_ranker_always_quotes": {
+        "contracts": 102,
+        "git_sha": "ce77b9e",
+        "overall": {
+          "absent": 2938,
+          "absent_accuracy": {
+            "high": 0.0,
+            "low": 0.0,
+            "value": 0.0
+          },
+          "absent_share": 0.7025346724055476,
+          "f1": {
+            "high": 0.13707768211065025,
+            "low": 0.10876128696248652,
+            "value": 0.12290833703539168
+          },
+          "marked_spans": 2571,
+          "precision": {
+            "high": 0.11349915479352814,
+            "low": 0.08619186248972713,
+            "value": 0.09923481587757053
+          },
+          "present": 1244,
+          "present_recall": {
+            "high": 0.1829058101082011,
+            "low": 0.14143418171117933,
+            "value": 0.161415791520809
+          },
+          "question_accuracy": {
+            "high": 0.07269260770848714,
+            "low": 0.05435540069686411,
+            "value": 0.06312769010043041
+          },
+          "questions": 4182
+        },
+        "run_id": "2026-12-27T19-50-40Z_contracts_test_word_ranker_always_quotes",
+        "split_sha256": "a86e46a89e6abfd9768b9bfe2b905b639cb8383ba6b613efdd4e3eebd45f1c58"
+      }
+    }
+  },
+  "notes": "scores are copied from the results file of each system",
+  "run_id": "2026-12-27T19-50-45Z_contracts_test",
+  "schema_version": 1,
+  "sync_sha": null,
+  "timestamp_utc": "2026-12-27T19:50:45Z"
+}
