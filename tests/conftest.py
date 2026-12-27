@@ -1,5 +1,7 @@
 """Shared fixtures."""
 
+import logging
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -12,6 +14,21 @@ from llmplatform.common.paths import repo_root
 def root() -> Path:
     """Repository root."""
     return repo_root()
+
+
+@pytest.fixture(autouse=True)
+def own_logging() -> Iterator[None]:
+    """
+    Take back the logging of a command after its test.
+
+    A command logs to the standard error of its time. pytest closes that after the test, and every
+    later message would fail on it.
+    """
+    root = logging.getLogger()
+    handlers, level = list(root.handlers), root.level
+    yield
+    root.handlers = handlers
+    root.setLevel(level)
 
 
 @pytest.fixture()

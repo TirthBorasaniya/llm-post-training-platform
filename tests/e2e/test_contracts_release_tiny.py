@@ -1,5 +1,6 @@
 """Checkpoints of a tiny trained model are served as adapters, scored, and released on a CPU."""
 
+import math
 import shutil
 import signal
 import subprocess
@@ -18,7 +19,7 @@ from llmplatform.common.render import render_block
 from llmplatform.contracts import cli as contracts_cli
 from llmplatform.contracts import predict, release_cli
 from llmplatform.contracts.adapters import lineage, root_model, served_adapter
-from llmplatform.contracts.answers import format_answer
+from llmplatform.contracts.answers import format_answer, parse_answer
 from llmplatform.contracts.checkpoints import (
     check_answers,
     checkpoints_of,
@@ -29,12 +30,20 @@ from llmplatform.contracts.cli import ledger_path, predictions_path
 from llmplatform.contracts.confidence import ConfidenceModel
 from llmplatform.contracts.handoff import SmallCost
 from llmplatform.contracts.large_model import load_large_model_config
-from llmplatform.contracts.predict import hf_answerer, questions_of, server_answerer
+from llmplatform.contracts.predict import (
+    collect,
+    hf_answerer,
+    questions_of,
+    server_answerer,
+)
 from llmplatform.contracts.release_config import load_release_config
 from llmplatform.contracts.releases import Evidence, ReleaseStore, build_release
+from llmplatform.contracts.sealed_test import release_predictions
 from llmplatform.contracts.source import Corpus
 from llmplatform.contracts.split import Split, SplitRow
+from llmplatform.contracts.windows import Window
 from llmplatform.smoke.contracts import (
+    CLAUSES,
     GRPO_OVERRIDES,
     QUESTIONS,
     SFT_OVERRIDES,
@@ -310,7 +319,14 @@ def test_handoff_command_uses_the_token_probabilities_of_a_server(
     assert release_cli.main(["handoff", "--name", "sft/checkpoint-150", "--no-large"]) == 0
     metrics = read_json(commands / "contracts/handoff/sft/checkpoint-150.json")["metrics"]
     assert metrics["answers_sha256"] == points[-1]["predictions_sha256"]
-    assert metrics["chosen"] == {"threshold": 0.0, "handed_off": 0.0}
+    # without a large model an unsure quote becomes "none", but only when the F1 gains from it; how
+    # many do depends on what the tiny model learned
+    assert metrics["before"]["f1"] == points[-1]["overall"]["f1"]
+    assert metrics["after"]["questions"] == metrics["before"]["questions"]
+    chosen = metrics["chosen"]
+    gain = metrics["f1_on_the_same_contracts"] - (metrics["before"]["f1"]["value"] or 0.0)
+    assert gain >= 0
+    assert (chosen["threshold"] > 0) is (chosen["handed_off"] > 0) is (gain > 0)
     assert (
         metrics["answers"] == len(prompts_of(data))
         and 0 <= metrics["calibration"]["all"]["error"] < 1
@@ -349,6 +365,42 @@ def test_handoff_command_uses_the_token_probabilities_of_a_server(
     assert "| chosen |" in table and "| 100% | 100.0% | 1.000" in table
 
 
+def saved_answer(window: Window, clause: str, quotes: list[str], sure: float) -> dict[str, Any]:
+    """Return a saved answer whose first token has the probability ``sure``."""
+    first, other = ('["', "[]") if quotes else ("[]", '["')
+    return {
+        "title": window.title,
+        "window": window.index,
+        "start": window.start,
+        "end": window.end,
+        "clause": clause,
+        "answer": format_answer(quotes),
+        "tokens": 4,
+        "mean_logprob": math.log(sure) / 4,
+        "min_logprob": math.log(sure),
+        "first": {first: math.log(sure), other: math.log(1 - sure)},
+    }
+
+
+def rows_with_unsure_quotes(data: SmallData) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """
+    Return answers that are right, except for unsure quotes where there is no clause.
+
+    The second list has the same answers with "none" in place of those quotes.
+    """
+    texts = {contract.title: contract.text for contract in data.validation}
+    given, cautious = [], []
+    questions = questions_of(data.validation, data.windows, QUESTIONS)
+    for number, (window, clause, _) in enumerate(questions):
+        text = texts[window.title][window.start : window.end]
+        right = [CLAUSES[clause]] if CLAUSES[clause] in text else []
+        unsure = not right and number % 3 == 0
+        quotes, sure = ([text[:20].strip()], 0.55) if unsure else (right, 0.98)
+        given.append(saved_answer(window, clause, quotes, sure))
+        cautious.append(saved_answer(window, clause, right, 0.98))
+    return given, cautious
+
+
 def test_a_checkpoint_becomes_a_release(
     commands: Path, data: SmallData, sft: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -365,13 +417,24 @@ def test_a_checkpoint_becomes_a_release(
     with pytest.raises(SystemExit, match="no answers to fit"):
         release_cli.main(["handoff", "--name", "fast/checkpoint-2", "--no-large"])
     assert release_cli.main(["checkpoints", "--run", sft.name, "--base-url", URL]) == 0
+    # answers with a known weakness, because it depends on the machine what the tiny model learns
+    given, cautious = rows_with_unsure_quotes(data)
+    write_jsonl(predictions_path(commands.parent / "data", system, "validation"), given)
     assert release_cli.main(["gate", "--candidate", system, "--released", system]) == 0
     assert release_cli.main(["handoff", "--name", system, "--no-large"]) == 0
     assert release_cli.main(package) == 0
     assert release_cli.main(["releases", "--activate", "v1"]) == 0
     release = release_cli._release_store().current()
     assert release is not None and release.system == system
-    assert release.base_model == str(data.base) and release.threshold == 0.0
+    assert release.base_model == str(data.base) and release.large_model is None
+    # it carries the threshold of its hand-off report and gives up exactly the unsure quotes
+    report = read_json(commands / f"contracts/handoff/{system}.json")["metrics"]
+    assert release.threshold == report["chosen"]["threshold"] > 0
+    served, summary = release_predictions(evaluation_set(data), release, given, None, 10)
+    assert served == collect(data.validation, cautious)[0]
+    assert served != collect(data.validation, given)[0]
+    dropped = sum(a["answer"] != b["answer"] for a, b in zip(given, cautious, strict=True))
+    assert summary["handoff"]["share"] == dropped / len(given) > 0
     with pytest.raises(SystemExit, match="no earlier release"):
         release_cli.main(["releases", "--rollback"])
     with pytest.raises(SystemExit, match="is not a checkpoint"):
@@ -446,7 +509,8 @@ def test_sealed_test_scores_the_release_with_its_adapter_and_hand_off(
     split_sha256 = sha256_file(root / data.config.split.file)
     store, adapter = ReleaseStore(commands.parent / "releases"), sft / "checkpoint-150"
 
-    def build(name: str, threshold: float, released: str) -> None:
+    def build(name: str, threshold: float, released: str, o_large: bool = True) -> None:
+        large: dict[str, Any] = {"large_model": "large", "large_settings_sha256": "settings"}
         proof = Evidence(
             f"system-{name}",
             sha256_file(adapter / "adapter_model.safetensors"),
@@ -455,7 +519,8 @@ def test_sealed_test_scores_the_release_with_its_adapter_and_hand_off(
             {"answers_sha256": "a", "split_sha256": split_sha256}
             | {"confidence": ConfidenceModel.constant(0.7).to_dict()}
             | {"chosen": {"threshold": threshold}}
-            | {"large_model": "large", "large_settings_sha256": "settings"},
+            # a report about abstaining has the scores after it instead of a large model
+            | (large if o_large else {"after": {}}),
         )
         build_release(store, name, adapter, proof, split_sha256)
 
@@ -463,7 +528,8 @@ def test_sealed_test_scores_the_release_with_its_adapter_and_hand_off(
         url = ["--base-url", URL] if command == "test-answers" else []
         return release_cli.main([command, "--release", name, *url])
 
-    serve_locally(monkeypatch, TinyServer(data.base, ANSWER_TOKENS, {"v1": adapter, "v2": adapter}))
+    names = ("v1", "v2", "v3")
+    serve_locally(monkeypatch, TinyServer(data.base, ANSWER_TOKENS, dict.fromkeys(names, adapter)))
     build("v1", 0.0, "base_1_5b")
     with pytest.raises(SystemExit, match="not in use"):
         run("test-answers", "v1")
@@ -499,9 +565,26 @@ def test_sealed_test_scores_the_release_with_its_adapter_and_hand_off(
     handed = read_json(commands / "contracts/test/v2-release.json")["metrics"]
     assert handed["overall"]["f1"]["value"] == 1.0 and handed["handoff"]["share"] == 1.0
     assert handed["handoff"]["small_only"]["f1"] == expected["f1"]
+
+    # without a large model the same threshold turns every quote into "none"
+    build("v3", 0.8, "system-v2", o_large=False)
+    store.activate("v3")
+    assert run("test-answers", "v3") == 0 and run("test", "v3") == 0
+    careful = read_json(commands / "contracts/test/v3-release.json")["metrics"]
+    assert careful["overall"]["absent_accuracy"]["value"] == 1.0
+    assert careful["overall"]["present_recall"]["value"] == 0.0
+    answers = read_jsonl(predictions_path(commands.parent / "data", "v3", "test"))
+    quoting = sum(bool(parse_answer(row["answer"])) for row in answers)
+    assert careful["handoff"]["share"] == quoting / len(answers)
+    assert careful["handoff"]["small_only"]["f1"] == expected["f1"]
+    with pytest.raises(SystemExit, match="already opened"):
+        run("test", "v3")
+
     assert contracts_cli.main(["summary", "--split", "test"]) == 0
     table = render_block("contracts_test", commands)
     assert "| v2-release | 1.000" in table and "100.0% of the window questions go to large" in table
+    if quoting:
+        assert 'of the window questions are answered "none" for being unsure' in table
 
 
 def test_sealed_test_refuses_answers_of_another_adapter(
