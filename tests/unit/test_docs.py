@@ -145,6 +145,8 @@ def test_workflows_run_on_every_change(root: Path) -> None:
         data = yaml.safe_load(path.read_text())
         triggers = data.get(True, data.get("on"))
         assert set(triggers) >= {"push", "pull_request"}, path.name
+        # work on a branch is tested without a pull request
+        assert triggers["push"] == {"branches": ["**"]}, path.name
 
 
 def test_ci_requires_every_launch_check(root: Path) -> None:
