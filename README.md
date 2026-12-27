@@ -194,9 +194,17 @@ Validation scores, not test scores. The confidence model and the threshold for a
 
 ### Training cost
 
-`make contracts-checkpoints RUN_NAME=<run>` scores every checkpoint of a run as an adapter on one server, and `make contracts-release-summary` compares runs by the training time they need for the same F1.
+`make contracts-checkpoints RUN_NAME=<run>` scores every checkpoint of a run as an adapter on one server, and `make contracts-release-summary` compares runs by the training time they need for the same F1. `contracts_grpo` starts from the finished SFT model, so it is past the target before its first step and its hours come on top of those of SFT. It keeps only its last four checkpoints, and its hours to the target are those of the first one kept. Checkpoints are served as adapters, and the runs in the validation table as merged weights, which are rounded. The last checkpoint of a run can therefore score slightly differently here (D-028).
 
 <!-- results:contracts_checkpoints:start -->
+
+Every checkpoint answered all validation questions. The target is F1 0.516, which contracts_sft had after 1 epoch. GPU hours are training time without restarts, and compare only runs on one GPU type.
+
+| Run | Checkpoints | Best F1 | Last F1 | GPU hours | GPU hours to target | Million tokens to target |
+|---|---|---|---|---|---|---|
+| contracts_grpo | 4 | 0.537 (0.504 to 0.571) at step 350 | 0.467 (0.434 to 0.503) at step 496 | 4.15 | 2.95 | 46.5 |
+| contracts_sft | 8 | 0.551 (0.518 to 0.586) at step 1750 | 0.550 (0.518 to 0.585) at step 1906 | 1.18 | 0.62 | 36.1 |
+
 <!-- results:contracts_checkpoints:end -->
 
 `make contracts-check` measures the speed and memory of each training path and projects the length of its full run.
@@ -220,6 +228,9 @@ Serving answered 75 questions per second.
 `make contracts-handoff SYSTEM=<run>/checkpoint-<step>` fits the confidence and compares every threshold on the saved answers of both models, without new requests.
 
 <!-- results:contracts_handoff:start -->
+
+contracts_sft/checkpoint-1906: the calibration error of its confidence is 0.001, and 0.056 for its raw token probabilities.
+
 <!-- results:contracts_handoff:end -->
 
 ### Serving under load
@@ -238,6 +249,7 @@ Serving answered 75 questions per second.
 - GRPO rewards are not rescaled, and a guard refuses a weak start and ends a collapse (D-022, D-042).
 - The first GRPO run was trained on too many windows with a clause and scores below SFT, so SFT is released (D-052).
 - Unsure answers become "none" below a threshold that is judged on companies it was not chosen on (D-051).
+- The first release has to replace word matching. It passes that gate with one weaker clause type, and only narrowly on absent clauses (D-053, D-055).
 - The gate asks for proof that a candidate is not worse overall, and blocks a slice only on a certain drop, because 82 contracts cannot show more (D-029, D-033).
 - Single answers are handed off and not whole contracts, because almost every contract has an uncertain answer (D-030).
 - The test split scores a release as it is served, once (D-034).

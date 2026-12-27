@@ -1,0 +1,407 @@
+{
+  "config_path": "configs/contracts/release.yaml",
+  "config_sha256": "d20fff8b29178586f378c2f24a2df17dc201685e9b07c2c1597fb7b1cd35c6da",
+  "environment": {
+    "hardware": {
+      "cpu": "x86_64 x86_64",
+      "cuda": "12.9",
+      "driver": "570.86.15",
+      "gpu_count": 1,
+      "gpu_hourly_usd": 5.7,
+      "gpu_memory_gb": 140.4,
+      "gpu_model": "NVIDIA H200",
+      "price_date": "2026-10-07",
+      "price_source": "uvik.net/blog/gpu-price-index",
+      "provider_label": "slurm cluster"
+    },
+    "packages": {
+      "numpy": "2.4.6",
+      "torch": "2.13.0+cu129",
+      "transformers": "5.19.0",
+      "vllm": "0.32.0+cu129"
+    },
+    "python": "3.11.18",
+    "runtime": "venv"
+  },
+  "git_sha": "717b496",
+  "metrics": {
+    "points": [
+      {
+        "adapter_sha256": "86b00a249aa236da159c41eca8689c42cc82294303c2e62e9e819722f38d9a62",
+        "answers": {
+          "answers": 25666,
+          "malformed": 156,
+          "quotes": 3352,
+          "quotes_not_in_text": 87
+        },
+        "epoch": 0.2623294858342078,
+        "gpu_hours": 0.15573522991529898,
+        "overall": {
+          "absent": 2158,
+          "absent_accuracy": {
+            "high": 0.8063208992574282,
+            "low": 0.7441155157333439,
+            "value": 0.7761816496756255
+          },
+          "absent_share": 0.6418798334324807,
+          "f1": {
+            "high": 0.44205148701252195,
+            "low": 0.3680095549613955,
+            "value": 0.40295017089404567
+          },
+          "marked_spans": 2407,
+          "precision": {
+            "high": 0.3978375580060875,
+            "low": 0.3133689795202881,
+            "value": 0.3553299492385787
+          },
+          "present": 1204,
+          "present_recall": {
+            "high": 0.5029581259300598,
+            "low": 0.43041483340298026,
+            "value": 0.46530951391773995
+          },
+          "question_accuracy": {
+            "high": 0.6535519490295914,
+            "low": 0.5744834874206017,
+            "value": 0.6142177275431291
+          },
+          "questions": 3362
+        },
+        "predictions_sha256": "97d16862693f5ba5f03098653a83845a4ad5b8df12b737cc05f29799829619a6",
+        "step": 250,
+        "tokens": 9057612
+      },
+      {
+        "adapter_sha256": "0815c754021ffbd67310b0e87ed71582c1c765e4c4ea6341076b5691e9d602e5",
+        "answers": {
+          "answers": 25666,
+          "malformed": 119,
+          "quotes": 4743,
+          "quotes_not_in_text": 91
+        },
+        "epoch": 0.5246589716684156,
+        "gpu_hours": 0.3111881269413991,
+        "overall": {
+          "absent": 2158,
+          "absent_accuracy": {
+            "high": 0.715565127740255,
+            "low": 0.6322973028554976,
+            "value": 0.6742354031510658
+          },
+          "absent_share": 0.6418798334324807,
+          "f1": {
+            "high": 0.4471843777014765,
+            "low": 0.38233773796895254,
+            "value": 0.41422901661031897
+          },
+          "marked_spans": 2407,
+          "precision": {
+            "high": 0.35442124624681987,
+            "low": 0.2899073859017536,
+            "value": 0.3205186533212011
+          },
+          "present": 1204,
+          "present_recall": {
+            "high": 0.6222572879842174,
+            "low": 0.5462500742910259,
+            "value": 0.5853759867054424
+          },
+          "question_accuracy": {
+            "high": 0.6121673268014731,
+            "low": 0.5276271611608521,
+            "value": 0.5690065437239739
+          },
+          "questions": 3362
+        },
+        "predictions_sha256": "3d2981220df30ecccd747062bd819e2f37f33dec0737e23b6d19e2b4bbec9a76",
+        "step": 500,
+        "tokens": 18084064
+      },
+      {
+        "adapter_sha256": "80c84c2bdbd0e84a9a3f75a097e05ebdb0feeb5ba954d2da6bafb9601419806d",
+        "answers": {
+          "answers": 25666,
+          "malformed": 146,
+          "quotes": 5378,
+          "quotes_not_in_text": 123
+        },
+        "epoch": 0.7869884575026233,
+        "gpu_hours": 0.4663527283950114,
+        "overall": {
+          "absent": 2158,
+          "absent_accuracy": {
+            "high": 0.6934502763449142,
+            "low": 0.608896895174511,
+            "value": 0.6529193697868396
+          },
+          "absent_share": 0.6418798334324807,
+          "f1": {
+            "high": 0.4310729630378259,
+            "low": 0.3605491325577265,
+            "value": 0.39484286865431106
+          },
+          "marked_spans": 2407,
+          "precision": {
+            "high": 0.3278616495077997,
+            "low": 0.25897713033968256,
+            "value": 0.29172454852153207
+          },
+          "present": 1204,
+          "present_recall": {
+            "high": 0.646114025409122,
+            "low": 0.5784114638209429,
+            "value": 0.6107187370170336
+          },
+          "question_accuracy": {
+            "high": 0.5954106449242398,
+            "low": 0.5109439341146659,
+            "value": 0.5517549077929804
+          },
+          "questions": 3362
+        },
+        "predictions_sha256": "8af7d309050fe68603c286ff51f0005b7a4f99f32ff1df07cac0f69ebc26b77b",
+        "step": 750,
+        "tokens": 27104656
+      },
+      {
+        "adapter_sha256": "737fa96bc358ab3905a0bb5a7e18f777ffffc520fe32f96c1ceb9dc67278a915",
+        "answers": {
+          "answers": 25666,
+          "malformed": 48,
+          "quotes": 3306,
+          "quotes_not_in_text": 37
+        },
+        "epoch": 1.0493179433368311,
+        "gpu_hours": 0.621053360103332,
+        "overall": {
+          "absent": 2158,
+          "absent_accuracy": {
+            "high": 0.8169530974876784,
+            "low": 0.7576757368645168,
+            "value": 0.788693234476367
+          },
+          "absent_share": 0.6418798334324807,
+          "f1": {
+            "high": 0.5480346201769456,
+            "low": 0.4848347449557341,
+            "value": 0.5160701241782323
+          },
+          "marked_spans": 2407,
+          "precision": {
+            "high": 0.4982622844260137,
+            "low": 0.4258919292040889,
+            "value": 0.4604105571847507
+          },
+          "present": 1204,
+          "present_recall": {
+            "high": 0.6218553258842137,
+            "low": 0.549694559875612,
+            "value": 0.5870378063980058
+          },
+          "question_accuracy": {
+            "high": 0.7036301758366421,
+            "low": 0.6338488994646044,
+            "value": 0.669244497323022
+          },
+          "questions": 3362
+        },
+        "predictions_sha256": "2ae354c449e5bef04303db64ac383d52d1a2f26b259d42cf3a3b50821537193b",
+        "step": 1000,
+        "tokens": 36122876
+      },
+      {
+        "adapter_sha256": "cbdc6bd772c722be573057386b47d8d33513aca21834ca94e5bb41f902472d00",
+        "answers": {
+          "answers": 25666,
+          "malformed": 44,
+          "quotes": 3059,
+          "quotes_not_in_text": 46
+        },
+        "epoch": 1.311647429171039,
+        "gpu_hours": 0.774977298800853,
+        "overall": {
+          "absent": 2158,
+          "absent_accuracy": {
+            "high": 0.8701015540349991,
+            "low": 0.8189651947716915,
+            "value": 0.8461538461538461
+          },
+          "absent_share": 0.6418798334324807,
+          "f1": {
+            "high": 0.5847785519385694,
+            "low": 0.5159464087756748,
+            "value": 0.549266247379455
+          },
+          "marked_spans": 2407,
+          "precision": {
+            "high": 0.5526270494520601,
+            "low": 0.4662501963879937,
+            "value": 0.5073943661971831
+          },
+          "present": 1204,
+          "present_recall": {
+            "high": 0.633110143116016,
+            "low": 0.562497820781032,
+            "value": 0.5986705442459493
+          },
+          "question_accuracy": {
+            "high": 0.7397473207686622,
+            "low": 0.6743853507979525,
+            "value": 0.7079119571683522
+          },
+          "questions": 3362
+        },
+        "predictions_sha256": "7ec8f0f6b99f543602e239a0656cff0dac0294e1e81522eb001a611d64f433c3",
+        "step": 1250,
+        "tokens": 45158620
+      },
+      {
+        "adapter_sha256": "a84149729dc1922a82e7316c2e171fd0a2eaad096580e632dc29640fd24f8a08",
+        "answers": {
+          "answers": 25666,
+          "malformed": 63,
+          "quotes": 3429,
+          "quotes_not_in_text": 50
+        },
+        "epoch": 1.5739769150052467,
+        "gpu_hours": 0.9293469987516679,
+        "overall": {
+          "absent": 2158,
+          "absent_accuracy": {
+            "high": 0.7983240005357453,
+            "low": 0.7304228667848434,
+            "value": 0.7664504170528267
+          },
+          "absent_share": 0.6418798334324807,
+          "f1": {
+            "high": 0.5641756153955184,
+            "low": 0.49829236050683606,
+            "value": 0.5306122448979592
+          },
+          "marked_spans": 2407,
+          "precision": {
+            "high": 0.5051219297125064,
+            "low": 0.43068678271581246,
+            "value": 0.46618433469644543
+          },
+          "present": 1204,
+          "present_recall": {
+            "high": 0.6536822384331366,
+            "low": 0.5774308486230013,
+            "value": 0.6157041960947237
+          },
+          "question_accuracy": {
+            "high": 0.6949820659971305,
+            "low": 0.6199116239580117,
+            "value": 0.6579417013682332
+          },
+          "questions": 3362
+        },
+        "predictions_sha256": "cc8fb3fd14443f5dd3cdcac6ec3e72d51fc24791f7aa9af0adf56bc1a1a73119",
+        "step": 1500,
+        "tokens": 54189160
+      },
+      {
+        "adapter_sha256": "0f2ad07a2892057652cee5e9ba6e4cdace4d9084284e177133b66a90eae91db4",
+        "answers": {
+          "answers": 25666,
+          "malformed": 49,
+          "quotes": 3299,
+          "quotes_not_in_text": 31
+        },
+        "epoch": 1.8363064008394545,
+        "gpu_hours": 1.0831950053636359,
+        "overall": {
+          "absent": 2158,
+          "absent_accuracy": {
+            "high": 0.8378426748896547,
+            "low": 0.776710559757033,
+            "value": 0.8086190917516218
+          },
+          "absent_share": 0.6418798334324807,
+          "f1": {
+            "high": 0.5861512913689849,
+            "low": 0.5175875815484199,
+            "value": 0.5514463566459172
+          },
+          "marked_spans": 2407,
+          "precision": {
+            "high": 0.5351473564277878,
+            "low": 0.4533675088607986,
+            "value": 0.492962356792144
+          },
+          "present": 1204,
+          "present_recall": {
+            "high": 0.6599684154269393,
+            "low": 0.5903666045259216,
+            "value": 0.6256751142501039
+          },
+          "question_accuracy": {
+            "high": 0.7226356819722479,
+            "low": 0.6526578170091247,
+            "value": 0.6882807852468769
+          },
+          "questions": 3362
+        },
+        "predictions_sha256": "37dac60b7ace827925e916d4db948ec93d65285a7ee4c1e6c427efcc9875df28",
+        "step": 1750,
+        "tokens": 63212412
+      },
+      {
+        "adapter_sha256": "8cc6496825fb57cc8e911f703127b117471bfbfeb0d9d3ea8ea9dc53c6037a4d",
+        "answers": {
+          "answers": 25666,
+          "malformed": 52,
+          "quotes": 3279,
+          "quotes_not_in_text": 33
+        },
+        "epoch": 2.0,
+        "gpu_hours": 1.1793048604047442,
+        "overall": {
+          "absent": 2158,
+          "absent_accuracy": {
+            "high": 0.8378762824096231,
+            "low": 0.7785103475352909,
+            "value": 0.8095458758109361
+          },
+          "absent_share": 0.6418798334324807,
+          "f1": {
+            "high": 0.5847842508490194,
+            "low": 0.5176108594680061,
+            "value": 0.5504957767168565
+          },
+          "marked_spans": 2407,
+          "precision": {
+            "high": 0.5339809990766526,
+            "low": 0.45583087131085614,
+            "value": 0.49325435998683775
+          },
+          "present": 1204,
+          "present_recall": {
+            "high": 0.6579356392984372,
+            "low": 0.5872394595854418,
+            "value": 0.622766929788118
+          },
+          "question_accuracy": {
+            "high": 0.7225438829551694,
+            "low": 0.6531775465176696,
+            "value": 0.6885782272456871
+          },
+          "questions": 3362
+        },
+        "predictions_sha256": "0aa5a0f6591611fd3cfee5ae45b9cdb92151ffb796b93d90f71d74afbb210306",
+        "step": 1906,
+        "tokens": 68848130
+      }
+    ],
+    "run": "contracts_sft",
+    "split": "validation",
+    "split_sha256": "a86e46a89e6abfd9768b9bfe2b905b639cb8383ba6b613efdd4e3eebd45f1c58"
+  },
+  "notes": "every validation question, answered by each checkpoint as an adapter on the base model",
+  "run_id": "2026-12-27T05-20-13Z_contracts_checkpoints_contracts_sft",
+  "schema_version": 1,
+  "sync_sha": null,
+  "timestamp_utc": "2026-12-27T05:20:13Z"
+}

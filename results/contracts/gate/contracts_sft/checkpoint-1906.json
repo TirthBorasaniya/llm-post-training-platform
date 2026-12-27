@@ -1,0 +1,549 @@
+{
+  "config_path": "configs/contracts/release.yaml",
+  "config_sha256": "d20fff8b29178586f378c2f24a2df17dc201685e9b07c2c1597fb7b1cd35c6da",
+  "environment": {
+    "hardware": {
+      "cpu": "x86_64 x86_64",
+      "cuda": null,
+      "driver": null,
+      "gpu_count": 0,
+      "gpu_hourly_usd": null,
+      "gpu_memory_gb": null,
+      "gpu_model": "none",
+      "price_date": null,
+      "price_source": null,
+      "provider_label": "slurm cluster"
+    },
+    "packages": {
+      "numpy": "2.4.6"
+    },
+    "python": "3.11.18",
+    "runtime": null
+  },
+  "git_sha": "717b496",
+  "metrics": {
+    "better": true,
+    "blocks": [],
+    "candidate": "contracts_sft/checkpoint-1906",
+    "candidate_sha256": "0aa5a0f6591611fd3cfee5ae45b9cdb92151ffb796b93d90f71d74afbb210306",
+    "candidate_threshold": 0.14329418395329244,
+    "chance_limit": 0.0015151515151515152,
+    "overall": {
+      "absent_accuracy": {
+        "blocks": false,
+        "candidate": 0.8892493049119555,
+        "difference": {
+          "high": 0.005560897883878893,
+          "low": -0.02990678875544283,
+          "value": -0.012048192771084376
+        },
+        "released": 0.9012974976830399
+      },
+      "f1": {
+        "blocks": false,
+        "candidate": 0.5771960958296362,
+        "difference": {
+          "high": 0.37695075514792353,
+          "low": 0.33134172327753914,
+          "value": 0.35374541209382004
+        },
+        "released": 0.2234506837358161
+      },
+      "present_recall": {
+        "blocks": false,
+        "candidate": 0.5405068550062319,
+        "difference": {
+          "high": 0.41084943803600854,
+          "low": 0.3497286018457548,
+          "value": 0.3809721645201496
+        },
+        "released": 0.15953469048608226
+      }
+    },
+    "released": "word_ranker",
+    "released_sha256": "f0c4da2c861a84d23da63278cbfd0d565f93a453079ebb48dcb60d12c24daf0e",
+    "released_threshold": 0.0,
+    "slices": [
+      {
+        "candidate": 0.2608695652173913,
+        "chance": null,
+        "difference": 0.2608695652173913,
+        "kind": "clause",
+        "name": "Affiliate License-Licensee",
+        "present": 9,
+        "released": 0.0
+      },
+      {
+        "candidate": 0.1694915254237288,
+        "chance": null,
+        "difference": 0.1694915254237288,
+        "kind": "clause",
+        "name": "Affiliate License-Licensor",
+        "present": 6,
+        "released": 0.0
+      },
+      {
+        "candidate": 0.810126582278481,
+        "chance": 1.0,
+        "difference": 0.810126582278481,
+        "kind": "clause",
+        "name": "Agreement Date",
+        "present": 80,
+        "released": 0.0
+      },
+      {
+        "candidate": 0.710204081632653,
+        "chance": 1.0,
+        "difference": 0.2204081632653061,
+        "kind": "clause",
+        "name": "Anti-Assignment",
+        "present": 69,
+        "released": 0.4897959183673469
+      },
+      {
+        "candidate": 0.5502183406113537,
+        "chance": 1.0,
+        "difference": 0.367291511343061,
+        "kind": "clause",
+        "name": "Audit Rights",
+        "present": 38,
+        "released": 0.18292682926829268
+      },
+      {
+        "candidate": 0.6919831223628692,
+        "chance": 1.0,
+        "difference": 0.2558129095969117,
+        "kind": "clause",
+        "name": "Cap On Liability",
+        "present": 54,
+        "released": 0.43617021276595747
+      },
+      {
+        "candidate": 0.45977011494252873,
+        "chance": 0.9998000199980002,
+        "difference": 0.4227330779054917,
+        "kind": "clause",
+        "name": "Change Of Control",
+        "present": 21,
+        "released": 0.037037037037037035
+      },
+      {
+        "candidate": 0.1568627450980392,
+        "chance": null,
+        "difference": 0.1568627450980392,
+        "kind": "clause",
+        "name": "Competitive Restriction Exception",
+        "present": 18,
+        "released": 0.0
+      },
+      {
+        "candidate": 0.5945945945945946,
+        "chance": null,
+        "difference": 0.23095823095823098,
+        "kind": "clause",
+        "name": "Covenant Not To Sue",
+        "present": 14,
+        "released": 0.36363636363636365
+      },
+      {
+        "candidate": 0.30409356725146197,
+        "chance": 1.0,
+        "difference": 0.2321511212082965,
+        "kind": "clause",
+        "name": "Document Name",
+        "present": 82,
+        "released": 0.07194244604316546
+      },
+      {
+        "candidate": 0.631578947368421,
+        "chance": 1.0,
+        "difference": 0.567062818336163,
+        "kind": "clause",
+        "name": "Effective Date",
+        "present": 64,
+        "released": 0.06451612903225806
+      },
+      {
+        "candidate": 0.5611510791366906,
+        "chance": 1.0,
+        "difference": 0.5355100534956649,
+        "kind": "clause",
+        "name": "Exclusivity",
+        "present": 31,
+        "released": 0.02564102564102564
+      },
+      {
+        "candidate": 0.8441558441558441,
+        "chance": 0.9999000099990001,
+        "difference": 0.20711880711880704,
+        "kind": "clause",
+        "name": "Expiration Date",
+        "present": 69,
+        "released": 0.6370370370370371
+      },
+      {
+        "candidate": 0.9625,
+        "chance": 1.0,
+        "difference": 0.12112068965517242,
+        "kind": "clause",
+        "name": "Governing Law",
+        "present": 74,
+        "released": 0.8413793103448276
+      },
+      {
+        "candidate": 0.6571428571428571,
+        "chance": 1.0,
+        "difference": 0.3686813186813187,
+        "kind": "clause",
+        "name": "Insurance",
+        "present": 33,
+        "released": 0.28846153846153844
+      },
+      {
+        "candidate": 0.46464646464646464,
+        "chance": 0.9979002099790021,
+        "difference": 0.38621509209744503,
+        "kind": "clause",
+        "name": "Ip Ownership Assignment",
+        "present": 22,
+        "released": 0.0784313725490196
+      },
+      {
+        "candidate": 0.5454545454545454,
+        "chance": null,
+        "difference": 0.17045454545454541,
+        "kind": "clause",
+        "name": "Irrevocable Or Perpetual License",
+        "present": 12,
+        "released": 0.375
+      },
+      {
+        "candidate": 0.37735849056603776,
+        "chance": null,
+        "difference": 0.37735849056603776,
+        "kind": "clause",
+        "name": "Joint Ip Ownership",
+        "present": 10,
+        "released": 0.0
+      },
+      {
+        "candidate": 0.6451612903225806,
+        "chance": 1.0,
+        "difference": 0.40071684587813616,
+        "kind": "clause",
+        "name": "License Grant",
+        "present": 44,
+        "released": 0.24444444444444444
+      },
+      {
+        "candidate": 0.6060606060606061,
+        "chance": null,
+        "difference": 0.6060606060606061,
+        "kind": "clause",
+        "name": "Liquidated Damages",
+        "present": 15,
+        "released": 0.0
+      },
+      {
+        "candidate": 0.37037037037037035,
+        "chance": 1.0,
+        "difference": 0.3319088319088319,
+        "kind": "clause",
+        "name": "Minimum Commitment",
+        "present": 26,
+        "released": 0.038461538461538464
+      },
+      {
+        "candidate": 0.3157894736842105,
+        "chance": null,
+        "difference": 0.3157894736842105,
+        "kind": "clause",
+        "name": "Most Favored Nation",
+        "present": 7,
+        "released": 0.0
+      },
+      {
+        "candidate": 0.22727272727272727,
+        "chance": null,
+        "difference": 0.04545454545454544,
+        "kind": "clause",
+        "name": "No-Solicit Of Customers",
+        "present": 8,
+        "released": 0.18181818181818182
+      },
+      {
+        "candidate": 0.8387096774193549,
+        "chance": null,
+        "difference": 0.21802002224694106,
+        "kind": "clause",
+        "name": "No-Solicit Of Employees",
+        "present": 11,
+        "released": 0.6206896551724138
+      },
+      {
+        "candidate": 0.49056603773584906,
+        "chance": 0.9993000699930007,
+        "difference": 0.409484956654768,
+        "kind": "clause",
+        "name": "Non-Compete",
+        "present": 25,
+        "released": 0.08108108108108109
+      },
+      {
+        "candidate": 0.4186046511627907,
+        "chance": null,
+        "difference": 0.3659730722154223,
+        "kind": "clause",
+        "name": "Non-Disparagement",
+        "present": 8,
+        "released": 0.05263157894736842
+      },
+      {
+        "candidate": 0.4819277108433735,
+        "chance": 0.9983001699830018,
+        "difference": 0.24816147707713973,
+        "kind": "clause",
+        "name": "Non-Transferable License",
+        "present": 24,
+        "released": 0.23376623376623376
+      },
+      {
+        "candidate": 0.7719298245614035,
+        "chance": 0.18888111188881113,
+        "difference": -0.09763539282990086,
+        "kind": "clause",
+        "name": "Notice Period To Terminate Renewal",
+        "present": 23,
+        "released": 0.8695652173913043
+      },
+      {
+        "candidate": 0.6905444126074498,
+        "chance": 1.0,
+        "difference": 0.6780444126074499,
+        "kind": "clause",
+        "name": "Parties",
+        "present": 82,
+        "released": 0.0125
+      },
+      {
+        "candidate": 0.36507936507936506,
+        "chance": 0.9988001199880012,
+        "difference": 0.20578732968113497,
+        "kind": "clause",
+        "name": "Post-Termination Services",
+        "present": 36,
+        "released": 0.1592920353982301
+      },
+      {
+        "candidate": 0.37037037037037035,
+        "chance": null,
+        "difference": 0.37037037037037035,
+        "kind": "clause",
+        "name": "Price Restrictions",
+        "present": 6,
+        "released": 0.0
+      },
+      {
+        "candidate": 0.7252747252747253,
+        "chance": 0.5975402459754025,
+        "difference": 0.01758241758241752,
+        "kind": "clause",
+        "name": "Renewal Term",
+        "present": 36,
+        "released": 0.7076923076923077
+      },
+      {
+        "candidate": 0.4251968503937008,
+        "chance": 1.0,
+        "difference": 0.4251968503937008,
+        "kind": "clause",
+        "name": "Revenue/Profit Sharing",
+        "present": 32,
+        "released": 0.0
+      },
+      {
+        "candidate": 0.35555555555555557,
+        "chance": null,
+        "difference": 0.24888888888888888,
+        "kind": "clause",
+        "name": "Rofr/Rofo/Rofn",
+        "present": 18,
+        "released": 0.10666666666666667
+      },
+      {
+        "candidate": 0.2,
+        "chance": null,
+        "difference": 0.2,
+        "kind": "clause",
+        "name": "Source Code Escrow",
+        "present": 3,
+        "released": 0.0
+      },
+      {
+        "candidate": 0.6888888888888889,
+        "chance": 0.9499050094990501,
+        "difference": 0.15367762128325513,
+        "kind": "clause",
+        "name": "Termination For Convenience",
+        "present": 35,
+        "released": 0.5352112676056338
+      },
+      {
+        "candidate": 0.5882352941176471,
+        "chance": null,
+        "difference": 0.3777089783281734,
+        "kind": "clause",
+        "name": "Third Party Beneficiary",
+        "present": 7,
+        "released": 0.21052631578947367
+      },
+      {
+        "candidate": 0.2033898305084746,
+        "chance": null,
+        "difference": -0.03190428713858423,
+        "kind": "clause",
+        "name": "Uncapped Liability",
+        "present": 16,
+        "released": 0.23529411764705882
+      },
+      {
+        "candidate": 0.20689655172413793,
+        "chance": null,
+        "difference": 0.20689655172413793,
+        "kind": "clause",
+        "name": "Unlimited/All-You-Can-Eat-License",
+        "present": 4,
+        "released": 0.0
+      },
+      {
+        "candidate": 0.20833333333333334,
+        "chance": null,
+        "difference": 0.20833333333333334,
+        "kind": "clause",
+        "name": "Volume Restriction",
+        "present": 14,
+        "released": 0.0
+      },
+      {
+        "candidate": 0.2857142857142857,
+        "chance": null,
+        "difference": 0.2857142857142857,
+        "kind": "clause",
+        "name": "Warranty Duration",
+        "present": 18,
+        "released": 0.0
+      },
+      {
+        "candidate": 0.3437110834371108,
+        "chance": 1.0,
+        "difference": 0.21546151671267408,
+        "kind": "clause",
+        "name": "rare clauses, pooled (19)",
+        "present": 204,
+        "released": 0.12824956672443674
+      },
+      {
+        "candidate": 0.5593934288121314,
+        "chance": 1.0,
+        "difference": 0.36186256461460053,
+        "kind": "type",
+        "name": "alliance and development",
+        "present": 326,
+        "released": 0.19753086419753085
+      },
+      {
+        "candidate": 0.6129753914988815,
+        "chance": 1.0,
+        "difference": 0.3459130769588221,
+        "kind": "type",
+        "name": "distribution and resale",
+        "present": 115,
+        "released": 0.26706231454005935
+      },
+      {
+        "candidate": 0.47843137254901963,
+        "chance": 1.0,
+        "difference": 0.3126855161954285,
+        "kind": "type",
+        "name": "franchise",
+        "present": 44,
+        "released": 0.16574585635359115
+      },
+      {
+        "candidate": 0.593192868719611,
+        "chance": 1.0,
+        "difference": 0.37721014733732156,
+        "kind": "type",
+        "name": "license and intellectual property",
+        "present": 159,
+        "released": 0.2159827213822894
+      },
+      {
+        "candidate": 0.5997552019583844,
+        "chance": 1.0,
+        "difference": 0.3691026981647577,
+        "kind": "type",
+        "name": "marketing and sponsorship",
+        "present": 249,
+        "released": 0.2306525037936267
+      },
+      {
+        "candidate": 0.5572413793103448,
+        "chance": 0.9997000299970003,
+        "difference": 0.3166668730266823,
+        "kind": "type",
+        "name": "services",
+        "present": 187,
+        "released": 0.24057450628366248
+      },
+      {
+        "candidate": 0.6130434782608696,
+        "chance": 1.0,
+        "difference": 0.36662514015198705,
+        "kind": "type",
+        "name": "supply and manufacturing",
+        "present": 124,
+        "released": 0.24641833810888253
+      },
+      {
+        "candidate": 0.648936170212766,
+        "chance": 1.0,
+        "difference": 0.3934416647182605,
+        "kind": "length",
+        "name": "1 of 3, shortest first",
+        "present": 314,
+        "released": 0.2554945054945055
+      },
+      {
+        "candidate": 0.6286594761171033,
+        "chance": 1.0,
+        "difference": 0.35377795952942553,
+        "kind": "length",
+        "name": "2 of 3, shortest first",
+        "present": 405,
+        "released": 0.27488151658767773
+      },
+      {
+        "candidate": 0.5180616740088105,
+        "chance": 1.0,
+        "difference": 0.34151995695923376,
+        "kind": "length",
+        "name": "3 of 3, shortest first",
+        "present": 485,
+        "released": 0.17654171704957677
+      }
+    ],
+    "slices_tested": 33,
+    "split": "validation",
+    "split_sha256": "a86e46a89e6abfd9768b9bfe2b905b639cb8383ba6b613efdd4e3eebd45f1c58",
+    "to_accept": [
+      "clause Notice Period To Terminate Renewal"
+    ],
+    "verdict": "pass"
+  },
+  "notes": "both systems answered every validation question and are judged as they would be served",
+  "run_id": "2026-12-27T05-34-15Z_contracts_gate_contracts_sft_checkpoint-1906",
+  "schema_version": 1,
+  "sync_sha": null,
+  "timestamp_utc": "2026-12-27T05:34:15Z"
+}
