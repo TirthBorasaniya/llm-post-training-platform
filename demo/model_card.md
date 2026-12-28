@@ -17,13 +17,13 @@ The files of a page that reads a contract and quotes the passages for 41 types o
 | File | Content |
 |---|---|
 | `*.gguf` | Qwen2.5-1.5B-Instruct after SFT on clause extraction, quantized to Q4_K_M with llama.cpp |
-| `bundle.json` | checksum of the model, clause definitions, the threshold for unsure quotes with its confidence model, and three example contracts with their finished searches |
+| `bundle.json` | checksum of the model, clause definitions, three example contracts with their finished searches, and under `abstain` the threshold for unsure quotes with its confidence model, once it was fitted |
 
 ## Use
 
 The page downloads both files by their URL. For other programs: the model answers one question at a time. The prompt holds an instruction, up to 2,048 tokens of a contract, the name of a clause type, and its definition, and the answer is a JSON list of exact quotes, or `[]`. The model was trained on this format only, and other prompts were not tested.
 
-An answer says nothing about how sure the model is. The confidence model in `bundle.json` turns the token probabilities of an answer into the probability that it is right, and the page drops a quote below the threshold.
+An answer says nothing about how sure the model is. With `abstain`, the page turns the token probabilities of an answer into the probability that it is right, and drops a quote below the threshold. Without it, the page shows every quote.
 
 ## Scores
 
