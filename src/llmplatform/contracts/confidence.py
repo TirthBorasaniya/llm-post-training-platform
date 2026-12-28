@@ -22,6 +22,8 @@ FEATURES = (
     "mean_logprob_of_quotes",
     "min_logprob_of_quotes",
 )
+# most likely first tokens that are kept with an answer
+FIRST_TOKEN_ALTERNATIVES = 5
 # keeps logits finite
 SMALLEST_PROBABILITY = 1e-6
 RIDGE = 1.0
@@ -30,6 +32,28 @@ NEWTON_TOLERANCE = 1e-9
 
 
 # ============= Answers =============
+
+
+def token_statistics(tokens: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """
+    Reduce token log probabilities to what the confidence model needs.
+
+    The first token separates ``[]`` from the start of a quote, so its alternatives are kept. The
+    token that ends the answer counts as well.
+    """
+    if not tokens:
+        return {}
+    values = [float(token["logprob"]) for token in tokens]
+    return {
+        "tokens": len(values),
+        "mean_logprob": sum(values) / len(values),
+        "min_logprob": min(values),
+        "first": {
+            item["token"]: round(float(item["logprob"]), 6)
+            for item in tokens[0].get("top_logprobs", [])
+            if math.isfinite(float(item["logprob"]))
+        },
+    }
 
 
 @dataclass(frozen=True)
@@ -167,6 +191,43 @@ class ConfidenceModel:
         if list(data["features"]) != list(FEATURES):
             raise ValueError("the saved confidence model uses other features than this code")
         return cls(tuple(data["center"]), tuple(data["scale"]), tuple(data["weights"]))
+
+
+@dataclass(frozen=True)
+class AbstainRule:
+    """
+    Turns a quote into "none" when the model is less sure of it than the threshold.
+
+    The rule belongs to one model file. It decides about a single answer as
+    ``abstain.abstain_report`` decides about all of them.
+    """
+
+    confidence: ConfidenceModel
+    threshold: float
+
+    def keeps(self, row: Mapping[str, Any], broken: bool) -> bool:
+        """
+        Return whether an answer with a quote stays.
+
+        Parameters
+        ----------
+        row : mapping
+            The answer with its ``token_statistics``.
+        broken : bool
+            Whether one of its quotes is not in the window.
+        """
+        features = np.array([answer_features(row, quoted=True)])
+        chance = 0.0 if broken else float(self.confidence.probability(features)[0])
+        return chance >= self.threshold
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return the rule as JSON values."""
+        return {"threshold": self.threshold, "confidence": self.confidence.to_dict()}
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> "AbstainRule":
+        """Read a saved rule, or raise ``ValueError`` when it uses other features."""
+        return cls(ConfidenceModel.from_dict(data["confidence"]), float(data["threshold"]))
 
 
 def _sigmoid(values: np.ndarray) -> np.ndarray:

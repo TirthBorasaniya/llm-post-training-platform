@@ -57,11 +57,14 @@ def test_every_experiment_has_one_block(root: Path) -> None:
     for name in [HEADLINE, *BLOCKS]:
         in_readme = name == HEADLINE or name.startswith("contracts_")
         page = "README.md" if in_readme else "docs/platform.md"
-        page = "docs/DATA.md" if name == "data_manifest" else page
+        pages = {"docs/DATA.md" if name == "data_manifest" else page}
+        if name == "contracts_demo_quality":
+            # the card is uploaded with the model and has to say how good it is
+            pages.add("demo/model_card.md")
         for marker in ("start", "end"):
             block = f"<!-- results:{name}:{marker} -->"
             assert {file: text.count(block) for file, text in texts.items()} == {
-                file: int(file == page) for file in texts
+                file: int(file in pages) for file in texts
             }, name
 
 

@@ -15,7 +15,7 @@ BLOCK_PATTERN = re.compile(
     r"(?P<end><!-- results:(?P=name):end -->)",
     re.DOTALL,
 )
-SCANNED_FILES = ("README.md", "docs/DATA.md", "docs/platform.md")
+SCANNED_FILES = ("README.md", "demo/model_card.md", "docs/DATA.md", "docs/platform.md")
 # what a processor calls itself besides its name
 CPU_EXTRAS = re.compile(r"\((?:R|TM)\)|\bCPU\b|\d+-Core Processor|@.*$")
 # name of a release as it is served in the results of the test split, after the release's own name
@@ -642,6 +642,33 @@ def render_contracts_sizes(result: dict[str, Any]) -> str:
     )
 
 
+def render_contracts_demo_quality(result: dict[str, Any]) -> str:
+    """Validation scores of the clause finder's model next to the model it was made from."""
+    metrics = result["metrics"]
+    names = ("f1", "present_recall", "absent_accuracy")
+    parts = [part for part in ("before", "after") if part in metrics["change"]]
+    rows = []
+    for name, bits in ((metrics["full"], "16"), (metrics["quantized"], "4")):
+        system = metrics["systems"][name]
+        scores = [num(system[part][rate]["value"]) for rate in names for part in parts]
+        rows.append([name, bits, num(metrics["bytes"][name] / (1 << 30), 1), *scores])
+    change = [_with_interval(metrics["change"][part][rate]) for rate in names for part in parts]
+    rows.append(["difference", "", "", *change])
+    headers = ["Model", "Bits per weight", "GiB of weights"]
+    for rate in ("F1", "Recall, clause present", "Accuracy, clause absent"):
+        headers += [rate, "with threshold"][: len(parts)]
+    threshold = (
+        "Each model has a threshold of its own, and the threshold for a company comes from the "
+        "contracts of other companies. "
+        if "after" in parts
+        else ""
+    )
+    text = (
+        f"Validation scores, not test scores. {threshold}Intervals are 95% and resample companies."
+    )
+    return f"{text}\n\n{table(headers, rows)}"
+
+
 def render_contracts_demo_time(result: dict[str, Any]) -> str:
     """Time of a search on the few cores that a free host gives to the clause finder."""
     metrics = result["metrics"]
@@ -827,6 +854,7 @@ BLOCKS: dict[str, Block] = {
     "contracts_handoff": Block("contracts_handoff.json", render_contracts_handoff),
     "contracts_load": Block("contracts_load.json", render_contracts_load),
     "contracts_sizes": Block("contracts_sizes.json", render_contracts_sizes),
+    "contracts_demo_quality": Block("contracts_demo_quality.json", render_contracts_demo_quality),
     "contracts_demo_time": Block("contracts_demo_time.json", render_contracts_demo_time),
     "data_manifest": Block("data_manifest.json", render_data),
 }

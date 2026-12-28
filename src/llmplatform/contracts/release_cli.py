@@ -362,9 +362,12 @@ def cmd_handoff(args: argparse.Namespace) -> int:
         )
     except ValueError as error:
         raise SystemExit(f"error: {error}") from error
+    source = path.with_suffix(".source.json")
+    # checksum of the adapter or model file that gave the answers
+    origin = read_json(source) if source.is_file() else {}
     result = _write(
         result_path(HANDOFF, args.name),
-        {"system": args.name, "answers_sha256": checksum, **report},
+        {"system": args.name, "answers_sha256": checksum, **origin, **report},
         "confidence and threshold are fitted on validation contracts only, on other companies "
         "than those they are applied to; hand-off prices are derived from whole-contract requests",
     )

@@ -7,12 +7,19 @@ import threading
 import time
 from collections.abc import Callable, Generator, Mapping
 from dataclasses import dataclass
-from itertools import takewhile
+from itertools import pairwise, takewhile
 from pathlib import Path
 from typing import Any, Protocol
 
+import numpy as np
+
 from llmplatform.common.hashing import sha256_text
 from llmplatform.contracts.answers import locate, parse_answer, window_prompt
+from llmplatform.contracts.confidence import (
+    FIRST_TOKEN_ALTERNATIVES,
+    AbstainRule,
+    token_statistics,
+)
 from llmplatform.contracts.config import WindowSection
 from llmplatform.contracts.source import Contract, Span
 from llmplatform.contracts.windows import cut_contract, merge_spans
@@ -27,6 +34,8 @@ WARM_UP_TOKENS, TRIAL_READ_TOKENS, TRIAL_WRITE_TOKENS = 16, 128, 8
 
 # tells a search that its answer is not needed any more
 Stop = Callable[[], bool]
+# an answer as the evaluation saves it: ``answer`` and its ``confidence.token_statistics``
+Reply = dict[str, Any]
 
 
 # ============= Model =============
@@ -85,8 +94,11 @@ class ClauseModel(Protocol):
     def offsets(self, text: str) -> list[Span]:
         """Return the character range of every token."""
 
-    def answer(self, prompt: str, stop: Stop = never) -> str:
+    def answer(self, prompt: str, stop: Stop = never) -> Reply:
         """Return the answer to one user message, or raise ``SearchStoppedError``."""
+
+    def rate(self, prompt: str, answer: str) -> Reply:
+        """Return an answer that is already known, with its token statistics."""
 
 
 class GgufModel:
@@ -154,6 +166,29 @@ class GgufModel:
             raise ValueError("the tokens do not spell the text")
         return ranges
 
+    def _prompt(self, prompt: str) -> list[int]:
+        """Return the tokens of one user message in the chat template of the model."""
+        text = self._chat(messages=[{"role": "user", "content": prompt}]).prompt
+        return self.llama.tokenize(text.encode("utf-8"), add_bos=True, special=True)
+
+    def _chance(self, token: int, alternatives: int = 0) -> dict[str, Any]:
+        """Return the log probability of a token as the next one, and the most likely tokens."""
+        pointer = self._api.llama_get_logits_ith(self.llama.ctx, -1)
+        scores = np.ctypeslib.as_array(pointer, (self.llama.n_vocab(),)).astype(np.float64)
+        scores -= scores.max()
+        scores -= np.log(np.exp(scores).sum())
+        chance: dict[str, Any] = {"logprob": scores[token]}
+        if alternatives:
+            best = np.argpartition(-scores, alternatives)[:alternatives].tolist()
+            chance["top_logprobs"] = [
+                {
+                    "token": self._piece(item).decode("utf-8", errors="replace"),
+                    "logprob": scores[item],
+                }
+                for item in sorted(best, key=lambda item: -scores[item])
+            ]
+        return chance
+
     def _read(self, tokens: list[int], stop: Stop) -> None:
         """
         Read a prompt except for its last batch, and look at ``stop`` before every batch.
@@ -170,21 +205,45 @@ class GgufModel:
             self.llama.n_tokens = start
             self.llama.eval(tokens[start : start + size])
 
-    def answer(self, prompt: str, stop: Stop = never) -> str:
+    def answer(self, prompt: str, stop: Stop = never) -> Reply:
         """Return the greedy answer to one user message, or raise ``SearchStoppedError``."""
-        text = self._chat(messages=[{"role": "user", "content": prompt}]).prompt
-        tokens = self.llama.tokenize(text.encode("utf-8"), add_bos=True, special=True)
+        tokens = self._prompt(prompt)
         self._read(tokens, stop)
-        answer = b""
+        answer, chances = b"", list[dict[str, Any]]()
         # the penalty of 1 is explicit: quoting repeats words of the prompt
         generated = self.llama.generate(tokens, temp=0.0, repeat_penalty=1.0)
         for _, token in zip(range(self.max_answer_tokens), generated, strict=False):
+            chances.append(self._chance(token, 0 if chances else FIRST_TOKEN_ALTERNATIVES))
             if self._api.llama_vocab_is_eog(self._vocabulary, token):
                 break
             if stop():
                 raise SearchStoppedError
             answer += self._piece(token)
-        return answer.decode("utf-8", errors="ignore")
+        return {"answer": answer.decode("utf-8", errors="ignore"), **token_statistics(chances)}
+
+    def rate(self, prompt: str, answer: str) -> Reply:
+        """
+        Return an answer that is already known, with its token statistics.
+
+        For an answer that this model gave, they are those that ``answer`` returns with it. Only an
+        answer that was cut at the length limit had no end, and that one is no list of quotes.
+        """
+        tokens = self._prompt(prompt)
+        self._read(tokens, never)
+        # reads the last batch; the token that would come next is not needed
+        next(self.llama.generate(tokens, temp=0.0, repeat_penalty=1.0))
+        text = self.llama.tokenize(answer.encode("utf-8"), add_bos=False, special=False)
+        known = [*text, self.llama.token_eos()]
+        chances = [self._chance(known[0], FIRST_TOKEN_ALTERNATIVES)]
+        for token, following in pairwise(known):
+            self.llama.eval([token])
+            chances.append(self._chance(following))
+        return {"answer": answer, **token_statistics(chances)}
+
+    def size(self) -> tuple[int, int]:
+        """Return the number of weights and the bytes that they take."""
+        model = self.llama.model
+        return self._api.llama_model_n_params(model), self._api.llama_model_size(model)
 
     def measure_speed(self) -> Speed:
         """Return how fast this host reads and writes, from a trial of a few seconds."""
@@ -214,11 +273,12 @@ class Finding:
     """
     What is known about one clause type.
 
-    ``unclear`` means that an answer was no list of quotes, or quoted text that is not there.
+    ``unsure`` means that an answer was no list of quotes, quoted text that is not there, or was
+    dropped because the model was not sure enough of it.
     """
 
     spans: tuple[Span, ...] = ()
-    unclear: bool = False
+    unsure: bool = False
 
 
 @dataclass(frozen=True)
@@ -256,6 +316,7 @@ def find_clauses(
     settings: WindowSection,
     max_parts: int,
     stop: Stop = never,
+    rule: AbstainRule | None = None,
 ) -> Generator[Progress, None, None]:
     """
     Ask every question about every window of a contract, as the evaluation does.
@@ -268,6 +329,8 @@ def find_clauses(
         Windows to read at most, from the start of the contract.
     stop : callable, optional
         Ends the search in the middle of an answer once it returns true.
+    rule : AbstainRule, optional
+        Drops the quotes that the model is not sure enough of.
 
     Yields
     ------
@@ -278,12 +341,12 @@ def find_clauses(
     contract = Contract("", text, {})
     windows = cut_contract(contract, model.offsets(text), settings)[:max_parts]
     spans: dict[str, list[Span]] = {clause: [] for clause in questions}
-    unclear: set[str] = set()
+    unsure: set[str] = set()
     done = 0
 
     def progress(part: int, waiting: bool = False) -> Progress:
         findings = {
-            clause: Finding(tuple(merge_spans(found)), clause in unclear)
+            clause: Finding(tuple(merge_spans(found)), clause in unsure)
             for clause, found in spans.items()
         }
         total = len(windows) * len(questions)
@@ -297,15 +360,18 @@ def find_clauses(
             yield progress(part)
             for clause, question in questions.items():
                 try:
-                    answer = model.answer(window_prompt(window_text, clause, question), stop)
+                    reply = model.answer(window_prompt(window_text, clause, question), stop)
                 except SearchStoppedError:
                     return
-                quotes = parse_answer(answer)
+                quotes = parse_answer(reply["answer"])
                 places = [locate(quote, window_text) for quote in quotes or []]
-                if quotes is None or None in places:
-                    unclear.add(clause)
-                spans[clause] += [
-                    (window.start + a, window.start + b) for a, b in filter(None, places)
-                ]
+                broken = quotes is None or None in places
+                kept = not places or rule is None or rule.keeps(reply, broken)
+                if broken or not kept:
+                    unsure.add(clause)
+                if kept:
+                    spans[clause] += [
+                        (window.start + a, window.start + b) for a, b in filter(None, places)
+                    ]
                 done += 1
                 yield progress(part)

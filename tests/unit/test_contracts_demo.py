@@ -1,6 +1,7 @@
 """Tests for the clause finder: search, time, page, uploads, and the files it runs on."""
 
 import json
+import math
 import re
 import threading
 import tomllib
@@ -12,11 +13,13 @@ from typing import Any
 import httpx
 import pytest
 
-from llmplatform.common.hashing import sha256_bytes
-from llmplatform.common.render import render_contracts_demo_time
+from llmplatform.common.hashing import sha256_bytes, sha256_file, sha256_text
+from llmplatform.common.io import read_json, read_jsonl, write_jsonl
+from llmplatform.common.render import render_contracts_demo_quality, render_contracts_demo_time
 from llmplatform.contracts import bundle as bundle_module
-from llmplatform.contracts import cli, demo_cli
+from llmplatform.contracts import cli, demo_cli, release_cli
 from llmplatform.contracts.answers import format_answer, window_prompt
+from llmplatform.contracts.baselines import always_none
 from llmplatform.contracts.bundle import (
     BUNDLE_FILE,
     Bundle,
@@ -32,10 +35,18 @@ from llmplatform.contracts.bundle import (
     read_bundle,
     write_bundle,
 )
+from llmplatform.contracts.confidence import (
+    AbstainRule,
+    ConfidenceModel,
+    fit_confidence,
+    read_answers,
+)
 from llmplatform.contracts.config import WindowSection, load_contracts_config
+from llmplatform.contracts.evaluation import EvaluationSet
 from llmplatform.contracts.finder import (
     Finding,
     Progress,
+    Reply,
     SearchStoppedError,
     Speed,
     Stop,
@@ -44,6 +55,7 @@ from llmplatform.contracts.finder import (
     never,
     prompt_key,
 )
+from llmplatform.contracts.handoff import Combiner
 from llmplatform.contracts.live import Countdown, Host, LiveSearch, Plan, parts_in_time, plan_search
 from llmplatform.contracts.page import (
     clause_list,
@@ -54,11 +66,13 @@ from llmplatform.contracts.page import (
     share_read,
 )
 from llmplatform.contracts.predict import copies_answerer
+from llmplatform.contracts.scoring import ContractInfo
 from llmplatform.contracts.source import Contract, Corpus, Span
 from llmplatform.contracts.split import Split, SplitName, SplitRow, read_split
 from llmplatform.contracts.uploads import MAX_UPLOAD_MEGABYTES, clean_text, read_upload
 from llmplatform.contracts.windows import cut_contract
 from llmplatform.quantize.config import load_quantize
+from tests.unit.test_contracts_handoff import make_split
 
 pytestmark = pytest.mark.unit
 
@@ -67,18 +81,39 @@ QUESTIONS = {"Law": "Details: Which law governs?", "Term": "Details: How long?"}
 TEXT = "one two three four five six seven eight nine ten eleven twelve thirteen fourteen"
 
 
-class ScriptedModel:
-    """Counts every word as a token and answers through a function of the window and the clause."""
+def with_statistics(answer: str, sure: float = 0.9) -> Reply:
+    """Return an answer as if ``sure`` were the probability of its first token and of the rest."""
+    first, other = ("[]", '["') if answer == "[]" else ('["', "[]")
+    return {
+        "answer": answer,
+        "tokens": 2,
+        "mean_logprob": math.log(sure) / 2,
+        "min_logprob": math.log(sure),
+        "first": {first: math.log(sure), other: math.log(1 - sure)},
+    }
 
-    def __init__(self, reply: Callable[[str, str], str]) -> None:
+
+class ScriptedModel:
+    """
+    Counts every word as a token and answers through a function of the window and the clause.
+
+    ``sure`` gives the probability behind an answer to a window and a clause.
+    """
+
+    def __init__(
+        self,
+        reply: Callable[[str, str], str],
+        sure: Callable[[str, str], float] = lambda window, clause: 0.9,
+    ) -> None:
         self.turns = Turns()
-        self.reply = reply
+        self.reply, self.sure = reply, sure
         self.prompts: list[str] = []
+        self.rated: list[str] = []
 
     def offsets(self, text: str) -> list[Span]:
         return [match.span() for match in re.finditer(r"\S+", text)]
 
-    def answer(self, prompt: str, stop: Stop = never) -> str:
+    def answer(self, prompt: str, stop: Stop = never) -> Reply:
         assert self.turns.locked()
         self.prompts.append(prompt)
         reply = self.answer_of(prompt)
@@ -86,9 +121,21 @@ class ScriptedModel:
             raise SearchStoppedError
         return reply
 
-    def answer_of(self, prompt: str) -> str:
+    def rate(self, prompt: str, answer: str) -> Reply:
+        assert self.turns.locked()
+        self.rated.append(prompt)
+        return with_statistics(answer, self.sure(*self.asked(prompt)))
+
+    def size(self) -> tuple[int, int]:
+        return 10, 6
+
+    def asked(self, prompt: str) -> tuple[str, str]:
         window = prompt.split("<contract>\n")[1].split("\n</contract>")[0]
-        return self.reply(window, prompt.split("Clause: ")[1].split("\n")[0])
+        return window, prompt.split("Clause: ")[1].split("\n")[0]
+
+    def answer_of(self, prompt: str) -> Reply:
+        question = self.asked(prompt)
+        return with_statistics(self.reply(*question), self.sure(*question))
 
 
 def quoting(**quotes: str) -> Callable[[str, str], str]:
@@ -134,10 +181,68 @@ def test_a_clause_in_two_windows_is_one_passage_of_the_contract() -> None:
 
 
 @pytest.mark.parametrize("answer", ["no such clause", '["words that are not there"]', '["six", 1]'])
-def test_an_answer_that_cannot_be_used_is_unclear(answer: str) -> None:
+def test_an_answer_that_cannot_be_used_is_unsure(answer: str) -> None:
     model = ScriptedModel(lambda window, clause: answer if clause == "Law" else "[]")
     findings = last_state(model).findings
-    assert findings == {"Law": Finding(unclear=True), "Term": Finding()}
+    assert findings == {"Law": Finding(unsure=True), "Term": Finding()}
+
+
+# sure of a quote as far as its least likely token is, which is what ``with_statistics`` sets
+BY_LOWEST = ConfidenceModel((0.0,) * 5, (1.0,) * 5, (3.0, 0.0, 0.0, 0.0, 0.0, 4.0))
+
+
+def test_the_page_drops_the_quotes_that_the_evaluation_drops() -> None:
+    contract = Contract("c", TEXT, {"Law": ((8, 18),), "Term": ()})
+    replies = {
+        "one": ('["three four"]', '["two"]'),
+        "five": ('["six", "not there"]', "nothing"),
+        "nine": ('["nine"]', '["nine ten", "twelve"]'),
+    }
+    sure = {"one": 0.95, "five": 0.9, "nine": 0.4}
+
+    def key(window: str) -> str:
+        return window.split()[0]
+
+    model = ScriptedModel(
+        lambda window, clause: replies[key(window)][clause == "Term"],
+        lambda window, clause: sure[key(window)] - 0.3 * (clause == "Term"),
+    )
+    windows = {"c": cut_contract(contract, model.offsets(TEXT), WINDOWS)}
+    scoring = load_contracts_config().scoring
+    data = EvaluationSet([contract], windows, QUESTIONS, {"c": ContractInfo(0, "t")}, scoring)
+    rows = [
+        {
+            "title": "c",
+            "window": window.index,
+            "start": window.start,
+            "end": window.end,
+            "clause": clause,
+            **model.answer_of(window_prompt(window.text(contract), clause, question)),
+        }
+        for window in windows["c"]
+        for clause, question in QUESTIONS.items()
+    ]
+    answers = read_answers(data, rows)
+    confidence, seen = BY_LOWEST.confidence(answers), set()
+    combiner = Combiner(data, answers, always_none([contract]))
+    for threshold in (0.0, 1e-9, *sorted(set(confidence[answers.quoted]) - {0.0}), 1.0):
+        expected = combiner.predictions(confidence < threshold)
+        findings = last_state(model, rule=AbstainRule(BY_LOWEST, threshold)).findings
+        shown = {clause: list(finding.spans) for clause, finding in findings.items()}
+        assert shown == {clause: expected["c", clause] for clause in QUESTIONS}
+        seen.add(json.dumps(shown))
+    # nothing dropped, the answer with a quote that is not there, and then one after the other
+    assert len(seen) == 6 and shown == {"Law": [], "Term": []}
+    assert findings["Law"].unsure and findings["Term"].unsure
+
+
+def test_a_rule_that_uses_other_features_is_refused() -> None:
+    rule = AbstainRule(BY_LOWEST, 0.4)
+    assert AbstainRule.from_dict(json.loads(json.dumps(rule.to_dict()))) == rule
+    data = rule.to_dict()
+    data["confidence"]["features"] = data["confidence"]["features"][1:]
+    with pytest.raises(ValueError, match="other features"):
+        AbstainRule.from_dict(data)
 
 
 def test_a_long_contract_is_read_up_to_the_limit() -> None:
@@ -156,7 +261,11 @@ def test_known_answers_are_not_asked_again() -> None:
     asked = len(model.prompts)
     known = dict(list(answers.items())[1:])
     assert answer_examples(texts, QUESTIONS, model, WINDOWS, 9, known) == (examples, answers)
-    assert len(model.prompts) == asked + 1
+    assert len(model.prompts) == asked + 1 and not model.rated
+    # answers of an earlier version get their statistics and stay as they are
+    plain = {key: {"answer": reply["answer"]} for key, reply in answers.items()}
+    assert answer_examples(texts, QUESTIONS, model, WINDOWS, 9, plain) == (examples, answers)
+    assert len(model.prompts) == asked + 1 and len(model.rated) == asked
 
 
 def test_a_search_waits_for_its_turn_and_gives_it_back_when_it_is_closed() -> None:
@@ -381,8 +490,8 @@ def test_the_list_links_to_every_passage_and_names_the_rest() -> None:
     # asked in another order than they are listed
     findings = {
         "Term": Finding(),
-        "Notice": Finding(unclear=True),
-        "Law": Finding(((0, 3), (8, 13)), unclear=True),
+        "Notice": Finding(unsure=True),
+        "Law": Finding(((0, 3), (8, 13)), unsure=True),
     }
     rows = clause_list(TEXT, ["Fee", "Law", "Notice", "Term"], progress(findings))
     links = re.findall(r'href="#([^"]+)"', rows)
@@ -391,7 +500,7 @@ def test_the_list_links_to_every_passage_and_names_the_rest() -> None:
     assert states == [
         ("Law", "found"),
         ("Fee", "not checked"),
-        ("Notice", "unclear answer"),
+        ("Notice", "not sure"),
         ("Term", "not found"),
     ]
 
@@ -456,7 +565,8 @@ def bundle(tmp_path: Path) -> tuple[Bundle, Path]:
                 result=last_state(ScriptedModel(quoting(Law="six seven"))),
             )
         ],
-        answers={"key": "[]"},
+        answers={"key": with_statistics("[]")},
+        abstain=AbstainRule(BY_LOWEST, 0.25).to_dict(),
     )
     write_bundle(folder, item)
     return item, folder
@@ -469,6 +579,7 @@ def test_a_bundle_is_opened_from_a_folder(bundle: tuple[Bundle, Path], tmp_path:
     with pytest.raises(ValueError, match="checksum"):
         open_bundle(str(folder), tmp_path)
     # the finished examples do not need the model
+    assert read_bundle(str(folder)).rule == AbstainRule(BY_LOWEST, 0.25)
     (example,) = read_bundle(str(folder)).examples
     assert example.result.finished
     assert [TEXT[slice(*span)] for span in example.result.findings["Law"].spans] == ["six seven"]
@@ -609,6 +720,8 @@ class Builder:
             update={"examples": [ExampleSection(title="c1", label="One")]}
         )
         monkeypatch.setenv("CKPT_ROOT", "/checkpoints")
+        self.results = folder / "results"
+        monkeypatch.setattr(cli, "results_dir", lambda root: self.results)
         monkeypatch.setattr(demo_cli, "_load", lambda: (self.config, corpus, split))
         monkeypatch.setattr(demo_cli, "load_demo_config", lambda: settings)
         monkeypatch.setattr(demo_cli, "llama_cpp_dir", lambda path: folder)
@@ -635,12 +748,38 @@ def test_the_build_command_writes_a_complete_bundle(
     assert builder.converted == [(Path("/checkpoints/contracts_sft/merged"), "contracts_sft")]
     assert built.questions == QUESTIONS and built.common == ["Law"]
     assert built.windows == builder.config.windows
-    assert built.answers == {prompt_key(prompt): '["one two"]' for prompt in prompts[:1]} | {
-        prompt_key(prompt): "[]" for prompt in prompts[1:]
+    assert built.answers == {
+        prompt_key(prompt): with_statistics(answer)
+        for prompt, answer in zip(prompts, ('["one two"]', "[]"), strict=True)
     }
     (example,) = built.examples
     assert example.label == "One" and example.result.finished
     assert example.result.findings == {"Law": Finding(((0, 7),)), "Term": Finding()}
+    # the folder can be uploaded as it is
+    assert sorted(path.name for path in builder.output.iterdir()) == [
+        "README.md",
+        BUNDLE_FILE,
+        "m.gguf",
+    ]
+    assert (builder.output / "README.md").read_text().startswith("---\nlicense: apache-2.0\n")
+
+
+def test_a_build_takes_over_the_threshold_of_its_model_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    builder = Builder(tmp_path, monkeypatch)
+    assert builder.run().rule is None
+    report = {"chosen": {"threshold": 0.99}, "confidence": BY_LOWEST.to_dict()}
+    path = builder.results / "contracts/handoff/contracts_sft_q4_k_m.json"
+    path.parent.mkdir(parents=True)
+    for checksum in (sha256_bytes(b"other weights"), sha256_bytes(b"weights")):
+        path.write_text(json.dumps({"metrics": {"model_sha256": checksum, **report}}))
+        built = builder.run("--keep")
+        fits = checksum == built.sha256
+        assert built.rule == (AbstainRule(BY_LOWEST, 0.99) if fits else None)
+        # the finished examples follow the same rule as a live search
+        found = Finding(unsure=True) if fits else Finding(((0, 7),))
+        assert built.examples[0].result.findings == {"Law": found, "Term": Finding()}
 
 
 def test_a_build_can_keep_the_model_and_the_answers_of_an_earlier_one(
@@ -648,14 +787,17 @@ def test_a_build_can_keep_the_model_and_the_answers_of_an_earlier_one(
 ) -> None:
     builder = Builder(tmp_path, monkeypatch)
     built, asked = builder.run(), len(builder.model.prompts)
-    # a description from before the examples had results
+    # a description from before the examples had results and the answers their statistics
     file = builder.output / BUNDLE_FILE
     old = json.loads(file.read_text())
     for example in old["examples"]:
         del example["result"]
+    old["answers"] = {key: reply["answer"] for key, reply in old["answers"].items()}
+    del old["abstain"]
     file.write_text(json.dumps(old))
     assert builder.run("--keep") == built
     assert len(builder.converted) == 1 and len(builder.model.prompts) == asked
+    assert builder.model.rated == builder.model.prompts
     (builder.output / "m.gguf").write_bytes(b"other weights")
     with pytest.raises(ValueError, match="checksum"):
         builder.run("--keep")
@@ -762,3 +904,193 @@ def test_the_quantized_model_is_scored_and_a_stopped_run_continues(
 def test_a_missing_converter_is_named_with_the_command_that_fetches_it(tmp_path: Path) -> None:
     with pytest.raises(SystemExit, match=f"--branch {load_quantize().gguf.llama_cpp_tag} "):
         demo_cli.llama_cpp_dir(str(tmp_path))
+
+
+class ValidationRun:
+    """
+    Runs the commands about the validation answers with a scripted model on 60 contracts.
+
+    The model finds the marked passages. A third of the other answers quote the start of the
+    window, and the model is less sure of these.
+    """
+
+    def __init__(self, folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.data, self.folder = make_split(60, 1, companies=20), folder
+        contracts, config = list(self.data.contracts), load_contracts_config()
+        questions = dict(self.data.questions)
+        self.model = ScriptedModel(self.reply, self.sure)
+        rows = [
+            SplitRow(item.title, sha256_text(item.text), "validation", group, "t")
+            for item, group in zip(contracts, self.data.groups, strict=True)
+        ]
+        corpus = Corpus(contracts, questions, frozenset())
+        settings = config.model_copy(update={"scoring": self.data.scoring})
+        for module in (cli, demo_cli, release_cli):
+            monkeypatch.setattr(module, "_load", lambda: (settings, corpus, Split("", tuple(rows))))
+            monkeypatch.setattr(module, "_roots", lambda: (folder, folder))
+            monkeypatch.setattr(module, "results_dir", lambda root: folder / "results")
+        monkeypatch.setattr(demo_cli, "GgufModel", lambda *_: self.model)
+        self.files = folder / "files"
+        self.files.mkdir()
+        (self.files / "m.gguf").write_bytes(b"weights")
+        bundle = Bundle(
+            name="sft",
+            file="m.gguf",
+            sha256=sha256_bytes(b"weights"),
+            quant_type="Q4_K_M",
+            dataset="d",
+            license="l",
+            windows=WindowSection(tokens=150, overlap=40),
+            context_tokens=64,
+            max_answer_tokens=8,
+            questions=questions,
+            common=[],
+            examples=[],
+            answers={},
+        )
+        write_bundle(self.files, bundle)
+        self.answers = cli.predictions_path(folder, "sft_q4_k_m", "validation")
+
+    def marked(self, window: str, clause: str) -> list[str]:
+        # every contract has its number in front of every word
+        contract = self.data.contracts[int(re.findall(r"\d{7}", window)[0][:3])]
+        passages = [contract.text[slice(*span)] for span in contract.clauses[clause]]
+        return [passage for passage in passages if passage in window]
+
+    def wrong(self, window: str, clause: str) -> bool:
+        return not self.marked(window, clause) and int(sha256_text(window + clause), 16) % 3 == 0
+
+    def reply(self, window: str, clause: str) -> str:
+        wrong = [window[:60]] if self.wrong(window, clause) else []
+        return format_answer(self.marked(window, clause) or wrong)
+
+    def sure(self, window: str, clause: str) -> float:
+        return 0.6 if self.wrong(window, clause) else 0.97
+
+    def run(self, command: str) -> int:
+        return demo_cli.main([command, "--bundle", str(self.files), "--cpus", "2"])
+
+    def metrics(self, name: str) -> dict[str, Any]:
+        return dict(read_json(self.folder / f"results/{name}.json")["metrics"])
+
+
+def test_the_threshold_of_the_quantized_model_is_fitted_on_its_answers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = ValidationRun(tmp_path, monkeypatch)
+    assert run.run("score") == 0
+    asked = len(run.model.prompts)
+    assert run.run("threshold") == 0
+    # the answers were there
+    assert len(run.model.prompts) == asked and not run.model.rated
+    report = run.metrics("contracts/handoff/sft_q4_k_m")
+    assert report["model_sha256"] == sha256_bytes(b"weights")
+    assert report["answers_sha256"] == sha256_file(run.answers)
+    before, after = (report[part]["absent_accuracy"]["value"] for part in ("before", "after"))
+    assert before < 0.7 and after > 0.95
+    answers = read_answers(run.data, read_jsonl(run.answers))
+    assert report["confidence"] == fit_confidence(answers, answers.judged).to_dict()
+
+
+def test_the_quantized_model_is_compared_with_the_full_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = ValidationRun(tmp_path, monkeypatch)
+    command = ["compare", "--bundle", str(run.files)]
+    assert run.run("score") == 0
+    with pytest.raises(SystemExit, match="answer the validation questions with sft"):
+        demo_cli.main(command)
+    # the full model makes none of the mistakes
+    rows = read_jsonl(run.answers)
+    right = [{**row, "answer": "[]"} if row["min_logprob"] < math.log(0.7) else row for row in rows]
+    full = cli.predictions_path(tmp_path, "sft", "validation")
+    write_jsonl(full, right)
+    assert demo_cli.main(command) == 0
+    whole = run.metrics("contracts_demo_quality")
+    assert (whole["full"], whole["quantized"]) == ("sft", "sft_q4_k_m")
+    assert whole["bytes"] == {"sft": 20, "sft_q4_k_m": 6}
+    systems, change = whole["systems"], whole["change"]
+    assert (
+        systems["sft_q4_k_m"]["before"] == run.metrics("contracts/validation/sft_q4_k_m")["overall"]
+    )
+    assert systems["sft_q4_k_m"]["answers_sha256"] == sha256_file(run.answers)
+    lost = change["before"]["absent_accuracy"]
+    assert lost["value"] == pytest.approx(
+        systems["sft_q4_k_m"]["before"]["absent_accuracy"]["value"]
+        - systems["sft"]["before"]["absent_accuracy"]["value"]
+    )
+    assert lost["low"] <= lost["value"] <= lost["high"] < 0
+    # the threshold wins most of it back
+    assert abs(change["after"]["f1"]["value"]) < abs(change["before"]["f1"]["value"]) / 2
+    # before both have token statistics there is no threshold to compare
+    write_jsonl(full, [{key: row[key] for key in row if key != "first"} for row in right])
+    assert demo_cli.main(command) == 0
+    plain = run.metrics("contracts_demo_quality")
+    assert list(plain["change"]) == ["before"] and plain["change"]["before"] == change["before"]
+
+
+def test_answers_without_statistics_get_them_and_stay_as_they_are(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = ValidationRun(tmp_path, monkeypatch)
+    assert run.run("score") == 0
+    whole, asked = read_jsonl(run.answers), len(run.model.prompts)
+    old = [{key: row[key] for key in list(row)[:6]} for row in whole]
+    assert all("first" not in row and "answer" in row for row in old)
+    write_jsonl(run.answers, old)
+
+    def stop_after(count: int) -> Callable[[str, str], Reply]:
+        rate = run.model.rate
+
+        def limited(prompt: str, answer: str) -> Reply:
+            if len(run.model.rated) == count:
+                raise KeyboardInterrupt
+            return rate(prompt, answer)
+
+        return limited
+
+    with monkeypatch.context() as patch:
+        patch.setattr(run.model, "rate", stop_after(100))
+        with pytest.raises(KeyboardInterrupt):
+            run.run("threshold")
+    kept = run.answers.with_suffix(demo_cli.PLAIN_SUFFIX)
+    saved = len(read_jsonl(run.answers))
+    assert read_jsonl(kept) == old and 0 < saved <= 100
+    assert run.run("threshold") == 0
+    # no question was answered again, and only those after the last save were rated again
+    assert read_jsonl(run.answers) == whole and len(run.model.prompts) == asked
+    assert len(run.model.rated) == 100 + len(whole) - saved
+    assert read_jsonl(kept) == old
+
+
+def test_the_table_shows_both_models_and_their_difference() -> None:
+    def rates(f1: float) -> dict[str, dict[str, float]]:
+        names = ("f1", "present_recall", "absent_accuracy")
+        return {name: {"value": f1, "low": f1 - 0.01, "high": f1 + 0.01} for name in names}
+
+    metrics: dict[str, Any] = {
+        "full": "sft",
+        "quantized": "sft_q4_k_m",
+        "bytes": {"sft": 3 * 2**30, "sft_q4_k_m": 2**30},
+        "systems": {
+            "sft": {"before": rates(0.55), "after": rates(0.58)},
+            "sft_q4_k_m": {"before": rates(0.5), "after": rates(0.56)},
+        },
+        "change": {"before": rates(-0.05), "after": rates(-0.02)},
+    }
+
+    def lines() -> list[str]:
+        text = render_contracts_demo_quality({"metrics": metrics})
+        assert text.startswith("Validation scores, not test scores.")
+        assert ("threshold of its own" in text) == ("after" in metrics["change"])
+        return [line for line in text.splitlines() if line.startswith("|")]
+
+    _, _, full, quantized, difference = lines()
+    assert full.startswith("| sft | 16 | 3.0 | 0.550 | 0.580 | 0.550 |")
+    assert quantized.startswith("| sft_q4_k_m | 4 | 1.0 | 0.500 | 0.560 |")
+    assert difference.startswith(
+        "| difference |  |  | -0.050 (-0.060 to -0.040) | -0.020 (-0.030 to -0.010) |"
+    )
+    del metrics["change"]["after"]
+    header, _, full, *_ = lines()
+    assert "with threshold" not in header and full == "| sft | 16 | 3.0 | 0.550 | 0.550 | 0.550 |"

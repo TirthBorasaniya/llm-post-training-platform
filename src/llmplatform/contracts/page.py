@@ -38,7 +38,7 @@ STYLE = """
 
 FOUND = "found"
 NOT_FOUND = "not found"
-UNCLEAR = "unclear answer"
+UNSURE = "not sure"
 SEARCHING = "searching"
 NOT_CHECKED = "not checked"
 
@@ -124,7 +124,7 @@ def state_of(finding: Finding | None, finished: bool, running: bool) -> str:
     if finding is not None and finding.spans:
         return FOUND
     if finding is not None and finished:
-        return UNCLEAR if finding.unclear else NOT_FOUND
+        return UNSURE if finding.unsure else NOT_FOUND
     return SEARCHING if finding is not None and running else NOT_CHECKED
 
 

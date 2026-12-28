@@ -316,17 +316,24 @@ def test_the_demo_job_scores_the_files_it_built(job_runs: dict[str, JobRun]) -> 
         assert {call["env"] for call in run.calls if call["argv"][:1] == [DEMO]} == {"demo"}
         return [argv[1:] for argv in run.commands("python") if argv[0] == DEMO]
 
-    build, score = scripts("contracts-demo")
-    assert (build[0], score[0]) == ("build", "score")
-    assert build[build.index("--output") + 1] == score[score.index("--bundle") + 1]
+    build, score, threshold, update, compare = scripts("contracts-demo")
+    names = [argv[0] for argv in (build, score, threshold, update, compare)]
+    assert names == ["build", "score", "threshold", "build", "compare"]
+    folder = build[build.index("--output") + 1]
+    assert compare == ["compare", "--bundle", folder]
+    assert (
+        folder == score[score.index("--bundle") + 1] == threshold[threshold.index("--bundle") + 1]
+    )
     assert int(score[score.index("--cpus") + 1]) >= 1
+    # the page gets the threshold, and the model file is not built a second time
+    assert update == [*build, "--keep"]
     (submitted,) = job_runs["contracts-demo"].commands("sbatch")
     assert "--cpus-per-task=32" in submitted
     assert not [option for option in submitted if option.startswith("--gres")]
     assert "--keep" not in build
     # the model file of an earlier job is not built a second time
     again = scripts("contracts-demo-again")
-    assert [argv[0] for argv in again] == ["build", "score"] and "--keep" in again[0]
+    assert [argv[0] for argv in again] == names and "--keep" in again[0]
     # the time is measured on the cores and in the memory of a small host, with the same files
     update, clock = scripts("contracts-demo-time")
     assert (update[0], clock[0]) == ("build", "time") and "--keep" in update

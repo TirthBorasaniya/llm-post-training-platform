@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Build the files of the clause finder from a merged model and score its 4-bit model on validation.
+# Build the files of the clause finder from a merged model, score its 4-bit model on validation, fit
+# the threshold that the page uses, and compare the scores with those of the full model.
 # Usage: jobs/contracts_demo.sh --run NAME
 # Needs outbound HTTPS once and no GPU. The same command continues a stopped job: a finished model
 # file and saved answers are kept.
@@ -28,6 +29,13 @@ if [ -f "$FILES/bundle.json" ]; then
   log "keeping the model file in $FILES"
   KEEP=(--keep)
 fi
-run_in_env demo python scripts/contracts_demo.py build --name "$RUN" --output "$FILES" \
-  --llama-cpp-dir "$LLAMA_CPP_DIR" --threads "$((CPUS < 8 ? CPUS : 8))" ${KEEP[@]+"${KEEP[@]}"}
+build() {
+  run_in_env demo python scripts/contracts_demo.py build --name "$RUN" --output "$FILES" \
+    --llama-cpp-dir "$LLAMA_CPP_DIR" --threads "$((CPUS < 8 ? CPUS : 8))" "$@"
+}
+build ${KEEP[@]+"${KEEP[@]}"}
 run_in_env demo python scripts/contracts_demo.py score --bundle "$FILES" --cpus "$CPUS"
+run_in_env demo python scripts/contracts_demo.py threshold --bundle "$FILES" --cpus "$CPUS"
+# the description and the finished examples take over the threshold
+build --keep
+run_in_env demo python scripts/contracts_demo.py compare --bundle "$FILES"

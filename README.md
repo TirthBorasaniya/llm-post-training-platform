@@ -125,7 +125,7 @@ A release is one folder with the adapter, its confidence model, the threshold, a
 
 ### Clause finder
 
-`demo/` is a page for a host without a GPU. It opens with a finished search of a validation contract. A visitor can then try a short sample, paste text, or upload a contract, and the page marks each clause it finds in the text and lists the other types as not found. The model is quantized to 4 bits and answers through llama.cpp with the windows and prompts of the evaluation.
+`demo/` is a page for a host without a GPU. It opens with a finished search of a validation contract. A visitor can then try a short sample, paste text, or upload a contract, and the page marks each clause it finds in the text and lists the other types as not found. The model is quantized to 4 bits and answers through llama.cpp with the windows and prompts of the evaluation. Like a release, the page drops a quote that the model is not sure enough of. The 4-bit model needs a threshold of its own for this, and without one the page shows every quote.
 
 On two cores a contract takes minutes. The page therefore measures the speed of its host, says how long a search will take before it starts, and reads as much of a contract as fits in five minutes. It shows every clause when it is found, and a search can be cancelled. The page is not legal advice: the model misses clauses and marks wrong passages. [demo/README.md](demo/README.md) shows how to build, run, and host it.
 
@@ -271,7 +271,12 @@ contracts_sft/checkpoint-1906: the calibration error of its confidence is 0.001,
 <!-- results:contracts_load:start -->
 <!-- results:contracts_load:end -->
 
-### Clause finder on two cores
+### Clause finder
+
+`make contracts-demo-score RUN_NAME=<run>` quantizes a run for the page, answers every validation question with the 4-bit model on a CPU, and compares it with the full model on the same companies.
+
+<!-- results:contracts_demo_quality:start -->
+<!-- results:contracts_demo_quality:end -->
 
 `make contracts-demo-time RUN_NAME=<run>` times the searches of the page with the two threads that it uses on a free host.
 
@@ -286,7 +291,7 @@ contracts_sft/checkpoint-1906: the calibration error of its confidence is 0.001,
 - Scores keep the natural rate of missing clauses, and only training data is balanced (D-021).
 - GRPO rewards are not rescaled, and a guard refuses a weak start and ends a collapse (D-022, D-042).
 - The first GRPO run was trained on too many windows with a clause and scores below SFT, so SFT is released (D-052).
-- Unsure answers become "none" below a threshold that is judged on companies it was not chosen on (D-051).
+- Unsure answers become "none" below a threshold that is judged on companies it was not chosen on (D-051). The 4-bit model of the clause finder has a threshold of its own (D-059).
 - The first release has to replace word matching. It passes that gate with one weaker clause type, and only narrowly on absent clauses (D-053, D-055).
 - The gate asks for proof that a candidate is not worse overall, and blocks a slice only on a certain drop, because 82 contracts cannot show more (D-029, D-033).
 - Single answers are handed off and not whole contracts, because almost every contract has an uncertain answer (D-030).
@@ -301,7 +306,7 @@ Not part of this repository: a production service, a judge model for contracts, 
 - A window question is asked without the rest of the contract, and the 8 of 13,823 marked passages that fit whole into no window count as missed.
 - Clause types with fewer than 20 present cases are pooled, and the test set has no case of one type ("Price Restrictions").
 - The 82 validation contracts are too few to prove small changes. The release gate finds the collapse of a clause type, not a moderate drop. It still blocks some candidates that are equal to the released version and passes some that are 1 or 2 points worse (D-033).
-- The clause finder runs a quantized model, whose quality has not been measured. It has no hand-off, so it shows answers that a release would give to the large model.
+- The clause finder runs a model with 4-bit weights, which scores lower than the full one. Its scores cover whole contracts, and the page stops after six windows.
 - The hand-off is evaluated on saved answers; no service here calls the large model. Its answers come from requests about whole contracts, and the price of a request about one window is derived from them. The output tokens of a request with few questions are partly assumed (`configs/contracts/release.yaml`).
 - The load test keeps a fixed number of contracts in flight, so it does not show queueing under irregular arrivals. It counts the answers that would go to the large model and does not call it.
 - Costs cover GPU time and API requests at the list prices named in the results files, and nothing else.

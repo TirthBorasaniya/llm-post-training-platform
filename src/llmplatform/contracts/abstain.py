@@ -12,9 +12,11 @@ from llmplatform.contracts.confidence import (
     cross_fit,
     fit_confidence,
     folds_of,
+    read_answers,
 )
-from llmplatform.contracts.evaluation import EvaluationSet
+from llmplatform.contracts.evaluation import EvaluationSet, question_counts
 from llmplatform.contracts.handoff import Combiner, confidence_report, f1_of, threshold_at
+from llmplatform.contracts.predict import collect
 from llmplatform.contracts.release_config import HandoffSection
 from llmplatform.contracts.scoring import group_weights, rates, summarize
 
@@ -194,5 +196,46 @@ def seeds_report(
             "before": average("before"),
             "after": average("after"),
             "change": change(counts, weights, data.scoring.confidence),
+        },
+    }
+
+
+def pair_report(
+    data: EvaluationSet,
+    systems: Mapping[str, Sequence[Mapping[str, Any]]],
+    settings: HandoffSection,
+) -> dict[str, Any]:
+    """
+    Report the saved answers of two models, and how the second one differs from the first.
+
+    Every resample draws the same companies for both, so the interval is that of the difference.
+
+    Returns
+    -------
+    report : dict
+        ``systems`` and ``change``, each with the scores ``before`` a threshold and ``after`` it.
+        Each model has a threshold of its own. ``after`` is left out when a model has answers
+        without token statistics.
+    """
+    counts = {
+        "before": [
+            question_counts(data, collect(data.contracts, rows)[0]).sum(axis=1)
+            for rows in systems.values()
+        ]
+    }
+    if all("first" in row for rows in systems.values() for row in rows):
+        counts["after"] = [
+            abstain_report(data, read_answers(data, rows), settings)[1].after
+            for rows in systems.values()
+        ]
+    weights = group_weights(data.groups, data.scoring.resamples, data.scoring.seed)
+    level = data.scoring.confidence
+    return {
+        "systems": {
+            name: {part: summarize(pair[index], weights, level) for part, pair in counts.items()}
+            for index, name in enumerate(systems)
+        },
+        "change": {
+            part: change([Comparison(*pair)], weights, level) for part, pair in counts.items()
         },
     }

@@ -3,6 +3,7 @@
 import argparse
 import logging
 import os
+import shutil
 import time
 from pathlib import Path
 
@@ -10,13 +11,15 @@ from llmplatform.common.compute import hardware_record, load_compute
 from llmplatform.common.config import config_ref
 from llmplatform.common.hardware import package_versions
 from llmplatform.common.hashing import sha256_file
-from llmplatform.common.io import read_json, write_json
+from llmplatform.common.io import read_appended, read_json, read_jsonl, write_json
 from llmplatform.common.logging_utils import configure_logging
 from llmplatform.common.paths import repo_root, results_dir
 from llmplatform.common.results import build_results, write_results
+from llmplatform.contracts.abstain import pair_report
 from llmplatform.contracts.bundle import (
     CONFIG_RELPATH,
     Bundle,
+    RecordingModel,
     answer_examples,
     common_clauses,
     earlier_build,
@@ -26,11 +29,15 @@ from llmplatform.contracts.bundle import (
     quantize_checkpoint,
     write_bundle,
 )
-from llmplatform.contracts.cli import _load, _roots, predictions_path
+from llmplatform.contracts.cli import _load, _roots, predictions_path, result_path
 from llmplatform.contracts.cli import main as contracts_main
-from llmplatform.contracts.finder import GgufModel, find_clauses
+from llmplatform.contracts.confidence import AbstainRule
+from llmplatform.contracts.finder import GgufModel, Reply, find_clauses, prompt_key
 from llmplatform.contracts.live import load_host
-from llmplatform.contracts.predict import copies_answerer, run_predictions
+from llmplatform.contracts.predict import copies_answerer, questions_of, run_predictions
+from llmplatform.contracts.release_cli import HANDOFF, SPLIT, _validation, _write
+from llmplatform.contracts.release_cli import main as release_main
+from llmplatform.contracts.release_config import load_release_config
 from llmplatform.contracts.split import contracts_in
 from llmplatform.contracts.windows import cut_contract
 from llmplatform.quantize.gguf import CONVERT_SCRIPT
@@ -44,7 +51,11 @@ LLAMA_CPP_URL = "https://github.com/ggml-org/llama.cpp"
 # windows that each copy of the model answers before the answers are saved
 WINDOWS_PER_SAVE = 4
 TIME_FILE = "contracts_demo_time.json"
+QUALITY_FILE = "contracts_demo_quality.json"
 SAMPLE_NAME = "sample"
+# answers of an earlier version, which saved no token statistics
+PLAIN_SUFFIX = ".plain.jsonl"
+MODEL_CARD_RELPATH = "demo/model_card.md"
 
 
 # ============= Commands =============
@@ -64,11 +75,27 @@ def llama_cpp_dir(path: str | None) -> Path:
     return folder
 
 
+def quantized_name(run: str, quant_type: str) -> str:
+    """Return the name under which the answers of the quantized model are saved and scored."""
+    return f"{run}_{quant_type.lower()}"
+
+
+def fitted_rule(name: str, model_sha256: str) -> AbstainRule | None:
+    """Return the rule that was fitted on the answers of a model file, or ``None`` before that."""
+    path = result_path(HANDOFF, name)
+    report = read_json(path)["metrics"] if path.is_file() else {}
+    if report.get("model_sha256") != model_sha256:
+        logger.warning("no threshold for this model file yet, so the page shows every quote")
+        return None
+    chosen = {"threshold": report["chosen"]["threshold"], "confidence": report["confidence"]}
+    return AbstainRule.from_dict(chosen)
+
+
 def cmd_build(args: argparse.Namespace) -> int:
-    """Quantize a merged model, answer the examples with it, and write the bundle."""
+    """Quantize a merged model, answer the examples with it, and write the files of the page."""
     settings = load_demo_config()
     output = Path(args.output)
-    known: dict[str, str] = {}
+    known: dict[str, Reply] = {}
     if args.keep:
         path, known = earlier_build(output)
     else:
@@ -81,13 +108,15 @@ def cmd_build(args: argparse.Namespace) -> int:
         path = quantize_checkpoint(checkpoint, args.name, output, settings.quant_type, tools)
     limit = config.training.max_answer_tokens
     model = GgufModel(path, settings.context_tokens, limit, args.threads or settings.threads)
+    checksum = sha256_file(path)
+    rule = fitted_rule(quantized_name(args.name, settings.quant_type), checksum)
     examples, answers = answer_examples(
-        texts, corpus.questions, model, config.windows, settings.max_parts, known
+        texts, corpus.questions, model, config.windows, settings.max_parts, known, rule
     )
     bundle = Bundle(
         name=args.name,
         file=path.name,
-        sha256=sha256_file(path),
+        sha256=checksum,
         quant_type=settings.quant_type,
         dataset=config.source.dataset,
         license=config.source.license,
@@ -98,7 +127,10 @@ def cmd_build(args: argparse.Namespace) -> int:
         common=common,
         examples=examples,
         answers=answers,
+        abstain=rule.to_dict() if rule else None,
     )
+    # the folder can be uploaded as it is
+    shutil.copyfile(repo_root() / MODEL_CARD_RELPATH, output / "README.md")
     print(write_bundle(output, bundle))
     return 0
 
@@ -121,7 +153,10 @@ def cmd_time(args: argparse.Namespace) -> int:
     for name, text in texts.items():
         plan = host.plan(text, questions, bundle.windows)
         started = time.monotonic()
-        *_, last = find_clauses(text, questions, host.model, bundle.windows, host.parts)
+        states = find_clauses(
+            text, questions, host.model, bundle.windows, host.parts, rule=bundle.rule
+        )
+        *_, last = states
         row = {
             "text": name,
             "words": len(text[: plan.end].split()),
@@ -154,22 +189,27 @@ def cmd_time(args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_score(args: argparse.Namespace) -> int:
+def answer_validation(args: argparse.Namespace) -> str:
     """
-    Answer every validation question with the quantized model and score the answers.
+    Answer every validation question with the quantized model, and return the name of the answers.
 
     The model, its library, the windows, and the prompts are those of the page. Unlike the page,
-    it reads every contract to the end. A stopped run continues where it ended.
+    it reads every contract to the end. A stopped run continues where it ended. Answers that were
+    saved without token statistics are set aside, and the model adds the statistics to them.
     """
     bundle, path = open_bundle(args.bundle, Path(args.bundle))
     _, corpus, split = _load()
-    contracts = contracts_in(corpus, split, "validation")
-    name = f"{bundle.name}_{bundle.quant_type.lower()}"
-    output = predictions_path(_roots()[1], name, "validation")
+    contracts = contracts_in(corpus, split, SPLIT)
+    name = quantized_name(bundle.name, bundle.quant_type)
+    output = predictions_path(_roots()[1], name, SPLIT)
+    plain = output.with_suffix(PLAIN_SUFFIX)
     record, source = output.with_suffix(".source.json"), {"model_sha256": bundle.sha256}
-    if output.is_file() and (not record.is_file() or read_json(record) != source):
-        raise SystemExit(f"{output} has answers of another model file; move it away first")
+    saved = [file for file in (output, plain) if file.is_file()]
+    if saved and (not record.is_file() or read_json(record) != source):
+        raise SystemExit(f"{saved[0]} has answers of another model file; move it away first")
     write_json(record, source)
+    if output.is_file() and any("first" not in row for row in read_appended(output)):
+        output.rename(plain)
     threads = args.threads or load_demo_config().threads
     models = [
         GgufModel(path, bundle.context_tokens, bundle.max_answer_tokens, threads)
@@ -179,19 +219,69 @@ def cmd_score(args: argparse.Namespace) -> int:
         contract.title: cut_contract(contract, models[0].offsets(contract.text), bundle.windows)
         for contract in contracts
     }
+    answers = {
+        (row["title"], row["start"], row["end"], row["clause"]): {"answer": row["answer"]}
+        for row in (read_jsonl(plain) if plain.is_file() else [])
+    }
+    known = {
+        prompt_key(prompt): answers[question]
+        for window, clause, prompt in questions_of(contracts, windows, bundle.questions)
+        if (question := (window.title, window.start, window.end, clause)) in answers
+    }
     group = len(bundle.questions)
     started = time.monotonic()
     count = run_predictions(
         contracts,
         windows,
         bundle.questions,
-        copies_answerer(models, group),
+        copies_answerer([RecordingModel(model, known) for model in models], group),
         output,
         WINDOWS_PER_SAVE * len(models) * group,
     )
     seconds = time.monotonic() - started
     logger.info("answered", extra={"new_answers": count, "copies": len(models), "seconds": seconds})
-    return contracts_main(["score", "--name", name])
+    return name
+
+
+def cmd_score(args: argparse.Namespace) -> int:
+    """Answer every validation question with the quantized model and score the answers."""
+    return contracts_main(["score", "--name", answer_validation(args)])
+
+
+def cmd_threshold(args: argparse.Namespace) -> int:
+    """
+    Fit the threshold of the quantized model on the validation contracts, as for a release.
+
+    Another build of the page's files with ``--keep`` takes it over.
+    """
+    return release_main(["handoff", "--name", answer_validation(args), "--no-large"])
+
+
+def cmd_compare(args: argparse.Namespace) -> int:
+    """Compare the quantized model with the one before quantization on the validation contracts."""
+    bundle, path = open_bundle(args.bundle, Path(args.bundle))
+    name = quantized_name(bundle.name, bundle.quant_type)
+    files = {item: predictions_path(_roots()[1], item, SPLIT) for item in (bundle.name, name)}
+    for item, file in files.items():
+        if not file.is_file():
+            raise SystemExit(f"{file} does not exist; answer the {SPLIT} questions with {item}")
+    rows = {item: read_jsonl(file) for item, file in files.items()}
+    report = pair_report(_validation(), rows, load_release_config().handoff)
+    for item, file in files.items():
+        report["systems"][item]["answers_sha256"] = sha256_file(file)
+    weights, size = GgufModel(path, bundle.context_tokens, bundle.max_answer_tokens, 1).size()
+    metrics = {
+        "full": bundle.name,
+        "quantized": name,
+        "model_sha256": bundle.sha256,
+        "weights": weights,
+        # the full model has 16 bits per weight
+        "bytes": {bundle.name: 2 * weights, name: size},
+        **report,
+    }
+    notes = "the same questions for both models; other companies choose the threshold for a company"
+    print(_write(results_dir(repo_root()) / QUALITY_FILE, metrics, notes))
+    return 0
 
 
 # ============= Main =============
@@ -217,11 +307,19 @@ def build_parser() -> argparse.ArgumentParser:
     clock.add_argument("--bundle", default=str(repo_root() / DEFAULT_FOLDER))
     clock.add_argument("--threads", type=int, help="CPU threads, by default those of the page")
     clock.set_defaults(func=cmd_time)
-    score = commands.add_parser("score", help="answer and score the validation questions")
-    score.add_argument("--bundle", default=str(repo_root() / DEFAULT_FOLDER))
-    score.add_argument("--cpus", type=int, default=4, help="cores, shared by copies of the model")
-    score.add_argument("--threads", type=int, help="CPU threads of one copy")
+    score = commands.add_parser("score", help=cmd_score.__doc__)
     score.set_defaults(func=cmd_score)
+    threshold = commands.add_parser("threshold", help="fit the threshold on validation contracts")
+    threshold.set_defaults(func=cmd_threshold)
+    compare = commands.add_parser("compare", help=cmd_compare.__doc__)
+    compare.set_defaults(func=cmd_compare)
+    for command in (score, threshold, compare):
+        command.add_argument("--bundle", default=str(repo_root() / DEFAULT_FOLDER))
+    for command in (score, threshold):
+        command.add_argument(
+            "--cpus", type=int, default=4, help="cores, shared by copies of the model"
+        )
+        command.add_argument("--threads", type=int, help="CPU threads of one copy")
     return parser
 
 

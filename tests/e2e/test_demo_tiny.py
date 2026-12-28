@@ -18,6 +18,7 @@ from llmplatform.common.io import read_jsonl
 from llmplatform.contracts import bundle as bundle_module
 from llmplatform.contracts import live as live_module
 from llmplatform.contracts.answers import window_prompt
+from llmplatform.contracts.baselines import always_none
 from llmplatform.contracts.bundle import (
     Bundle,
     ExampleText,
@@ -27,9 +28,13 @@ from llmplatform.contracts.bundle import (
     quantize_checkpoint,
     write_bundle,
 )
-from llmplatform.contracts.finder import GgufModel, SearchStoppedError, find_clauses
+from llmplatform.contracts.confidence import AbstainRule, fit_confidence, read_answers
+from llmplatform.contracts.evaluation import EvaluationSet
+from llmplatform.contracts.finder import GgufModel, Reply, SearchStoppedError, find_clauses
+from llmplatform.contracts.handoff import Combiner
 from llmplatform.contracts.page import clause_list, marked_text
 from llmplatform.contracts.predict import chat_texts, collect, copies_answerer, run_predictions
+from llmplatform.contracts.scoring import ContractInfo
 from llmplatform.contracts.source import Contract
 from llmplatform.contracts.windows import cut_contract
 from llmplatform.quantize.gguf import CONVERT_SCRIPT
@@ -185,6 +190,60 @@ def test_the_converted_model_computes_the_same_probabilities(
             np.testing.assert_allclose(found[likely], expected[likely], atol=0.01)
 
 
+def test_an_answer_comes_with_the_probabilities_of_its_tokens(
+    data: SmallData, merged: Path, tools: Path
+) -> None:
+    """The threshold rests on them, so they are compared with those of the trained model."""
+    import torch
+    from transformers import AutoModelForCausalLM, AutoTokenizer
+
+    tokenizer = AutoTokenizer.from_pretrained(merged)
+    trained: Any = AutoModelForCausalLM.from_pretrained(merged, dtype=torch.float32)
+    file = data.root / "exact.gguf"
+    subprocess.run(convert(tools, merged, file, "f32"), check=True)
+    model = GgufModel(file, CONTEXT_TOKENS, ANSWER_TOKENS, threads=2)
+    chosen: list[int] = []
+    chance = model._chance
+
+    def watch(token: int, alternatives: int = 0) -> dict[str, Any]:
+        chosen.append(token)
+        return chance(token, alternatives)
+
+    model._chance = watch  # type: ignore[method-assign]
+
+    def compare(reply: dict[str, Any], prompt: str) -> None:
+        """Compare the statistics of an answer with one pass of the trained model over it."""
+        text = tokenizer(chat_texts(tokenizer, [prompt])[0], add_special_tokens=False)["input_ids"]
+        with torch.no_grad():
+            scores = trained(torch.tensor([[*text, *chosen]])).logits[0].log_softmax(-1)
+        places = range(len(text) - 1, len(text) - 1 + len(chosen))
+        values = [float(scores[place, token]) for place, token in zip(places, chosen, strict=True)]
+        assert reply["tokens"] == len(chosen)
+        assert reply["mean_logprob"] == pytest.approx(np.mean(values), abs=0.01)
+        assert reply["min_logprob"] == pytest.approx(min(values), abs=0.02)
+        best = scores[len(text) - 1].topk(5).values.tolist()
+        assert list(reply["first"].values())[0] == pytest.approx(best[0], abs=0.01)
+
+    end = model.llama.token_eos()
+    for contract in data.validation[:4]:
+        text = data.windows[contract.title][0].text(contract)
+        for clause, question in QUESTIONS.items():
+            prompt = window_prompt(text, clause, question)
+            chosen.clear()
+            reply = model.answer(prompt)
+            compare(reply, prompt)
+            generated = list(chosen)
+            chosen.clear()
+            rated = model.rate(prompt, reply["answer"])
+            compare(rated, prompt)
+            # the token that ends an answer counts, as it does for a server
+            assert chosen[-1] == end
+            if chosen == generated:
+                # the cached prompt is read in other batches, which changes the last digits
+                assert rated["mean_logprob"] == pytest.approx(reply["mean_logprob"], abs=1e-4)
+                assert rated["min_logprob"] == pytest.approx(reply["min_logprob"], abs=1e-4)
+
+
 def test_the_scored_passages_are_those_that_the_page_finds(
     bundle: Path, data: SmallData, tmp_path: Path
 ) -> None:
@@ -204,6 +263,24 @@ def test_the_scored_passages_are_those_that_the_page_finds(
         shown = {clause: list(finding.spans) for clause, finding in last.findings.items()}
         assert shown == {clause: scored[contract.title, clause] for clause in QUESTIONS}
     assert any(scored.values())
+
+    # the same with a threshold that drops about half of the quotes
+    info = {contract.title: ContractInfo(i, "t") for i, contract in enumerate(data.validation)}
+    held_out = EvaluationSet(data.validation, windows, QUESTIONS, info, data.config.scoring)
+    answers = read_answers(held_out, read_jsonl(output))
+    fitted = fit_confidence(answers, np.ones(len(answers.right), dtype=bool))
+    confidence = fitted.confidence(answers)
+    rule = AbstainRule(fitted, float(np.median(confidence[answers.quoted])) + 1e-9)
+    combiner = Combiner(held_out, answers, always_none(data.validation))
+    expected = combiner.predictions(confidence < rule.threshold)
+    assert sum(map(len, expected.values())) < sum(map(len, scored.values()))
+    for contract in data.validation:
+        states = find_clauses(
+            contract.text, QUESTIONS, models[0], saved.windows, MAX_PARTS, rule=rule
+        )
+        *_, last = states
+        shown = {clause: list(finding.spans) for clause, finding in last.findings.items()}
+        assert shown == {clause: expected[contract.title, clause] for clause in QUESTIONS}
 
 
 # ============= Page =============
@@ -300,7 +377,7 @@ def test_a_click_ends_the_search_and_keeps_what_it_found(
     ended, answer = live_module.LiveSearch.ended, GgufModel.answer
     asked = threading.Event()
 
-    def answer_until_the_click(model: GgufModel, prompt: str, stop: Any) -> str:
+    def answer_until_the_click(model: GgufModel, prompt: str, stop: Any) -> Reply:
         deadline = time.monotonic() + 60
         while asked.is_set() and not stop() and time.monotonic() < deadline:
             time.sleep(0.01)
@@ -355,12 +432,12 @@ def test_a_long_prompt_is_read_in_the_batches_of_the_library(bundle: Path, data:
 
     model.llama._ctx.decode = watch
 
-    def by_the_library(prompt: str) -> str:
+    def by_the_library(prompt: str) -> Reply:
         with pytest.MonkeyPatch.context() as patch:
             patch.setattr(model, "_read", lambda tokens, stop: None)
             return model.answer(prompt)
 
-    def every_batch(answer: Any) -> tuple[list[str], list[int]]:
+    def every_batch(answer: Any) -> tuple[list[Reply], list[int]]:
         model.llama.reset()
         sizes.clear()
         return [answer(prompt) for prompt in prompts], list(sizes)

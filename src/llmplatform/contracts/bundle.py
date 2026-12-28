@@ -6,6 +6,7 @@ import os
 import subprocess
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import Any
 
 import httpx
 from pydantic import BaseModel, ConfigDict, field_validator
@@ -15,10 +16,12 @@ from llmplatform.common.hashing import sha256_file
 from llmplatform.common.io import atomic_write_text, read_json
 from llmplatform.common.loopback import http_client
 from llmplatform.common.paths import repo_root
+from llmplatform.contracts.confidence import AbstainRule
 from llmplatform.contracts.config import WindowSection
 from llmplatform.contracts.finder import (
     ClauseModel,
     Progress,
+    Reply,
     Stop,
     find_clauses,
     never,
@@ -96,7 +99,8 @@ class Bundle(BaseModel):
 
     ``answers`` holds the model's answers about the examples by ``prompt_key``, for another build
     with the same model. A key covers the whole prompt, so an answer is not used after a change of
-    the prompt or of the windows.
+    the prompt or of the windows. ``abstain`` is the ``AbstainRule`` of the model file, or ``None``
+    before its threshold was fitted.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -113,7 +117,20 @@ class Bundle(BaseModel):
     questions: dict[str, str]
     common: list[str]
     examples: list[Example]
-    answers: dict[str, str]
+    answers: dict[str, Reply]
+    abstain: dict[str, Any] | None = None
+
+    @property
+    def rule(self) -> AbstainRule | None:
+        """Return the rule that drops unsure quotes, if the model file has one."""
+        return None if self.abstain is None else AbstainRule.from_dict(self.abstain)
+
+    @field_validator("abstain")
+    @classmethod
+    def _usable_rule(cls, value: dict[str, Any] | None) -> dict[str, Any] | None:
+        if value is not None:
+            AbstainRule.from_dict(value)
+        return value
 
     @field_validator("file")
     @classmethod
@@ -195,17 +212,21 @@ def quantize_checkpoint(
     return quantized
 
 
-def earlier_build(folder: Path) -> tuple[Path, dict[str, str]]:
+def earlier_build(folder: Path) -> tuple[Path, dict[str, Reply]]:
     """
     Return the model file and the saved answers of a build, for another one with the same model.
 
-    The description is read as it is, because one of an earlier version can lack a field.
+    The description is read as it is, because one of an earlier version can lack a field and holds
+    answers without their token statistics.
     """
     found = read_json(folder / BUNDLE_FILE)
     path = folder / found["file"]
     if sha256_file(path) != found["sha256"]:
         raise ValueError(f"{path} does not match its checksum")
-    return path, dict(found["answers"])
+    return path, {
+        key: {"answer": answer} if isinstance(answer, str) else answer
+        for key, answer in found["answers"].items()
+    }
 
 
 def pick_examples(
@@ -236,22 +257,34 @@ def common_clauses(train: Sequence[Contract], share: float) -> list[str]:
 
 
 class RecordingModel:
-    """Gives known answers, asks another model for the rest, and keeps those that were used."""
+    """
+    Gives known answers, asks another model for the rest, and keeps those that were used.
 
-    def __init__(self, model: ClauseModel, known: Mapping[str, str]) -> None:
+    A known answer without token statistics gets them from the model and stays as it is.
+    """
+
+    def __init__(self, model: ClauseModel, known: Mapping[str, Reply]) -> None:
         self.model, self.known, self.turns = model, known, model.turns
-        self.answers: dict[str, str] = {}
+        self.answers: dict[str, Reply] = {}
 
     def offsets(self, text: str) -> list[Span]:
         """Return the character range of every token."""
         return self.model.offsets(text)
 
-    def answer(self, prompt: str, stop: Stop = never) -> str:
+    def answer(self, prompt: str, stop: Stop = never) -> Reply:
         """Return and keep the answer to one user message."""
         key = prompt_key(prompt)
-        reply = self.known[key] if key in self.known else self.model.answer(prompt, stop)
+        reply = self.known.get(key)
+        if reply is None:
+            reply = self.model.answer(prompt, stop)
+        elif "first" not in reply:
+            reply = self.model.rate(prompt, reply["answer"])
         self.answers[key] = reply
         return reply
+
+    def rate(self, prompt: str, answer: str) -> Reply:
+        """Return an answer that is already known, with its token statistics."""
+        return self.model.rate(prompt, answer)
 
 
 def answer_examples(
@@ -260,12 +293,14 @@ def answer_examples(
     model: ClauseModel,
     windows: WindowSection,
     max_parts: int,
-    known: Mapping[str, str] | None = None,
-) -> tuple[list[Example], dict[str, str]]:
+    known: Mapping[str, Reply] | None = None,
+    rule: AbstainRule | None = None,
+) -> tuple[list[Example], dict[str, Reply]]:
     """Return the examples with their finished searches, and the answers behind them."""
     recorder, finished = RecordingModel(model, known or {}), []
     for example in examples:
-        *_, last = find_clauses(example.text, questions, recorder, windows, max_parts)
+        states = find_clauses(example.text, questions, recorder, windows, max_parts, rule=rule)
+        *_, last = states
         found = sum(bool(finding.spans) for finding in last.findings.values())
         logger.info("example answered", extra={"example": example.label, "clauses_found": found})
         finished.append(Example(**example.model_dump(), result=last))

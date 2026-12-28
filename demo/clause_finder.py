@@ -86,6 +86,10 @@ STOPPED = (
     "every other clause type is listed as not checked."
 )
 FAILED = "The search ended with an error. Please try again."
+UNSURE_NOTE = (
+    'For a clause type that is "not sure", the model gave an answer that is probably wrong, so the '
+    "page marks nothing."
+)
 UNREAD = "Only the first {share} of this contract is read. The rest is shown faded."
 FOOTER = (
     "Model `{name}`, {quant_type}, sha256 `{checksum}`, on {threads} CPU threads. "
@@ -178,7 +182,9 @@ def search(text: str, questions: Mapping[str, str], bundle: Bundle, host: Host, 
     # a click ends this run of the page, and the end of the run ends the search
     button.button("Cancel", key="cancel")
     live = LiveSearch(
-        lambda stop: find_clauses(text, questions, host.model, bundle.windows, host.parts, stop)
+        lambda stop: find_clauses(
+            text, questions, host.model, bundle.windows, host.parts, stop, bundle.rule
+        )
     )
     countdown, ended, shown = Countdown(plan, time.monotonic()), False, -1
     try:
@@ -237,6 +243,8 @@ def show(text: str, bundle: Bundle, progress: Progress, running: bool = False) -
         st.info(STOPPED.format(done=progress.done, total=progress.total))
     if progress.end < len(text):
         st.caption(UNREAD.format(share=share_read(progress.end, text)))
+    if any(finding.unsure and not finding.spans for finding in progress.findings.values()):
+        st.caption(UNSURE_NOTE)
     left, right = st.columns([3, 2])
     with left.container(height=PANEL_HEIGHT):
         st.html(marked_text(text, progress.findings, progress.end))

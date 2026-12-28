@@ -1,7 +1,6 @@
 """Ask a model every clause question about every window and collect the answers."""
 
 import json
-import math
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -12,6 +11,7 @@ from typing import Any
 from llmplatform.common.io import read_appended
 from llmplatform.common.server_client import Poster, RetryingClient
 from llmplatform.contracts.answers import CHAT_OPTIONS, locate, parse_answer, window_prompt
+from llmplatform.contracts.confidence import FIRST_TOKEN_ALTERNATIVES, token_statistics
 from llmplatform.contracts.finder import ClauseModel
 from llmplatform.contracts.source import Contract, Span
 from llmplatform.contracts.windows import Window, merge_spans
@@ -19,7 +19,6 @@ from llmplatform.contracts.windows import Window, merge_spans
 # ============= Constants =============
 
 REQUEST_TIMEOUT_SECONDS = 600.0
-FIRST_TOKEN_ALTERNATIVES = 5
 
 # answers a batch of prompts: one dict per prompt with ``answer`` and optional token statistics
 Answerer = Callable[[Sequence[str]], list[dict[str, Any]]]
@@ -94,27 +93,6 @@ def generate_greedy(
     return [str(text) for text in tokenizer.batch_decode(new_tokens, skip_special_tokens=True)]
 
 
-def token_statistics(tokens: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
-    """
-    Reduce token log probabilities to what the confidence model needs.
-
-    The first token separates ``[]`` from the start of a quote, so its alternatives are kept.
-    """
-    if not tokens:
-        return {}
-    values = [float(token["logprob"]) for token in tokens]
-    return {
-        "tokens": len(values),
-        "mean_logprob": sum(values) / len(values),
-        "min_logprob": min(values),
-        "first": {
-            item["token"]: round(float(item["logprob"]), 6)
-            for item in tokens[0].get("top_logprobs", [])
-            if math.isfinite(float(item["logprob"]))
-        },
-    }
-
-
 def server_answerer(
     base_url: str,
     model_name: str,
@@ -167,7 +145,7 @@ def copies_answerer(models: Sequence[ClauseModel], group: int) -> Answerer:
         model = free.pop()
         try:
             with model.turns:
-                return [{"answer": model.answer(prompt)} for prompt in prompts]
+                return [model.answer(prompt) for prompt in prompts]
         finally:
             free.append(model)
 
