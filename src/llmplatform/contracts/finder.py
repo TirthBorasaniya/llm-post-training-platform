@@ -4,9 +4,10 @@ import ctypes
 import functools
 import os
 import threading
-from collections.abc import Generator, Mapping
-from contextlib import nullcontext
+import time
+from collections.abc import Callable, Generator, Mapping
 from dataclasses import dataclass
+from itertools import takewhile
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -20,21 +21,72 @@ from llmplatform.contracts.windows import cut_contract, merge_spans
 
 # the longest token of the Qwen 2.5 vocabulary has 128 bytes
 LONGEST_TOKEN_BYTES = 1024
+# tokens of the trial that measures the speed of a host; the clock starts after the first ones,
+# because a model that was just loaded is slower
+WARM_UP_TOKENS, TRIAL_READ_TOKENS, TRIAL_WRITE_TOKENS = 16, 128, 8
+
+# tells a search that its answer is not needed any more
+Stop = Callable[[], bool]
 
 
 # ============= Model =============
 
 
-class ClauseModel(Protocol):
-    """What a search needs from a model; ``lock`` belongs to whoever is asking questions."""
+class SearchStoppedError(Exception):
+    """Raised instead of an answer when the search was stopped."""
 
-    lock: threading.Lock
+
+def never() -> bool:
+    """Return that a search goes on, for callers that do not stop one."""
+    return False
+
+
+class Turns:
+    """
+    A lock that is given out in the order in which it was asked for.
+
+    With an ordinary lock, a search that starts its next part at once would take the turn again
+    before the search that waits for it.
+    """
+
+    def __init__(self) -> None:
+        self._changed = threading.Condition()
+        self._asked = self._served = 0
+
+    def __enter__(self) -> None:
+        with self._changed:
+            number = self._asked
+            self._asked += 1
+            self._changed.wait_for(lambda: self._served == number)
+
+    def __exit__(self, *_: object) -> None:
+        with self._changed:
+            self._served += 1
+            self._changed.notify_all()
+
+    def locked(self) -> bool:
+        """Return whether somebody has the turn."""
+        return self._served < self._asked
+
+
+@dataclass(frozen=True)
+class Speed:
+    """Seconds per token that a host needs to read a prompt and to write an answer."""
+
+    read: float
+    write: float
+
+
+class ClauseModel(Protocol):
+    """What a search needs from a model; ``turns`` belongs to whoever is asking questions."""
+
+    turns: Turns
 
     def offsets(self, text: str) -> list[Span]:
         """Return the character range of every token."""
 
-    def answer(self, prompt: str) -> str:
-        """Return the answer to one user message."""
+    def answer(self, prompt: str, stop: Stop = never) -> str:
+        """Return the answer to one user message, or raise ``SearchStoppedError``."""
 
 
 class GgufModel:
@@ -53,7 +105,7 @@ class GgufModel:
         import llama_cpp
         from llama_cpp.llama_chat_format import Jinja2ChatFormatter
 
-        self.lock = threading.Lock()
+        self.turns = Turns()
         self.max_answer_tokens = max_answer_tokens
         self.llama = llama_cpp.Llama(
             str(path),
@@ -102,18 +154,56 @@ class GgufModel:
             raise ValueError("the tokens do not spell the text")
         return ranges
 
-    def answer(self, prompt: str) -> str:
-        """Return the greedy answer to one user message."""
+    def _read(self, tokens: list[int], stop: Stop) -> None:
+        """
+        Read a prompt except for its last batch, and look at ``stop`` before every batch.
+
+        The batches are those that the library makes by itself, so the answer does not change.
+        """
+        known = self.llama.input_ids[: self.llama.n_tokens].tolist()
+        pairs = zip(known, tokens, strict=False)
+        shared = sum(1 for _ in takewhile(lambda pair: pair[0] == pair[1], pairs))
+        size = self.llama.n_batch
+        for start in range(shared, len(tokens) - size, size):
+            if stop():
+                raise SearchStoppedError
+            self.llama.n_tokens = start
+            self.llama.eval(tokens[start : start + size])
+
+    def answer(self, prompt: str, stop: Stop = never) -> str:
+        """Return the greedy answer to one user message, or raise ``SearchStoppedError``."""
         text = self._chat(messages=[{"role": "user", "content": prompt}]).prompt
         tokens = self.llama.tokenize(text.encode("utf-8"), add_bos=True, special=True)
+        self._read(tokens, stop)
         answer = b""
         # the penalty of 1 is explicit: quoting repeats words of the prompt
         generated = self.llama.generate(tokens, temp=0.0, repeat_penalty=1.0)
         for _, token in zip(range(self.max_answer_tokens), generated, strict=False):
             if self._api.llama_vocab_is_eog(self._vocabulary, token):
                 break
+            if stop():
+                raise SearchStoppedError
             answer += self._piece(token)
         return answer.decode("utf-8", errors="ignore")
+
+    def measure_speed(self) -> Speed:
+        """Return how fast this host reads and writes, from a trial of a few seconds."""
+        tokens = self.llama.tokenize(b"The parties agree as follows. " * 100, add_bos=False)
+        start, middle = WARM_UP_TOKENS, WARM_UP_TOKENS + TRIAL_READ_TOKENS
+        with self.turns:
+            self.llama.reset()
+            self.llama.eval(tokens[:start])
+            times = [time.perf_counter()]
+            self.llama.eval(tokens[start:middle])
+            times.append(time.perf_counter())
+            for token in tokens[middle : middle + TRIAL_WRITE_TOKENS]:
+                self.llama.eval([token])
+            times.append(time.perf_counter())
+            self.llama.reset()
+        return Speed(
+            read=(times[1] - times[0]) / TRIAL_READ_TOKENS,
+            write=(times[2] - times[1]) / TRIAL_WRITE_TOKENS,
+        )
 
 
 # ============= Search =============
@@ -165,7 +255,7 @@ def find_clauses(
     model: ClauseModel,
     settings: WindowSection,
     max_parts: int,
-    saved: Mapping[str, str] | None = None,
+    stop: Stop = never,
 ) -> Generator[Progress, None, None]:
     """
     Ask every question about every window of a contract, as the evaluation does.
@@ -176,16 +266,16 @@ def find_clauses(
         Question text per clause type; the clauses are asked in this order.
     max_parts : int
         Windows to read at most, from the start of the contract.
-    saved : mapping, optional
-        Answers by ``prompt_key``, which are used instead of asking the model.
+    stop : callable, optional
+        Ends the search in the middle of an answer once it returns true.
 
     Yields
     ------
     progress : Progress
-        The state before every window and after every answer. Close the generator to stop early,
-        so that the next search can start.
+        The state before every window and after every answer. Close the generator to end a search
+        between two answers, so that the next one can start.
     """
-    contract, known = Contract("", text, {}), saved or {}
+    contract = Contract("", text, {})
     windows = cut_contract(contract, model.offsets(text), settings)[:max_parts]
     spans: dict[str, list[Span]] = {clause: [] for clause in questions}
     unclear: set[str] = set()
@@ -201,14 +291,16 @@ def find_clauses(
 
     for part, window in enumerate(windows, start=1):
         window_text = window.text(contract)
-        prompts = {c: window_prompt(window_text, c, question) for c, question in questions.items()}
-        answers = {clause: known.get(prompt_key(prompt)) for clause, prompt in prompts.items()}
-        needs_model = None in answers.values()
-        yield progress(part, waiting=needs_model and model.lock.locked())
-        with model.lock if needs_model else nullcontext():
-            for clause, prompt in prompts.items():
-                answer = answers[clause]
-                quotes = parse_answer(model.answer(prompt) if answer is None else answer)
+        if model.turns.locked():
+            yield progress(part, waiting=True)
+        with model.turns:
+            yield progress(part)
+            for clause, question in questions.items():
+                try:
+                    answer = model.answer(window_prompt(window_text, clause, question), stop)
+                except SearchStoppedError:
+                    return
+                quotes = parse_answer(answer)
                 places = [locate(quote, window_text) for quote in quotes or []]
                 if quotes is None or None in places:
                     unclear.add(clause)

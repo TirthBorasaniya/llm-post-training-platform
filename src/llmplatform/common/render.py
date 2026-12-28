@@ -16,6 +16,8 @@ BLOCK_PATTERN = re.compile(
     re.DOTALL,
 )
 SCANNED_FILES = ("README.md", "docs/DATA.md", "docs/platform.md")
+# what a processor calls itself besides its name
+CPU_EXTRAS = re.compile(r"\((?:R|TM)\)|\bCPU\b|\d+-Core Processor|@.*$")
 # name of a release as it is served in the results of the test split, after the release's own name
 RELEASE_SUFFIX = "-release"
 
@@ -582,6 +584,21 @@ def render_contracts_load(result: dict[str, Any]) -> str:
     return f"{caption(result)}\n\n{table(headers, rows)}\n\n{within} {change}"
 
 
+def render_contracts_demo_time(result: dict[str, Any]) -> str:
+    """Time of a search on the few cores that a free host gives to the clause finder."""
+    metrics = result["metrics"]
+    sample, *contracts = metrics["texts"]
+    words = sum(text["words"] for text in contracts)
+    minutes = sum(text["seconds"] for text in contracts) / 60
+    cpu = " ".join(CPU_EXTRAS.sub("", result["environment"]["hardware"]["cpu"]).split())
+    return (
+        f"Measured on {metrics['threads']} cores ({cpu}): the short sample takes "
+        f"{num(sample['seconds'], 0)} seconds, and longer contracts take "
+        f"{num(1000 * minutes / words, 1)} minutes per 1,000 words, with the "
+        f"{metrics['clause_types']} most common clause types."
+    )
+
+
 def _metrics(path: Path) -> dict[str, Any]:
     """Return the metrics of a results file, or nothing when it does not exist."""
     return dict(read_json(path)["metrics"]) if path.is_file() else {}
@@ -751,6 +768,7 @@ BLOCKS: dict[str, Block] = {
     "contracts_abstain": Block("contracts_abstain.json", render_contracts_abstain),
     "contracts_handoff": Block("contracts_handoff.json", render_contracts_handoff),
     "contracts_load": Block("contracts_load.json", render_contracts_load),
+    "contracts_demo_time": Block("contracts_demo_time.json", render_contracts_demo_time),
     "data_manifest": Block("data_manifest.json", render_data),
 }
 HEADLINE = "headline"

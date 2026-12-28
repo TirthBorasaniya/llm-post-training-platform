@@ -1,4 +1,4 @@
-"""Tests for the clause finder: search, page, uploads, and the files it runs on."""
+"""Tests for the clause finder: search, time, page, uploads, and the files it runs on."""
 
 import json
 import re
@@ -13,6 +13,7 @@ import httpx
 import pytest
 
 from llmplatform.common.hashing import sha256_bytes
+from llmplatform.common.render import render_contracts_demo_time
 from llmplatform.contracts import bundle as bundle_module
 from llmplatform.contracts import cli, demo_cli
 from llmplatform.contracts.answers import format_answer, window_prompt
@@ -21,17 +22,37 @@ from llmplatform.contracts.bundle import (
     Bundle,
     Example,
     ExampleSection,
+    ExampleText,
     answer_examples,
     common_clauses,
     load_demo_config,
     open_bundle,
     pick_examples,
     quantize_checkpoint,
+    read_bundle,
     write_bundle,
 )
 from llmplatform.contracts.config import WindowSection, load_contracts_config
-from llmplatform.contracts.finder import Finding, Progress, find_clauses, prompt_key
-from llmplatform.contracts.page import clause_list, marked_text
+from llmplatform.contracts.finder import (
+    Finding,
+    Progress,
+    SearchStoppedError,
+    Speed,
+    Stop,
+    Turns,
+    find_clauses,
+    never,
+    prompt_key,
+)
+from llmplatform.contracts.live import Countdown, Host, LiveSearch, Plan, parts_in_time, plan_search
+from llmplatform.contracts.page import (
+    clause_list,
+    duration,
+    marked_text,
+    progress_line,
+    rounded_words,
+    share_read,
+)
 from llmplatform.contracts.predict import copies_answerer
 from llmplatform.contracts.source import Contract, Corpus, Span
 from llmplatform.contracts.split import Split, SplitName, SplitRow, read_split
@@ -50,17 +71,20 @@ class ScriptedModel:
     """Counts every word as a token and answers through a function of the window and the clause."""
 
     def __init__(self, reply: Callable[[str, str], str]) -> None:
-        self.lock = threading.Lock()
+        self.turns = Turns()
         self.reply = reply
         self.prompts: list[str] = []
 
     def offsets(self, text: str) -> list[Span]:
         return [match.span() for match in re.finditer(r"\S+", text)]
 
-    def answer(self, prompt: str) -> str:
-        assert self.lock.locked()
+    def answer(self, prompt: str, stop: Stop = never) -> str:
+        assert self.turns.locked()
         self.prompts.append(prompt)
-        return self.answer_of(prompt)
+        reply = self.answer_of(prompt)
+        if stop():
+            raise SearchStoppedError
+        return reply
 
     def answer_of(self, prompt: str) -> str:
         window = prompt.split("<contract>\n")[1].split("\n</contract>")[0]
@@ -123,30 +147,200 @@ def test_a_long_contract_is_read_up_to_the_limit() -> None:
     assert not last.findings["Law"].spans and last.findings["Term"].spans
 
 
-def test_saved_answers_need_neither_the_model_nor_its_turn() -> None:
+def test_known_answers_are_not_asked_again() -> None:
     model = ScriptedModel(quoting(Law="six seven"))
-    example = Example(label="", title="", text=TEXT)
-    saved = answer_examples([example], QUESTIONS, model, WINDOWS, 9)
-    assert saved == {prompt_key(prompt): model.answer_of(prompt) for prompt in model.prompts}
-    expected, asked = last_state(model), len(model.prompts)
-    with model.lock:
-        assert last_state(model, saved=saved) == expected
-    assert len(model.prompts) == asked
+    texts = [ExampleText(label="e", title="t", text=TEXT)]
+    examples, answers = answer_examples(texts, QUESTIONS, model, WINDOWS, 9)
+    assert answers == {prompt_key(prompt): model.answer_of(prompt) for prompt in model.prompts}
+    assert examples[0].result == last_state(ScriptedModel(quoting(Law="six seven")))
+    asked = len(model.prompts)
+    known = dict(list(answers.items())[1:])
+    assert answer_examples(texts, QUESTIONS, model, WINDOWS, 9, known) == (examples, answers)
+    assert len(model.prompts) == asked + 1
 
 
-def test_a_search_waits_for_its_turn_and_gives_it_back_when_it_is_stopped() -> None:
+def test_a_search_waits_for_its_turn_and_gives_it_back_when_it_is_closed() -> None:
     model = ScriptedModel(quoting())
     first = find_clauses(TEXT, QUESTIONS, model, WINDOWS, 9)
-    assert not next(first).waiting
-    assert next(first).done == 1 and model.lock.locked()
+    assert not next(first).waiting and model.turns.locked()
     second = find_clauses(TEXT, QUESTIONS, model, WINDOWS, 9)
     assert next(second).waiting
     first.close()
-    assert not model.lock.locked()
-    assert next(second).done == 1
-    # between two windows another search gets a turn
-    assert [state.done for state in (next(second), next(second))] == [2, 2]
-    assert not model.lock.locked()
+    assert not model.turns.locked()
+    assert [(state.done, state.waiting) for state in second] == [
+        (done, False) for done in (0, 1, 2, 2, 3, 4, 4, 5, 6)
+    ]
+    assert not model.turns.locked()
+
+
+def test_two_searches_take_turns_by_window() -> None:
+    order: list[str] = []
+    waiting = threading.Event()
+
+    def reply(window: str, clause: str) -> str:
+        waiting.wait(timeout=30)  # the first answer comes when the other search is in the queue
+        order.append(threading.current_thread().name)
+        return "[]"
+
+    model = ScriptedModel(reply)
+
+    def run() -> None:
+        for state in find_clauses(TEXT, QUESTIONS, model, WINDOWS, 9):
+            if state.waiting:
+                waiting.set()
+
+    threads = [threading.Thread(target=run, name=name) for name in ("first", "second")]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=30)
+    # the search that starts its next window at once does not get ahead of the one that waits
+    windows = order[::2]
+    assert order[1::2] == windows and len(windows) == 6
+    assert windows[:4] in (["first", "second"] * 2, ["second", "first"] * 2)
+
+
+def test_a_search_can_be_stopped_in_the_middle_of_an_answer() -> None:
+    model = ScriptedModel(quoting(Law="two three"))
+    stopped = threading.Event()
+
+    def stop_at_the_third_question() -> bool:
+        return stopped.is_set() or len(model.prompts) == 3
+
+    states = list(find_clauses(TEXT, QUESTIONS, model, WINDOWS, 9, stop_at_the_third_question))
+    assert states[-1].done == 2 and not states[-1].finished
+    assert states[-1].findings["Law"].spans == ((4, 13),)
+    assert len(model.prompts) == 3 and not model.turns.locked()
+
+
+# ============= Live search =============
+
+SPEED = Speed(read=0.01, write=0.05)
+
+
+def test_a_live_search_goes_on_in_the_background_until_it_is_stopped() -> None:
+    asked, release = threading.Event(), threading.Event()
+
+    def reply(window: str, clause: str) -> str:
+        if clause == "Term":
+            asked.set()
+            release.wait(timeout=30)
+        return "[]"
+
+    model = ScriptedModel(reply)
+    live = LiveSearch(lambda stop: find_clauses(TEXT, QUESTIONS, model, WINDOWS, 9, stop))
+    assert asked.wait(timeout=30)
+    assert not live.ended(0.01)
+    assert live.progress is not None and live.progress.done == 1
+    live.stop()
+    release.set()
+    assert live.ended(30)
+    # the answer that was under way is dropped, and the next search can start
+    assert live.progress.done == 1 and live.error is None and not model.turns.locked()
+
+
+def test_a_live_search_keeps_its_error_and_what_it_found_before() -> None:
+    def reply(window: str, clause: str) -> str:
+        if clause == "Term":
+            raise RuntimeError("no memory")
+        return format_answer(["two"])
+
+    model = ScriptedModel(reply)
+    live = LiveSearch(lambda stop: find_clauses(TEXT, QUESTIONS, model, WINDOWS, 9, stop))
+    assert live.ended(30)
+    assert str(live.error) == "no memory" and not model.turns.locked()
+    assert live.progress is not None and live.progress.findings["Law"].spans == ((4, 7),)
+
+
+def test_a_plan_covers_what_the_search_reads() -> None:
+    model = ScriptedModel(quoting())
+    for limit in (1, 2, 9):
+        plan = plan_search(TEXT, QUESTIONS, model, WINDOWS, limit, SPEED)
+        states = list(find_clauses(TEXT, QUESTIONS, model, WINDOWS, limit))
+        assert len(plan.reading) == states[-1].parts and plan.end == states[-1].end
+        times = [plan.seconds_until(state) for state in states]
+        assert times[0] == 0 and times[-1] == pytest.approx(plan.seconds)
+        assert times == sorted(times)
+    # the time grows with the questions, the length, and the time per token
+    one = {"Law": QUESTIONS["Law"]}
+    assert plan_search(TEXT, one, model, WINDOWS, 9, SPEED).seconds < plan.seconds
+    assert plan_search(TEXT, QUESTIONS, model, WINDOWS, 1, SPEED).seconds < plan.seconds
+    twice = Speed(read=0.02, write=0.1)
+    assert plan_search(TEXT, QUESTIONS, model, WINDOWS, 9, twice).seconds == pytest.approx(
+        2 * plan.seconds
+    )
+
+
+def test_a_slow_host_reads_fewer_parts_but_at_least_one() -> None:
+    model = ScriptedModel(quoting())
+    whole = " ".join([TEXT] * 9)
+    part = plan_search(whole, QUESTIONS, model, WINDOWS, 1, SPEED).seconds
+    limits = [
+        parts_in_time(seconds, QUESTIONS, model, WINDOWS, 6, SPEED)
+        for seconds in (0.0, 0.9 * part, 1.1 * part, 3.5 * part, 100 * part)
+    ]
+    assert limits == [1, 1, 1, 3, 6]
+    host = Host(model, SPEED, 3)
+    assert len(host.plan(whole, QUESTIONS, WINDOWS).reading) == 3
+    assert host.words(WINDOWS) == round((8 + 2 * 4) * 0.7)
+
+
+def test_the_countdown_follows_the_real_pace() -> None:
+    plan = Plan(end=9, reading=(10.0, 10.0), answering=(10.0, 10.0))
+    findings = {"Law": Finding(), "Term": Finding()}
+
+    def state(part: int, done: int, waiting: bool = False) -> Progress:
+        return Progress(part, 2, done, 4, 9, waiting, findings)
+
+    clock = Countdown(plan, 100.0)
+    assert clock.update(state(1, 0), 100.0) == (0.0, 40.0)
+    assert clock.update(state(1, 0), 105.0) == (pytest.approx(5 / 40), 35.0)
+    # reading and one answer took 30 seconds instead of 15, so the rest takes twice as long too
+    share, left = clock.update(state(1, 1), 130.0)
+    assert left == pytest.approx(50.0) and share == pytest.approx(30 / 80)
+    # the wait for another search is not work, and the bar never moves back
+    assert clock.update(state(1, 1, waiting=True), 190.0) == (share, left)
+    assert clock.update(state(1, 2), 192.0)[0] >= share
+    # one long answer leaves the expected time of the questions after it
+    share, left = clock.update(state(2, 3), 230.0)
+    assert clock.update(state(2, 3), 999.0)[1] == 0.0
+    assert clock.update(state(2, 4), 1000.0) == (1.0, 0.0)
+
+
+def test_times_and_lengths_are_given_as_roughly_as_they_are_known() -> None:
+    assert [duration(seconds) for seconds in (1, 44, 88, 91, 149, 151, 600)] == [
+        "about 10 seconds",
+        "about 40 seconds",
+        "about 90 seconds",
+        "about 2 minutes",
+        "about 2 minutes",
+        "about 3 minutes",
+        "about 10 minutes",
+    ]
+    assert [rounded_words(count) for count in (0, 52, 316, 2745, 15830)] == [
+        "about 0",
+        "about 50",
+        "about 320",
+        "about 2,700",
+        "about 16,000",
+    ]
+
+
+def test_a_contract_with_an_unread_rest_is_not_read_whole() -> None:
+    assert [share_read(end, "x" * 1000) for end in (1000, 999, 425)] == ["100%", "99%", "42%"]
+
+
+def test_the_progress_line_tells_reading_from_answering() -> None:
+    def line(part: int, done: int, left: float, waiting: bool = False) -> str:
+        return progress_line(Progress(part, 2, done, 30, 9, waiting, {}), left)
+
+    assert line(1, 0, 130) == "Reading part 1 of 2, about 2 minutes left"
+    assert line(1, 3, 60) == "Question 4 of 15 about part 1 of 2, about 60 seconds left"
+    assert line(2, 15, 40) == "Reading part 2 of 2, about 40 seconds left"
+    assert line(2, 30, 1) == "Question 15 of 15 about part 2 of 2, almost done"
+    assert "another visitor" in line(2, 15, 40, waiting=True)
+    whole = Progress(1, 1, 2, 15, 9, False, {})
+    assert progress_line(whole, 20) == "Question 3 of 15 about the contract, about 20 seconds left"
 
 
 # ============= Page =============
@@ -254,7 +448,14 @@ def bundle(tmp_path: Path) -> tuple[Bundle, Path]:
         max_answer_tokens=8,
         questions=QUESTIONS,
         common=["Law"],
-        examples=[Example(label="e", title="t", text=TEXT)],
+        examples=[
+            Example(
+                label="e",
+                title="t",
+                text=TEXT,
+                result=last_state(ScriptedModel(quoting(Law="six seven"))),
+            )
+        ],
         answers={"key": "[]"},
     )
     write_bundle(folder, item)
@@ -267,6 +468,10 @@ def test_a_bundle_is_opened_from_a_folder(bundle: tuple[Bundle, Path], tmp_path:
     (folder / "m.gguf").write_bytes(b"other weights")
     with pytest.raises(ValueError, match="checksum"):
         open_bundle(str(folder), tmp_path)
+    # the finished examples do not need the model
+    (example,) = read_bundle(str(folder)).examples
+    assert example.result.finished
+    assert [TEXT[slice(*span)] for span in example.result.findings["Law"].spans] == ["six seven"]
 
 
 def test_a_bundle_names_a_file_next_to_it(bundle: tuple[Bundle, Path]) -> None:
@@ -352,7 +557,7 @@ def test_only_validation_contracts_can_be_examples() -> None:
     corpus, split = small_corpus()
     wanted = [ExampleSection(title="c1", label="One")]
     assert pick_examples(corpus, split, wanted) == [
-        Example(label="One", title="c1", text="one two 1")
+        ExampleText(label="One", title="c1", text="one two 1")
     ]
     for title in ("c0", "c2"):
         with pytest.raises(ValueError, match=f"not a validation contract: {title}"):
@@ -392,39 +597,106 @@ def test_the_requirements_of_the_page_come_from_the_lock_file(root: Path) -> Non
     assert f"--extra-index-url {index['url']}" in text
 
 
-def test_the_build_command_writes_a_complete_bundle(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    corpus, split = small_corpus()
-    config = load_contracts_config()
-    settings = load_demo_config().model_copy(
-        update={"examples": [ExampleSection(title="c1", label="One")]}
-    )
-    model = ScriptedModel(quoting(Law="one two"))
-    calls = []
+class Builder:
+    """Runs the build command with a scripted model and without a converter."""
 
-    def quantize(checkpoint: Path, name: str, output: Path, *_: Any) -> Path:
-        calls.append((checkpoint, name))
+    def __init__(self, folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.model, self.output = ScriptedModel(quoting(Law="one two")), folder / "demo"
+        self.converted: list[tuple[Path, str]] = []
+        corpus, split = small_corpus()
+        self.config = load_contracts_config()
+        settings = load_demo_config().model_copy(
+            update={"examples": [ExampleSection(title="c1", label="One")]}
+        )
+        monkeypatch.setenv("CKPT_ROOT", "/checkpoints")
+        monkeypatch.setattr(demo_cli, "_load", lambda: (self.config, corpus, split))
+        monkeypatch.setattr(demo_cli, "load_demo_config", lambda: settings)
+        monkeypatch.setattr(demo_cli, "llama_cpp_dir", lambda path: folder)
+        monkeypatch.setattr(demo_cli, "quantize_checkpoint", self.quantize)
+        monkeypatch.setattr(demo_cli, "GgufModel", lambda *_: self.model)
+
+    def quantize(self, checkpoint: Path, name: str, output: Path, *_: Any) -> Path:
+        self.converted.append((checkpoint, name))
         output.mkdir()
         (output / "m.gguf").write_bytes(b"weights")
         return output / "m.gguf"
 
-    monkeypatch.setenv("CKPT_ROOT", "/checkpoints")
-    monkeypatch.setattr(demo_cli, "_load", lambda: (config, corpus, split))
-    monkeypatch.setattr(demo_cli, "load_demo_config", lambda: settings)
-    monkeypatch.setattr(demo_cli, "llama_cpp_dir", lambda path: tmp_path)
-    monkeypatch.setattr(demo_cli, "quantize_checkpoint", quantize)
-    monkeypatch.setattr(demo_cli, "GgufModel", lambda *_: model)
-    output = tmp_path / "demo"
-    command = ["build", "--name", "contracts_sft", "--output", str(output)]
-    assert demo_cli.main(command) == 0
-    assert calls == [(Path("/checkpoints/contracts_sft/merged"), "contracts_sft")]
-    built, _ = open_bundle(str(output), tmp_path)
+    def run(self, *options: str) -> Bundle:
+        command = ["build", "--name", "contracts_sft", "--output", str(self.output), *options]
+        assert demo_cli.main(command) == 0
+        return open_bundle(str(self.output), self.output)[0]
+
+
+def test_the_build_command_writes_a_complete_bundle(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    builder = Builder(tmp_path, monkeypatch)
+    built, prompts = builder.run(), builder.model.prompts
+    assert builder.converted == [(Path("/checkpoints/contracts_sft/merged"), "contracts_sft")]
     assert built.questions == QUESTIONS and built.common == ["Law"]
-    assert built.windows == config.windows and [item.label for item in built.examples] == ["One"]
-    assert built.answers == {prompt_key(prompt): '["one two"]' for prompt in model.prompts[:1]} | {
-        prompt_key(prompt): "[]" for prompt in model.prompts[1:]
+    assert built.windows == builder.config.windows
+    assert built.answers == {prompt_key(prompt): '["one two"]' for prompt in prompts[:1]} | {
+        prompt_key(prompt): "[]" for prompt in prompts[1:]
     }
+    (example,) = built.examples
+    assert example.label == "One" and example.result.finished
+    assert example.result.findings == {"Law": Finding(((0, 7),)), "Term": Finding()}
+
+
+def test_a_build_can_keep_the_model_and_the_answers_of_an_earlier_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    builder = Builder(tmp_path, monkeypatch)
+    built, asked = builder.run(), len(builder.model.prompts)
+    # a description from before the examples had results
+    file = builder.output / BUNDLE_FILE
+    old = json.loads(file.read_text())
+    for example in old["examples"]:
+        del example["result"]
+    file.write_text(json.dumps(old))
+    assert builder.run("--keep") == built
+    assert len(builder.converted) == 1 and len(builder.model.prompts) == asked
+    (builder.output / "m.gguf").write_bytes(b"other weights")
+    with pytest.raises(ValueError, match="checksum"):
+        builder.run("--keep")
+
+
+def test_the_time_command_measures_the_sample_and_the_examples(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bundle: tuple[Bundle, Path]
+) -> None:
+    described, folder = bundle
+    model = ScriptedModel(quoting(Law="six seven"))
+    threads: list[int] = []
+
+    def load(source: str, item: Bundle, settings: Any, count: int, cache: Path) -> Host:
+        threads.append(count)
+        return Host(model, SPEED, 2)
+
+    monkeypatch.setattr(demo_cli, "load_host", load)
+    monkeypatch.setattr(demo_cli, "results_dir", lambda root: tmp_path)
+    assert demo_cli.main(["time", "--bundle", str(folder)]) == 0
+    result = json.loads((tmp_path / demo_cli.TIME_FILE).read_text())
+    metrics = result["metrics"]
+    assert threads == [metrics["threads"]] == [load_demo_config().threads]
+    assert metrics["model_sha256"] == described.sha256 and metrics["clause_types"] == 1
+    sample, example = metrics["texts"]
+    assert (sample["text"], sample["parts"]) == (demo_cli.SAMPLE_NAME, 2)
+    assert (example["text"], example["parts"], example["words"]) == ("e", 2, 12)
+    assert example["clause_types_found"] == 1 and example["expected_seconds"] > 0
+    result["environment"]["hardware"]["cpu"] = "x86_64 Intel(R) Xeon(R) Gold 6130 CPU @ 2.10GHz"
+    sample["seconds"], example["seconds"] = 48.4, 1.2
+    assert render_contracts_demo_time(result) == (
+        "Measured on 2 cores (x86_64 Intel Xeon Gold 6130): the short sample takes 48 seconds, "
+        "and longer contracts take 1.7 minutes per 1,000 words, with the 1 most common clause "
+        "types."
+    )
+
+
+def test_the_sample_is_short_and_fits_the_common_clause_types() -> None:
+    text = load_demo_config().sample_text()
+    assert 200 <= len(text.split()) <= 400 and text.isascii()
+    for words in ("governed by the laws", "may assign", "terminate", "license", "calendar year"):
+        assert words in text
 
 
 def test_copies_of_a_model_share_the_questions_by_window() -> None:
@@ -451,7 +723,7 @@ def test_copies_of_a_model_share_the_questions_by_window() -> None:
         # both questions about a window go to one copy, one after the other
         pairs = zip(model.prompts[::2], model.prompts[1::2], strict=True)
         assert all(prompts.index(b) == prompts.index(a) + 1 for a, b in pairs)
-        assert not model.lock.locked()
+        assert not model.turns.locked()
 
 
 def test_the_quantized_model_is_scored_and_a_stopped_run_continues(

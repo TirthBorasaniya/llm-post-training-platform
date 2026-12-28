@@ -162,7 +162,7 @@ def copies_answerer(models: Sequence[ClauseModel], group: int) -> Answerer:
     def ask(prompts: Sequence[str]) -> list[dict[str, Any]]:
         model = free.pop()
         try:
-            with model.lock:
+            with model.turns:
                 return [{"answer": model.answer(prompt)} for prompt in prompts]
         finally:
             free.append(model)

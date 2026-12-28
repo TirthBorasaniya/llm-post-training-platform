@@ -253,5 +253,13 @@ def test_the_demo_job_scores_the_files_it_built(job_runs: dict[str, JobRun]) -> 
     (submitted,) = job_runs["contracts-demo"].commands("sbatch")
     assert "--cpus-per-task=32" in submitted
     assert not [option for option in submitted if option.startswith("--gres")]
-    # files of an earlier job are not built a second time
-    assert [argv[0] for argv in scripts("contracts-demo-again")] == ["score"]
+    assert "--keep" not in build
+    # the model file of an earlier job is not built a second time
+    again = scripts("contracts-demo-again")
+    assert [argv[0] for argv in again] == ["build", "score"] and "--keep" in again[0]
+    # the time is measured on the cores and in the memory of a small host, with the same files
+    update, clock = scripts("contracts-demo-time")
+    assert (update[0], clock[0]) == ("build", "time") and "--keep" in update
+    assert update[update.index("--output") + 1] == clock[clock.index("--bundle") + 1]
+    (submitted,) = job_runs["contracts-demo-time"].commands("sbatch")
+    assert {"--cpus-per-task=2", "--mem=8G"} <= set(submitted)

@@ -1,6 +1,6 @@
 # Clause finder
 
-A page that reads a contract, marks the clauses it finds in the text, and lists the other clause types as not found. The small model of this repository answers on the CPU of the host, quantized to 4 bits.
+A page that reads a contract, marks the clauses it finds in the text, and lists the other clause types as not found. The small model of this repository answers on the CPU of the host, quantized to 4 bits. The page opens with a finished search, because a new one takes minutes on a small host.
 
 It is not legal advice. The model misses clauses and marks wrong passages, and "not found" does not mean that a contract has no such clause. The scores in this repository belong to the model before quantization. The 4-bit model gets a score of its own on the validation contracts, and until that is in the main README, it is not known what quantization costs.
 
@@ -17,20 +17,21 @@ The command converts the model to GGUF, quantizes it, answers every question abo
 | File | Content |
 |---|---|
 | `contracts_sft-Q4_K_M.gguf` | the quantized model |
-| `bundle.json` | checksum of the model, clause definitions, example contracts, and the saved answers about them |
+| `bundle.json` | checksum of the model, clause definitions, and the example contracts with their finished searches |
 
 The converter belongs to the llama.cpp release named in `configs/quantize.yaml`. If it is missing, the command ends with the `git clone` that fetches it. While it works, the folder also holds the model in 16 bits, which is about three times as large.
 
-Build the files again after a change of the prompt or the windows. Saved answers then no longer match, and the page would ask the model about its examples.
+Build the files again after a change of the prompt, the windows, or the examples. `scripts/contracts_demo.py build --keep` keeps the model file and asks only the questions that have no saved answer.
 
-On a cluster, one CPU job builds the files and scores the 4-bit model on all validation contracts:
+On a cluster, one CPU job builds the files and scores the 4-bit model on all validation contracts, and a second one times the page on two cores:
 
 ```bash
 scripts/run_job.sh setup_envs -- demo
 make contracts-demo-score RUN_NAME=contracts_sft
+make contracts-demo-time RUN_NAME=contracts_sft
 ```
 
-The files are then in `contracts-demo/<run>` of the storage root. The score uses the library, the windows, and the prompts of the page, and reads every contract to the end. Several copies of the model share the cores. A stopped job continues with the same command. The processor needs AVX2.
+The files are then in `contracts-demo/<run>` of the storage root. The score uses the library, the windows, and the prompts of the page, and reads every contract to the end. Several copies of the model share the cores. A stopped job continues with the same command. The processor needs AVX2. The times go to `results/contracts_demo_time.json`, and the page and the main README state them.
 
 ## Run it
 
@@ -52,11 +53,13 @@ make contracts-demo
 
 ## How it works
 
+- The page shows a finished example while the model loads in the background, which takes a minute or two after the host was asleep.
 - The contract is cut into the windows of the evaluation, and every question is asked about every window with the same prompt. A quote counts only when it is in the window word for word, apart from white space.
-- Questions about one window share its reading, so another question costs little. Searches of several visitors take turns by window.
-- The common clause types are asked first, because every type costs time on a small host. A type that nobody asked for is listed as not checked.
-- A contract is read up to a limit of windows, and the page says how much of it was read.
+- Questions about one window share its reading, so another question costs little. By default only the common clause types are asked. A type that nobody asked for is listed as not checked.
+- When the model is loaded, the page measures how fast its host reads and writes. That gives the time that it announces before a search, and the limit: it reads as many windows as fit in `max_minutes` with the common clause types, at most `max_parts` (`configs/contracts/demo.yaml`). It says before and after a search how much of a contract that is.
+- Clauses appear as they are found, with the time that is left. "Cancel", any other click, or closing the page ends a search, and what it found stays. Searches of several visitors take turns by window.
 - The examples are validation contracts, one for each of three contract types. The rule that picked them looks at their length and at the number of marked clauses, and not at the answers of the model.
+- The short sample, `demo/sample_contract.txt`, was written for the page. Its names and terms are invented.
 
 ## Data and license
 

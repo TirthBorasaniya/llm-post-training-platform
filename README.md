@@ -125,7 +125,9 @@ A release is one folder with the adapter, its confidence model, the threshold, a
 
 ### Clause finder
 
-`demo/` is a page for a host without a GPU. A visitor pastes or uploads a contract, and the page marks each clause it finds in the text and lists the other types as not found. The model is quantized to 4 bits and answers through llama.cpp with the windows and prompts of the evaluation. The examples are validation contracts with saved answers of the same model. The page is not legal advice: the model misses clauses and marks wrong passages. [demo/README.md](demo/README.md) shows how to build, run, and host it.
+`demo/` is a page for a host without a GPU. It opens with a finished search of a validation contract. A visitor can then try a short sample, paste text, or upload a contract, and the page marks each clause it finds in the text and lists the other types as not found. The model is quantized to 4 bits and answers through llama.cpp with the windows and prompts of the evaluation.
+
+On two cores a contract takes minutes. The page therefore measures the speed of its host, says how long a search will take before it starts, and reads as much of a contract as fits in five minutes. It shows every clause when it is found, and a search can be cancelled. The page is not legal advice: the model misses clauses and marks wrong passages. [demo/README.md](demo/README.md) shows how to build, run, and host it.
 
 ### Jobs and results
 
@@ -256,6 +258,13 @@ contracts_sft/checkpoint-1906: the calibration error of its confidence is 0.001,
 
 <!-- results:contracts_load:start -->
 <!-- results:contracts_load:end -->
+
+### Clause finder on two cores
+
+`make contracts-demo-time RUN_NAME=<run>` times the searches of the page with the two threads that it uses on a free host.
+
+<!-- results:contracts_demo_time:start -->
+<!-- results:contracts_demo_time:end -->
 
 ## Design decisions
 

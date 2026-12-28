@@ -3,9 +3,10 @@
 import importlib.util
 import io
 import os
-import shutil
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -15,23 +16,24 @@ import pytest
 from llmplatform.common.hashing import sha256_file
 from llmplatform.common.io import read_jsonl
 from llmplatform.contracts import bundle as bundle_module
-from llmplatform.contracts.answers import format_answer, window_prompt
+from llmplatform.contracts import live as live_module
+from llmplatform.contracts.answers import window_prompt
 from llmplatform.contracts.bundle import (
     Bundle,
-    Example,
+    ExampleText,
     answer_examples,
+    load_demo_config,
     open_bundle,
     quantize_checkpoint,
     write_bundle,
 )
-from llmplatform.contracts.finder import GgufModel, find_clauses
+from llmplatform.contracts.finder import GgufModel, SearchStoppedError, find_clauses
 from llmplatform.contracts.page import clause_list, marked_text
 from llmplatform.contracts.predict import chat_texts, collect, copies_answerer, run_predictions
 from llmplatform.contracts.source import Contract
 from llmplatform.contracts.windows import cut_contract
 from llmplatform.quantize.gguf import CONVERT_SCRIPT
 from llmplatform.smoke.contracts import (
-    CLAUSES,
     QUESTIONS,
     SFT_OVERRIDES,
     SmallData,
@@ -103,12 +105,13 @@ def bundle(data: SmallData, merged: Path, tools: Path) -> Path:
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(bundle_module, "convert_command", convert)
         path = quantize_checkpoint(merged, "tiny", folder, "Q4_K_M", tools)
-    examples = [
-        Example(label=f"Example {number}", title=contract.title, text=contract.text)
+    texts = [
+        ExampleText(label=f"Example {number}", title=contract.title, text=contract.text)
         for number, contract in enumerate(with_both_clauses(data)[:2], start=1)
     ]
     model = GgufModel(path, CONTEXT_TOKENS, ANSWER_TOKENS, threads=2)
     windows = data.config.windows
+    examples, answers = answer_examples(texts, QUESTIONS, model, windows, MAX_PARTS)
     write_bundle(
         folder,
         Bundle(
@@ -124,7 +127,7 @@ def bundle(data: SmallData, merged: Path, tools: Path) -> Path:
             questions=QUESTIONS,
             common=["Governing Law"],
             examples=examples,
-            answers=answer_examples(examples, QUESTIONS, model, windows, MAX_PARTS),
+            answers=answers,
         ),
     )
     return folder
@@ -206,63 +209,64 @@ def test_the_scored_passages_are_those_that_the_page_finds(
 # ============= Page =============
 
 
+def marks_of_text(page: Any) -> str:
+    """Return the contract as the page shows it."""
+    values = [element.value for element in page.html]
+    (contract,) = [value for value in values if value.startswith('<div class="contract">')]
+    return str(contract)
+
+
 def marks(page: Any) -> tuple[str, str]:
     """Return the marked contract and the list of clause types."""
     values = [element.value for element in page.html]
-    (contract,) = [value for value in values if value.startswith('<div class="contract">')]
     (clauses,) = [value for value in values if value.startswith('<ul class="clauses">')]
-    return contract, clauses
+    return marks_of_text(page), clauses
 
 
-class RightModel:
-    """Knows the clauses of the synthetic contracts, whatever the tiny model learned."""
-
-    def __init__(self, model: GgufModel) -> None:
-        self.lock, self.offsets = model.lock, model.offsets
-
-    def answer(self, prompt: str) -> str:
-        clause = prompt.split("Clause: ")[1].split("\n")[0]
-        return format_answer([CLAUSES[clause]] if CLAUSES[clause] in prompt else [])
-
-
-def test_an_example_is_shown_without_asking_the_model(
-    page: Any, bundle: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    def refuse(*_: Any) -> str:
-        raise AssertionError("the answer was not saved")
-
-    saved, path = open_bundle(str(bundle), bundle)
-    model = RightModel(GgufModel(path, CONTEXT_TOKENS, ANSWER_TOKENS, threads=2))
-    answers = answer_examples(saved.examples, QUESTIONS, model, saved.windows, MAX_PARTS)
-    # the bundle has an answer of the tiny model to exactly these questions
-    assert answers.keys() == saved.answers.keys()
-    shutil.copy(path, tmp_path)
-    write_bundle(tmp_path, saved.model_copy(update={"answers": answers}))
-    monkeypatch.setenv("CONTRACTS_DEMO_BUNDLE", str(tmp_path))
-    monkeypatch.setattr(GgufModel, "answer", refuse)
+def choose(page: Any, way: str) -> None:
     page.run()
-    assert "Not legal advice" in page.warning[0].value
-    for example in saved.examples:
-        page.selectbox(key="example").set_value(example.label).run()
-        assert not page.exception
-        assert page.subheader[0].value == "2 of 2 clause types found"
-        contract, clauses = marks(page)
-        for clause, sentence in CLAUSES.items():
-            assert f">{clause}</span>" in contract and f">{sentence}<" in contract
-            assert f"<strong>{clause}</strong>" in clauses and sentence in clauses
+    page.segmented_control(key="way").set_value(way).run()
+    assert not page.exception
+
+
+def test_a_finished_example_is_shown_before_the_model_is_loaded(
+    page: Any, bundle: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first page has to be there at once, also while a host still fetches the model."""
+    release = threading.Event()
+    load = live_module.load_host
+
+    def late(*arguments: Any) -> live_module.Host:
+        release.wait(timeout=120)
+        return load(*arguments)
+
+    monkeypatch.setattr(live_module, "load_host", late)
+    try:
+        page.run()
+        assert not page.exception and "Not legal advice" in page.warning[0].value
+        for example in open_bundle(str(bundle), bundle)[0].examples:
+            page.selectbox(key="example").set_value(example.label).run()
+            result = example.result
+            expected = marked_text(example.text, result.findings, result.end)
+            assert marks(page) == (expected, clause_list(example.text, list(QUESTIONS), result))
+            found = sum(bool(finding.spans) for finding in result.findings.values())
+            assert page.subheader[0].value == f"{found} of 2 clause types found"
+    finally:
+        release.set()
 
 
 def test_pasted_text_is_searched_and_marked(page: Any, bundle: Path, data: SmallData) -> None:
     """The page shows what a search with the same model finds."""
     saved, path = open_bundle(str(bundle), bundle)
     model = GgufModel(path, CONTEXT_TOKENS, ANSWER_TOKENS, threads=2)
-    page.run()
-    page.segmented_control(key="way").set_value("Paste text").run()
-    page.button[0].click().run()
-    assert "Paste or upload" in page.error[0].value
+    choose(page, "Paste text")
+    # without a text there is a limit to read about and nothing to start
+    assert "words of a contract" in page.markdown[1].value and not page.button
     page.segmented_control(key="scope").set_value("All 2 types, slower").run()
     for contract in with_both_clauses(data)[2:5]:
         page.text_area(key="text").set_value(contract.text).run()
+        assert page.markdown[1].value.startswith("**Expected time: about 10 seconds**")
+        assert marks_of_text(page) == marked_text(contract.text, {}, len(contract.text))
         page.button[0].click().run()
         assert not page.exception
         *_, last = find_clauses(contract.text, QUESTIONS, model, saved.windows, MAX_PARTS)
@@ -275,14 +279,101 @@ def test_pasted_text_is_searched_and_marked(page: Any, bundle: Path, data: Small
     assert marks(page)[0] == expected
 
 
-def test_a_clause_type_nobody_asked_for_is_not_reported_as_missing(
-    page: Any, data: SmallData
-) -> None:
-    page.run()
-    page.segmented_control(key="way").set_value("Paste text").run()
-    page.text_area(key="text").set_value(data.validation[2].text).run()
+def test_the_sample_can_be_searched_at_once(page: Any) -> None:
+    choose(page, "Short sample")
+    text = load_demo_config().sample_text()
+    assert marks_of_text(page).startswith('<div class="contract">COFFEE SUPPLY')
     page.button[0].click().run()
+    assert not page.exception and not page.error
+    assert page.subheader[0].value.endswith("of 1 clause types found")
     assert '<span>Insurance</span><span class="state">not checked</span>' in marks(page)[1]
+    assert page.session_state["result"][0] == text
+
+
+def test_a_click_ends_the_search_and_keeps_what_it_found(
+    page: Any, data: SmallData, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Streamlit ends the run of a page with an exception when a visitor clicks on something."""
+    from streamlit.runtime.scriptrunner_utils.exceptions import StopException
+
+    searches: list[live_module.LiveSearch] = []
+    ended, answer = live_module.LiveSearch.ended, GgufModel.answer
+    asked = threading.Event()
+
+    def answer_until_the_click(model: GgufModel, prompt: str, stop: Any) -> str:
+        deadline = time.monotonic() + 60
+        while asked.is_set() and not stop() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        asked.set()
+        return answer(model, prompt, stop)
+
+    def click_after_one_answer(search: live_module.LiveSearch, timeout: float) -> bool:
+        searches.append(search)
+        if search.progress is not None and search.progress.done == 1:
+            raise StopException
+        return ended(search, timeout)
+
+    choose(page, "Paste text")
+    page.segmented_control(key="scope").set_value("All 2 types, slower").run()
+    page.text_area(key="text").set_value(data.validation[2].text).run()
+    with monkeypatch.context() as patch:
+        patch.setattr(live_module.LiveSearch, "ended", click_after_one_answer)
+        patch.setattr(GgufModel, "answer", answer_until_the_click)
+        page.button[0].click().run()
+        assert ended(searches[-1], 60)
+    # the search stopped in the middle of the second answer
+    assert searches[-1].progress is not None and searches[-1].progress.done == 1
+    page.run()
+    assert page.info[0].value.startswith("The search was cancelled after 1 of ")
+    page.button[0].click().run()
+    assert not page.info and page.subheader[0].value.endswith("of 2 clause types found")
+
+
+def test_a_long_contract_is_announced_and_cut(page: Any, data: SmallData) -> None:
+    whole = "\n".join(contract.text for contract in data.validation)
+    choose(page, "Paste text")
+    page.text_area(key="text").set_value(whole).run()
+    assert "The page does not read further" in page.markdown[1].value
+    page.button[0].click().run()
+    assert "Only the first" in "".join(caption.value for caption in page.caption)
+    assert '<span class="unread">' in marks(page)[0]
+
+
+def test_a_long_prompt_is_read_in_the_batches_of_the_library(bundle: Path, data: SmallData) -> None:
+    """The page looks for a click between two batches, and that must not change an answer."""
+    _, path = open_bundle(str(bundle), bundle)
+    contract = data.validation[0]
+    text = data.windows[contract.title][0].text(contract)
+    prompts = [window_prompt(text, clause, question) for clause, question in QUESTIONS.items()]
+    model = GgufModel(path, CONTEXT_TOKENS, ANSWER_TOKENS, threads=1)
+    model.llama.n_batch, sizes = 32, []
+    decode = model.llama._ctx.decode
+
+    def watch(batch: Any) -> None:
+        sizes.append(batch.batch.n_tokens)
+        decode(batch)
+
+    model.llama._ctx.decode = watch
+
+    def by_the_library(prompt: str) -> str:
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(model, "_read", lambda tokens, stop: None)
+            return model.answer(prompt)
+
+    def every_batch(answer: Any) -> tuple[list[str], list[int]]:
+        model.llama.reset()
+        sizes.clear()
+        return [answer(prompt) for prompt in prompts], list(sizes)
+
+    expected = every_batch(by_the_library)
+    assert sizes.count(32) >= 3 and every_batch(model.answer) == expected
+    # stopped after one batch, and asked again
+    looks = iter([False, True])
+    model.llama.reset()
+    with pytest.raises(SearchStoppedError):
+        model.answer(prompts[0], lambda: next(looks))
+    assert model.llama.n_tokens == 32
+    assert [model.answer(prompt) for prompt in prompts] == expected[0]
 
 
 def small_pdf(text: str) -> bytes:
@@ -308,8 +399,7 @@ def small_pdf(text: str) -> bytes:
 
 def test_an_uploaded_pdf_is_read(page: Any, data: SmallData) -> None:
     text = data.validation[2].text
-    page.run()
-    page.segmented_control(key="way").set_value("Upload a file").run()
+    choose(page, "Upload a file")
     page.file_uploader(key="file").set_value(("a.pdf", small_pdf(text), "application/pdf")).run()
     page.button[0].click().run()
     assert not page.exception and not page.error

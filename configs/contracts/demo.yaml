@@ -5,7 +5,10 @@ quant_type: Q4_K_M
 context_tokens: 3072
 # Streamlit Community Cloud gives an app at most two cores
 threads: 2
-# windows read of one contract; two thirds of the validation contracts have no more
+# a contract is read as far as its host gets in this time with the common clause types, measured
+# when the model is loaded, and never further than this many windows. A window is about 1,440 words;
+# the median validation contract has five
+max_minutes: 5
 max_parts: 6
 # clause types in at least this share of the training contracts are asked first
 common_share: 0.33
@@ -18,3 +21,5 @@ examples:
     label: Trademark license agreement
   - title: GAINSCOINC_01_21_2010-EX-10.41-SPONSORSHIP AGREEMENT
     label: Sponsorship agreement
+# invented for the page and short enough to try live; it has a passage for most common clause types
+sample: demo/sample_contract.txt

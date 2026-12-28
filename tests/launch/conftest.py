@@ -151,6 +151,14 @@ JOB_CASES = [
         ("--run", "contracts_sft"),
         files=("contracts-demo/contracts_sft/bundle.json",),
     ),
+    JobCase(
+        "contracts-demo-time",
+        "contracts_demo_time",
+        0,
+        ("--run", "contracts_sft"),
+        backend="slurm",
+        files=("contracts-demo/contracts_sft/bundle.json",),
+    ),
 ]
 FAILURE_CASES = [
     # without names it installs everything, and some environments need a newer driver

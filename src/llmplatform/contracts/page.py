@@ -1,4 +1,4 @@
-"""Show a contract with its clauses marked, and the list of clause types, as HTML."""
+"""Show a contract with its clauses marked, the list of clause types, and times in words."""
 
 from collections.abc import Mapping, Sequence
 from html import escape
@@ -10,6 +10,10 @@ from llmplatform.contracts.source import Span
 # ============= Constants =============
 
 EXCERPT_CHARACTERS = 160
+SECONDS_PER_MINUTE = 60
+# up to this many seconds a time is given in seconds
+LONGEST_IN_SECONDS = 90
+ALMOST_DONE_SECONDS = 5
 # the colors are translucent, so that they work on a light and on a dark page
 STYLE = """
 <style>
@@ -37,6 +41,40 @@ NOT_FOUND = "not found"
 UNCLEAR = "unclear answer"
 SEARCHING = "searching"
 NOT_CHECKED = "not checked"
+
+
+# ============= Time and length =============
+
+
+def duration(seconds: float) -> str:
+    """Return a time as exactly as an estimate can promise it."""
+    if seconds <= LONGEST_IN_SECONDS:
+        return f"about {max(1, round(seconds / 10)) * 10} seconds"
+    return f"about {int(seconds / SECONDS_PER_MINUTE + 0.5)} minutes"
+
+
+def rounded_words(count: int) -> str:
+    """Return a number of words with two digits that count."""
+    step = 10 ** max(1, len(str(count)) - 2)
+    return f"about {round(count / step) * step:,}"
+
+
+def share_read(end: int, text: str) -> str:
+    """Return how much of a contract is read; one with an unread rest is never at 100%."""
+    return f"{100 * end // len(text)}%"
+
+
+def progress_line(progress: Progress, seconds_left: float) -> str:
+    """Return what a search is doing and how long it will still take."""
+    if progress.waiting:
+        return "Waiting for the contract of another visitor"
+    part = f"part {progress.part} of {progress.parts}" if progress.parts > 1 else "the contract"
+    asked = progress.total // progress.parts
+    answered = progress.done - (progress.part - 1) * asked
+    question = f"Question {min(answered + 1, asked)} of {asked}"
+    doing = f"{question} about {part}" if answered else f"Reading {part}"
+    left = "almost done" if seconds_left < ALMOST_DONE_SECONDS else f"{duration(seconds_left)} left"
+    return f"{doing}, {left}"
 
 
 # ============= Contract =============

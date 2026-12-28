@@ -30,7 +30,8 @@ BUNDLE ?= .cache/contracts-demo
 	contracts-data contracts-baselines contracts-check contracts-train contracts-predict \
 	contracts-checkpoints contracts-gate contracts-handoff contracts-abstain contracts-package contracts-load \
 	contracts-test contracts-test-score contracts-large contracts-summary contracts-release-summary \
-	contracts-demo-build contracts-demo-score contracts-demo contracts-demo-requirements \
+	contracts-demo-build contracts-demo-score contracts-demo-time contracts-demo \
+	contracts-demo-requirements \
 	demo smoke results results-check
 
 # ============= Development =============
@@ -302,6 +303,11 @@ contracts-demo-build:
 # make contracts-demo-score RUN_NAME=contracts_sft
 contracts-demo-score:
 	$(RUN) contracts_demo --gpus 0 -- --run $(RUN_NAME)
+
+# time of a search on two cores, for the page and the README
+# make contracts-demo-time RUN_NAME=contracts_sft
+contracts-demo-time:
+	$(RUN) contracts_demo_time --gpus 0 -- --run $(RUN_NAME)
 
 # the clause finder on this machine; make contracts-demo [BUNDLE=<folder or URL>]
 contracts-demo:

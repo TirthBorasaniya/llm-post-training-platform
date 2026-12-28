@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Build the files of the clause finder from a merged model and score its 4-bit model on validation.
 # Usage: jobs/contracts_demo.sh --run NAME
-# Needs outbound HTTPS once and no GPU. The same command continues a stopped job: files that are
-# finished and answers that are saved are kept.
+# Needs outbound HTTPS once and no GPU. The same command continues a stopped job: a finished model
+# file and saved answers are kept.
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 cd "$REPO_DIR"
@@ -22,11 +22,12 @@ fi
 
 CPUS="${SLURM_CPUS_PER_TASK:-$(nproc 2>/dev/null || echo 4)}"
 FILES="$PLATFORM_ROOT/contracts-demo/$RUN"
+KEEP=()
 # written last, so it stands for a finished build
 if [ -f "$FILES/bundle.json" ]; then
-  log "using the finished files in $FILES"
-else
-  run_in_env demo python scripts/contracts_demo.py build --name "$RUN" --output "$FILES" \
-    --llama-cpp-dir "$LLAMA_CPP_DIR" --threads "$((CPUS < 8 ? CPUS : 8))"
+  log "keeping the model file in $FILES"
+  KEEP=(--keep)
 fi
+run_in_env demo python scripts/contracts_demo.py build --name "$RUN" --output "$FILES" \
+  --llama-cpp-dir "$LLAMA_CPP_DIR" --threads "$((CPUS < 8 ? CPUS : 8))" ${KEEP[@]+"${KEEP[@]}"}
 run_in_env demo python scripts/contracts_demo.py score --bundle "$FILES" --cpus "$CPUS"

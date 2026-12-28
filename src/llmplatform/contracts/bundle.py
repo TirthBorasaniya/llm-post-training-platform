@@ -4,7 +4,6 @@ import hashlib
 import logging
 import os
 import subprocess
-import threading
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
@@ -13,11 +12,18 @@ from pydantic import BaseModel, ConfigDict, field_validator
 
 from llmplatform.common.config import ConfigModel, load_config
 from llmplatform.common.hashing import sha256_file
-from llmplatform.common.io import atomic_write_text
+from llmplatform.common.io import atomic_write_text, read_json
 from llmplatform.common.loopback import http_client
 from llmplatform.common.paths import repo_root
 from llmplatform.contracts.config import WindowSection
-from llmplatform.contracts.finder import ClauseModel, find_clauses, prompt_key
+from llmplatform.contracts.finder import (
+    ClauseModel,
+    Progress,
+    Stop,
+    find_clauses,
+    never,
+    prompt_key,
+)
 from llmplatform.contracts.source import Contract, Corpus, Span
 from llmplatform.contracts.split import Split, contracts_in
 from llmplatform.quantize.gguf import convert_command, quantize_with_library
@@ -52,8 +58,14 @@ class DemoConfig(ConfigModel):
     context_tokens: int
     threads: int
     max_parts: int
+    max_minutes: float
     common_share: float
     examples: list[ExampleSection]
+    sample: str
+
+    def sample_text(self) -> str:
+        """Return the short contract that a visitor can try."""
+        return (repo_root() / self.sample).read_text(encoding="utf-8").strip()
 
 
 def load_demo_config(path: str | Path | None = None) -> DemoConfig:
@@ -64,7 +76,7 @@ def load_demo_config(path: str | Path | None = None) -> DemoConfig:
 # ============= Bundle =============
 
 
-class Example(BaseModel):
+class ExampleText(BaseModel):
     """The text of an example contract."""
 
     label: str
@@ -72,12 +84,19 @@ class Example(BaseModel):
     text: str
 
 
+class Example(ExampleText):
+    """An example contract with its finished search, which a page can show without the model."""
+
+    result: Progress
+
+
 class Bundle(BaseModel):
     """
     Description of the model file next to it, with everything the page needs from CUAD.
 
-    ``answers`` holds the model's answers about the examples by ``prompt_key``. A key covers the
-    whole prompt, so an answer is not used after a change of the prompt or of the windows.
+    ``answers`` holds the model's answers about the examples by ``prompt_key``, for another build
+    with the same model. A key covers the whole prompt, so an answer is not used after a change of
+    the prompt or of the windows.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -104,27 +123,43 @@ class Bundle(BaseModel):
         return value
 
 
-def open_bundle(source: str, cache: Path) -> tuple[Bundle, Path]:
-    """
-    Return the description and the verified model file from a folder or from a URL of one.
+def _is_url(source: str) -> bool:
+    return source.startswith(("http://", "https://"))
 
-    A model file from a URL is downloaded to ``cache`` once.
-    """
-    if not source.startswith(("http://", "https://")):
-        folder = Path(source).expanduser()
-        bundle = Bundle.model_validate_json((folder / BUNDLE_FILE).read_text(encoding="utf-8"))
-        path = folder / bundle.file
-        if sha256_file(path) != bundle.sha256:
-            raise ValueError(f"{path} does not match its checksum")
-        return bundle, path
-    with http_client(follow_redirects=True, timeout=DOWNLOAD_TIMEOUT_SECONDS) as client:
+
+def _client() -> httpx.Client:
+    return http_client(follow_redirects=True, timeout=DOWNLOAD_TIMEOUT_SECONDS)
+
+
+def read_bundle(source: str) -> Bundle:
+    """Return the description from a folder or from a URL of one, without the model file."""
+    if not _is_url(source):
+        file = Path(source).expanduser() / BUNDLE_FILE
+        return Bundle.model_validate_json(file.read_text(encoding="utf-8"))
+    with _client() as client:
         response = client.get(f"{source.rstrip('/')}/{BUNDLE_FILE}")
         response.raise_for_status()
-        bundle = Bundle.model_validate_json(response.content)
-        path = cache / f"{bundle.sha256}.gguf"
-        if not path.is_file():
+    return Bundle.model_validate_json(response.content)
+
+
+def fetch_model(source: str, bundle: Bundle, cache: Path) -> Path:
+    """Return the verified model file; one from a URL is downloaded to ``cache`` once."""
+    if not _is_url(source):
+        path = Path(source).expanduser() / bundle.file
+        if sha256_file(path) != bundle.sha256:
+            raise ValueError(f"{path} does not match its checksum")
+        return path
+    path = cache / f"{bundle.sha256}.gguf"
+    if not path.is_file():
+        with _client() as client:
             download(client, f"{source.rstrip('/')}/{bundle.file}", path, bundle.sha256)
-    return bundle, path
+    return path
+
+
+def open_bundle(source: str, cache: Path) -> tuple[Bundle, Path]:
+    """Return the description and the verified model file."""
+    bundle = read_bundle(source)
+    return bundle, fetch_model(source, bundle, cache)
 
 
 def download(client: httpx.Client, url: str, path: Path, checksum: str) -> None:
@@ -160,7 +195,22 @@ def quantize_checkpoint(
     return quantized
 
 
-def pick_examples(corpus: Corpus, split: Split, wanted: Sequence[ExampleSection]) -> list[Example]:
+def earlier_build(folder: Path) -> tuple[Path, dict[str, str]]:
+    """
+    Return the model file and the saved answers of a build, for another one with the same model.
+
+    The description is read as it is, because one of an earlier version can lack a field.
+    """
+    found = read_json(folder / BUNDLE_FILE)
+    path = folder / found["file"]
+    if sha256_file(path) != found["sha256"]:
+        raise ValueError(f"{path} does not match its checksum")
+    return path, dict(found["answers"])
+
+
+def pick_examples(
+    corpus: Corpus, split: Split, wanted: Sequence[ExampleSection]
+) -> list[ExampleText]:
     """Return the texts of the examples; only validation contracts are allowed."""
     texts = {
         contract.title: contract.text for contract in contracts_in(corpus, split, "validation")
@@ -168,7 +218,9 @@ def pick_examples(corpus: Corpus, split: Split, wanted: Sequence[ExampleSection]
     missing = [item.title for item in wanted if item.title not in texts]
     if missing:
         raise ValueError(f"not a validation contract: {', '.join(missing)}")
-    return [Example(label=item.label, title=item.title, text=texts[item.title]) for item in wanted]
+    return [
+        ExampleText(label=item.label, title=item.title, text=texts[item.title]) for item in wanted
+    ]
 
 
 def common_clauses(train: Sequence[Contract], share: float) -> list[str]:
@@ -184,37 +236,40 @@ def common_clauses(train: Sequence[Contract], share: float) -> list[str]:
 
 
 class RecordingModel:
-    """Asks another model and keeps its answers by ``prompt_key``."""
+    """Gives known answers, asks another model for the rest, and keeps those that were used."""
 
-    def __init__(self, model: ClauseModel) -> None:
-        self.model = model
-        self.lock: threading.Lock = model.lock
+    def __init__(self, model: ClauseModel, known: Mapping[str, str]) -> None:
+        self.model, self.known, self.turns = model, known, model.turns
         self.answers: dict[str, str] = {}
 
     def offsets(self, text: str) -> list[Span]:
         """Return the character range of every token."""
         return self.model.offsets(text)
 
-    def answer(self, prompt: str) -> str:
+    def answer(self, prompt: str, stop: Stop = never) -> str:
         """Return and keep the answer to one user message."""
-        reply = self.answers[prompt_key(prompt)] = self.model.answer(prompt)
+        key = prompt_key(prompt)
+        reply = self.known[key] if key in self.known else self.model.answer(prompt, stop)
+        self.answers[key] = reply
         return reply
 
 
 def answer_examples(
-    examples: Sequence[Example],
+    examples: Sequence[ExampleText],
     questions: Mapping[str, str],
     model: ClauseModel,
     windows: WindowSection,
     max_parts: int,
-) -> dict[str, str]:
-    """Return the answers to every question about the examples."""
-    recorder = RecordingModel(model)
+    known: Mapping[str, str] | None = None,
+) -> tuple[list[Example], dict[str, str]]:
+    """Return the examples with their finished searches, and the answers behind them."""
+    recorder, finished = RecordingModel(model, known or {}), []
     for example in examples:
         *_, last = find_clauses(example.text, questions, recorder, windows, max_parts)
         found = sum(bool(finding.spans) for finding in last.findings.values())
         logger.info("example answered", extra={"example": example.label, "clauses_found": found})
-    return recorder.answers
+        finished.append(Example(**example.model_dump(), result=last))
+    return finished, recorder.answers
 
 
 def write_bundle(folder: Path, bundle: Bundle) -> Path:
