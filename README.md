@@ -250,7 +250,7 @@ Two newer base models under the Apache 2.0 license are trained and scored in the
 
 A larger model is trained with two more seeds only when its F1 with a threshold is at least 2 points above the mean of the three seeds of the 1.5B model. Smaller differences cannot be told from noise on 82 contracts. The rule and the expectation were written down before any of the larger models was scored (D-058).
 
-`make contracts-throughput RUN_NAME=<run>` gives all validation questions to vLLM at once, without a server. That shows what a contract costs when the model is the limit and not the handling of requests. `make contracts-sizes` compares the models from their saved answers.
+`make contracts-throughput RUN_NAME=<run>` gives all validation questions to vLLM at once, without a server. That shows what a contract costs when the model is the limit and not the handling of requests. `make contracts-sizes` compares the models from their saved answers. `scripts/submit_sizes.sh` submits all jobs of the comparison in order.
 
 <!-- results:contracts_sizes:start -->
 <!-- results:contracts_sizes:end -->

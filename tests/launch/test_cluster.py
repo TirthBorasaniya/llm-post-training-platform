@@ -4,7 +4,7 @@ import json
 import os
 import subprocess
 import sys
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -50,7 +50,9 @@ class Cluster:
         }
         (self.repo / "configs/compute.local.yaml").write_text(yaml.safe_dump(local))
 
-    def run(self, command: Sequence[str], h200: int | None = 0, a100: int = 0) -> str:
+    def run(
+        self, command: Sequence[str], h200: int | None = 0, a100: int = 0, status: int = 0
+    ) -> str:
         """Run a command on the login node; the GPU types start in that many minutes."""
 
         def start(minutes: int | None) -> str:
@@ -73,7 +75,7 @@ class Cluster:
         done = subprocess.run(
             command, cwd=self.repo, env=env, capture_output=True, text=True, timeout=300
         )
-        assert done.returncode == 0, (done.stdout + done.stderr)[-3000:]
+        assert done.returncode == status, (done.stdout + done.stderr)[-3000:]
         return done.stdout
 
     def submissions(self) -> list[list[str]]:
@@ -125,3 +127,89 @@ def test_storage_and_caches_stay_out_of_the_home_directory(cluster: Cluster) -> 
     paths = output.splitlines()
     assert len(paths) == len(names)
     assert all(path.startswith(str(cluster.work)) for path in paths)
+
+
+# ============= Comparison of sizes =============
+
+SMALL, LARGE = "minicpm5_2b", "granite_4_2_8b"
+NUMBER = """
+import json, os, sys
+with open(os.environ["SHIM_LOG"], "a+") as log:
+    log.write(json.dumps({"kind": "sbatch", "argv": sys.argv[1:]}) + "\\n")
+    log.seek(0)
+    print(100 + len(log.readlines()))
+"""
+
+
+@pytest.fixture()
+def queue(cluster: Cluster) -> Iterator[Cluster]:
+    """Give every submitted job a number of its own and run none."""
+    before = cluster.sbatch.read_text()
+    script = cluster.base / "number.py"
+    script.write_text(NUMBER)
+    write_script(cluster.sbatch, f'exec "{sys.executable}" "{script}" "$@"')
+    yield cluster
+    cluster.sbatch.write_text(before)
+
+
+def write_checks(cluster: Cluster, hours: dict[str, float]) -> None:
+    """Write what the check job measured, with the projected hours of every model."""
+    folder = cluster.repo / "results/contracts/speed"
+    folder.mkdir(parents=True, exist_ok=True)
+    for name, value in hours.items():
+        run = {"projected_hours": value, "tokens_per_second": 1.0, "peak_memory_gib_per_gpu": 9.0}
+        run |= {"finite": True, "first_loss": 2.0, "last_loss": 1.0}
+        report = {
+            "git_sha": "abc",
+            "timestamp_utc": "now",
+            "environment": {"hardware": {"gpu_model": "H200", "gpu_memory_gb": 141.0}},
+            "metrics": {"training": {"contracts_sft": run}, "answers_malformed": 0.0},
+        }
+        (folder / f"{name}.json").write_text(json.dumps(report))
+
+
+def summary(options: Sequence[str]) -> tuple[str, str, str]:
+    """Return the job of a submission, the model or run that it is about, and what it waits for."""
+    waits = [item.split("=", 1)[1] for item in options if item.startswith("--dependency=")]
+    job = options[options.index("slurm/run_job.sbatch") + 1 :]
+    about = [job[i + 1] for i, item in enumerate(job) if item in ("--init", "--run")]
+    return job[0], " ".join(about), " ".join(waits)
+
+
+def test_the_check_of_other_sizes_waits_for_the_downloads(queue: Cluster) -> None:
+    queue.run(["scripts/submit_sizes.sh", "check"])
+    fetch, *checks = queue.submissions()
+    assert fetch[-3:] == ["fetch_models", SMALL, LARGE]
+    assert [summary(item) for item in checks] == [
+        ("contracts_check", SMALL, "afterok:101"),
+        ("contracts_check", LARGE, "afterok:101"),
+    ]
+    assert all("--gres=gpu:h200:1" in item for item in checks)
+
+
+def test_the_full_comparison_is_submitted_in_order(queue: Cluster) -> None:
+    # with the margin of the plan, the large model does not fit into one job of eight hours
+    write_checks(queue, {SMALL: 2.0, LARGE: 7.0})
+    output = queue.run(["scripts/submit_sizes.sh", "full", "a100"])
+    small, large = f"contracts_sft_{SMALL}", f"contracts_sft_{LARGE}"
+    jobs = queue.submissions()
+    assert [summary(item) for item in jobs] == [
+        ("contracts_train", small, ""),
+        ("contracts_predict", small, "afterok:101"),
+        ("contracts_throughput", small, "afterok:102"),
+        ("contracts_train", large, ""),
+        ("contracts_train", large, "afterany:104"),
+        ("contracts_predict", large, "afterok:105"),
+        ("contracts_throughput", large, "afterok:106"),
+        ("contracts_throughput", "contracts_sft", ""),
+        ("contracts_sizes", "", "afterok:103:107:108"),
+    ]
+    assert f"model.init={LARGE}" in jobs[3] and "checkpointing.save_total_limit=2" in jobs[3]
+    assert all("--gres=gpu:a100:1" in item for item in jobs[:-1])
+    assert "go on" in output
+
+
+def test_nothing_is_submitted_when_a_check_says_stop(queue: Cluster) -> None:
+    write_checks(queue, {SMALL: 2.0, LARGE: 12.0})
+    output = queue.run(["scripts/submit_sizes.sh", "full"], status=1)
+    assert "stop: 38 GPU hours is over the 25 planned" in output and not queue.submissions()
