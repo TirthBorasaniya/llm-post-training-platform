@@ -40,7 +40,9 @@ def num(value: Any, digits: int = 3) -> str:
         return str(value).lower()
     if isinstance(value, int):
         return str(value)
-    return f"{value:.{digits}f}"
+    text = f"{value:.{digits}f}"
+    # a small negative number that is rounded to zero has no sign
+    return text if float(text) else text.removeprefix("-")
 
 
 def caption(result: dict[str, Any]) -> str:

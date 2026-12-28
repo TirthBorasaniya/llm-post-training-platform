@@ -7,7 +7,7 @@ import pytest
 
 from llmplatform.common.config import ConfigRef
 from llmplatform.common.hardware import HardwareRecord
-from llmplatform.common.render import BLOCKS, process, render_block, render_text, table
+from llmplatform.common.render import BLOCKS, num, process, render_block, render_text, table
 from llmplatform.common.results import build_results, write_results
 
 pytestmark = pytest.mark.unit
@@ -334,6 +334,15 @@ def test_headline_reports_the_newest_tested_release(tmp_path: Path) -> None:
 def rates_of(f1: float, recall: float, accuracy: float) -> dict[str, Any]:
     values = {"f1": f1, "precision": 0.5, "present_recall": recall, "absent_accuracy": accuracy}
     return {name: {"value": v, "low": v - 0.01, "high": v + 0.01} for name, v in values.items()}
+
+
+def test_a_number_that_rounds_to_zero_has_no_sign() -> None:
+    assert [num(value) for value in (-0.0004, -0.0006, 0.0, 0.25)] == [
+        "0.000",
+        "-0.001",
+        "0.000",
+        "0.250",
+    ]
 
 
 def abstain_results(folder: Path) -> Path:
