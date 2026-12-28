@@ -1,0 +1,138 @@
+{
+  "config_path": "configs/contracts/release.yaml",
+  "config_sha256": "d20fff8b29178586f378c2f24a2df17dc201685e9b07c2c1597fb7b1cd35c6da",
+  "environment": {
+    "hardware": {
+      "cpu": "arm64 Apple M4",
+      "cuda": null,
+      "driver": null,
+      "gpu_count": 0,
+      "gpu_hourly_usd": null,
+      "gpu_memory_gb": null,
+      "gpu_model": "none",
+      "price_date": null,
+      "price_source": null,
+      "provider_label": "unspecified"
+    },
+    "packages": {
+      "llama-cpp-python": "0.3.38",
+      "numpy": "2.4.6"
+    },
+    "python": "3.11.17",
+    "runtime": null
+  },
+  "git_sha": "61a4e34",
+  "metrics": {
+    "bytes": {
+      "contracts_sft": 3087428608,
+      "contracts_sft_q4_k_m": 980097536
+    },
+    "change": {
+      "before": {
+        "absent_accuracy": {
+          "high": -0.02722563951522518,
+          "low": -0.047166090439149884,
+          "value": -0.03660797034291008
+        },
+        "f1": {
+          "high": -0.004726936101104199,
+          "low": -0.04221389287906214,
+          "value": -0.026239618859017932
+        },
+        "precision": {
+          "high": -0.025605755107588002,
+          "low": -0.0654936140789903,
+          "value": -0.047869438567127554
+        },
+        "present_recall": {
+          "high": 0.03604379937304952,
+          "low": -0.004355556123534518,
+          "value": 0.014540922309929427
+        }
+      }
+    },
+    "full": "contracts_sft",
+    "model_sha256": "503d96f0ebbd4041a0ad4b2937c7c72f20c1979e9fedd2b161891f1552e34cff",
+    "quantized": "contracts_sft_q4_k_m",
+    "split": "validation",
+    "split_sha256": "a86e46a89e6abfd9768b9bfe2b905b639cb8383ba6b613efdd4e3eebd45f1c58",
+    "systems": {
+      "contracts_sft": {
+        "answers_sha256": "9de1c8c5a3d8ddf5cc155becf0568d093dcccbe2e274e3fe3cecb9ba52427efb",
+        "before": {
+          "absent": 2158,
+          "absent_accuracy": {
+            "high": 0.8369542289485343,
+            "low": 0.775679052284561,
+            "value": 0.8081556997219648
+          },
+          "absent_share": 0.6418798334324807,
+          "f1": {
+            "high": 0.5839618265095818,
+            "low": 0.5159819601229444,
+            "value": 0.5497891069136255
+          },
+          "marked_spans": 2407,
+          "precision": {
+            "high": 0.5331377706152179,
+            "low": 0.4545407393436439,
+            "value": 0.49212081418253445
+          },
+          "present": 1204,
+          "present_recall": {
+            "high": 0.6581038226807652,
+            "low": 0.5848364705974487,
+            "value": 0.622766929788118
+          },
+          "question_accuracy": {
+            "high": 0.7218379790940765,
+            "low": 0.6508181537511578,
+            "value": 0.6867935752528257
+          },
+          "questions": 3362
+        }
+      },
+      "contracts_sft_q4_k_m": {
+        "answers_sha256": "f71326a2a7cc01bb230d4bc074039e3703f902fc570999878abb0236725c2e4b",
+        "before": {
+          "absent": 2158,
+          "absent_accuracy": {
+            "high": 0.8024668028985102,
+            "low": 0.7366633065735274,
+            "value": 0.7715477293790547
+          },
+          "absent_share": 0.6418798334324807,
+          "f1": {
+            "high": 0.5542283896500764,
+            "low": 0.49385094915778954,
+            "value": 0.5235494880546075
+          },
+          "marked_spans": 2407,
+          "precision": {
+            "high": 0.48015787126212217,
+            "low": 0.4071824732823714,
+            "value": 0.4442513756154069
+          },
+          "present": 1204,
+          "present_recall": {
+            "high": 0.6711637947163598,
+            "low": 0.6035803459960764,
+            "value": 0.6373078520980474
+          },
+          "question_accuracy": {
+            "high": 0.690481143676983,
+            "low": 0.6165931914110082,
+            "value": 0.6540749553837002
+          },
+          "questions": 3362
+        }
+      }
+    },
+    "weights": 1543714304
+  },
+  "notes": "the same questions for both models; other companies choose the threshold for a company",
+  "run_id": "2026-12-28T05-34-35Z_contracts_demo_quality",
+  "schema_version": 1,
+  "sync_sha": null,
+  "timestamp_utc": "2026-12-28T05:34:35Z"
+}

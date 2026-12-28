@@ -30,6 +30,15 @@ An answer says nothing about how sure the model is. The confidence model in `bun
 `contracts_sft` is the model before quantization, and `contracts_sft_q4_k_m` is the file in this repository.
 
 <!-- results:contracts_demo_quality:start -->
+
+Validation scores, not test scores. Intervals are 95% and resample companies.
+
+| Model | Bits per weight | GiB of weights | F1 | Recall, clause present | Accuracy, clause absent |
+|---|---|---|---|---|---|
+| contracts_sft | 16 | 2.9 | 0.550 | 0.623 | 0.808 |
+| contracts_sft_q4_k_m | 4 | 0.9 | 0.524 | 0.637 | 0.772 |
+| difference |  |  | -0.026 (-0.042 to -0.005) | 0.015 (-0.004 to 0.036) | -0.037 (-0.047 to -0.027) |
+
 <!-- results:contracts_demo_quality:end -->
 
 ## Limits

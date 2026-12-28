@@ -3,7 +3,7 @@
   "config_sha256": "0d4d6dc8eb2fb5aeee7e6f842b71ca2b59e97a10a8070b9290ea0fbd2ee84540",
   "environment": {
     "hardware": {
-      "cpu": "arm64 arm",
+      "cpu": "arm64 Apple M4",
       "cuda": null,
       "driver": null,
       "gpu_count": 0,
@@ -24,7 +24,7 @@
     "python": "3.11.17",
     "runtime": null
   },
-  "git_sha": "4c23180",
+  "git_sha": "61a4e34",
   "metrics": {
     "split": "validation",
     "split_sha256": "a86e46a89e6abfd9768b9bfe2b905b639cb8383ba6b613efdd4e3eebd45f1c58",
@@ -179,6 +179,44 @@
           "questions": 3362
         },
         "run_id": "2026-12-26T19-44-41Z_contracts_validation_contracts_sft",
+        "split_sha256": "a86e46a89e6abfd9768b9bfe2b905b639cb8383ba6b613efdd4e3eebd45f1c58"
+      },
+      "contracts_sft_q4_k_m": {
+        "contracts": 82,
+        "git_sha": "30aa3bf",
+        "overall": {
+          "absent": 2158,
+          "absent_accuracy": {
+            "high": 0.8024668028985102,
+            "low": 0.7366633065735274,
+            "value": 0.7715477293790547
+          },
+          "absent_share": 0.6418798334324807,
+          "f1": {
+            "high": 0.5542283896500764,
+            "low": 0.49385094915778954,
+            "value": 0.5235494880546075
+          },
+          "marked_spans": 2407,
+          "precision": {
+            "high": 0.48015787126212217,
+            "low": 0.4071824732823714,
+            "value": 0.4442513756154069
+          },
+          "present": 1204,
+          "present_recall": {
+            "high": 0.6711637947163598,
+            "low": 0.6035803459960764,
+            "value": 0.6373078520980474
+          },
+          "question_accuracy": {
+            "high": 0.690481143676983,
+            "low": 0.6165931914110082,
+            "value": 0.6540749553837002
+          },
+          "questions": 3362
+        },
+        "run_id": "2026-12-28T04-39-03Z_contracts_validation_contracts_sft_q4_k_m",
         "split_sha256": "a86e46a89e6abfd9768b9bfe2b905b639cb8383ba6b613efdd4e3eebd45f1c58"
       },
       "contracts_sft_s43": {
@@ -374,8 +412,8 @@
     }
   },
   "notes": "scores are copied from the results file of each system",
-  "run_id": "2026-12-27T03-41-48Z_contracts_validation",
+  "run_id": "2026-12-28T05-29-37Z_contracts_validation",
   "schema_version": 1,
   "sync_sha": null,
-  "timestamp_utc": "2026-12-27T03:41:48Z"
+  "timestamp_utc": "2026-12-28T05:29:37Z"
 }

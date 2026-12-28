@@ -184,6 +184,7 @@ A name that ends in `_s43` or `_s44` is the same run with another seed.
 | contracts_sft | 0.550 (0.516 to 0.584) | 0.623 (0.585 to 0.658) | 0.808 (0.776 to 0.837) | 0.687 | `12460d7` |
 | contracts_sft_s43 | 0.548 (0.518 to 0.580) | 0.630 (0.599 to 0.662) | 0.811 (0.782 to 0.838) | 0.686 | `3af8e85` |
 | contracts_sft_s44 | 0.540 (0.506 to 0.574) | 0.619 (0.581 to 0.658) | 0.799 (0.769 to 0.826) | 0.684 | `3af8e85` |
+| contracts_sft_q4_k_m | 0.524 (0.494 to 0.554) | 0.637 (0.604 to 0.671) | 0.772 (0.737 to 0.802) | 0.654 | `30aa3bf` |
 | contracts_grpo | 0.481 (0.449 to 0.516) | 0.642 (0.605 to 0.679) | 0.682 (0.641 to 0.722) | 0.595 | `3af8e85` |
 | contracts_sft_shared | 0.466 (0.434 to 0.500) | 0.563 (0.533 to 0.595) | 0.767 (0.732 to 0.799) | 0.640 | `12460d7` |
 | word_ranker | 0.223 (0.201 to 0.248) | 0.160 (0.141 to 0.180) | 0.901 (0.885 to 0.917) | 0.652 | `07475e1` |
@@ -273,9 +274,18 @@ contracts_sft/checkpoint-1906: the calibration error of its confidence is 0.001,
 
 ### Clause finder
 
-`make contracts-demo-score RUN_NAME=<run>` quantizes a run for the page, answers every validation question with the 4-bit model on a CPU, and compares it with the full model on the same companies.
+`make contracts-demo-score RUN_NAME=<run>` quantizes a run for the page, answers every validation question with the 4-bit model on a CPU, and compares it with the full model on the same companies. The smaller model finds about as many clauses and quotes more often where there is none.
 
 <!-- results:contracts_demo_quality:start -->
+
+Validation scores, not test scores. Intervals are 95% and resample companies.
+
+| Model | Bits per weight | GiB of weights | F1 | Recall, clause present | Accuracy, clause absent |
+|---|---|---|---|---|---|
+| contracts_sft | 16 | 2.9 | 0.550 | 0.623 | 0.808 |
+| contracts_sft_q4_k_m | 4 | 0.9 | 0.524 | 0.637 | 0.772 |
+| difference |  |  | -0.026 (-0.042 to -0.005) | 0.015 (-0.004 to 0.036) | -0.037 (-0.047 to -0.027) |
+
 <!-- results:contracts_demo_quality:end -->
 
 `make contracts-demo-time RUN_NAME=<run>` times the searches of the page with the two threads that it uses on a free host.
