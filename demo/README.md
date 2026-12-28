@@ -52,13 +52,28 @@ make contracts-demo
 
 ## Host it for free
 
-[Streamlit Community Cloud](https://docs.streamlit.io/deploy/streamlit-community-cloud) runs an app from a public GitHub repository without payment. Its documentation names at most two cores and 2.7 GB of memory. An app sleeps after 12 hours without a visitor and has to load the model again when it wakes up.
+The model goes to a public repository on the Hugging Face Hub, and the page runs from a public GitHub repository on [Streamlit Community Cloud](https://docs.streamlit.io/deploy/streamlit-community-cloud). Both are free. The documentation of the second names at most two cores and 2.7 GB of memory for an app. An app sleeps after 12 hours without a visitor, and the first visitor after that wakes it with a button and waits for the model to be loaded again.
 
-1. Upload both files to a place that serves them by name, for example a public model repository on the Hugging Face Hub: `hf upload <owner>/<name> .cache/contracts-demo .`
-2. Create an app from this repository with `demo/clause_finder.py` as its main file, and choose Python 3.11 in the advanced settings.
-3. Add the secret `CONTRACTS_DEMO_BUNDLE = "https://huggingface.co/<owner>/<name>/resolve/main"` in the same place.
+1. Upload the folder with the files. The first command signs in. A token that is entered there needs write access:
 
-`demo/requirements.txt` is exported from `uv.lock` with `make contracts-demo-requirements`.
+   ```bash
+   uvx hf auth login
+   uvx hf repos create <owner>/<name> --public
+   uvx hf upload <owner>/<name> .cache/contracts-demo .
+   ```
+
+2. On [share.streamlit.io](https://share.streamlit.io), sign in with GitHub, click "Create app", and say that you already have an app. Enter this repository, its branch, and `demo/clause_finder.py` as the main file path.
+3. Under "Advanced settings", choose Python 3.11, which cannot be changed later, and paste this line into "Secrets":
+
+   ```toml
+   CONTRACTS_DEMO_BUNDLE = "https://huggingface.co/<owner>/<name>/resolve/main"
+   ```
+
+4. Save and deploy. The example is there as soon as the packages are installed, and a live search works after the download of the model (1 GB).
+
+After an upload of new files, reboot the app from its menu, because it reads the description once per start. To see the log, open "Manage app" at the bottom right.
+
+`demo/requirements.txt` is exported from `uv.lock` with `make contracts-demo-requirements`. The host uses it instead of the files in the root of the repository, because it is next to the page.
 
 ## How it works
 
