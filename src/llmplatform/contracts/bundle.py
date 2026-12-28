@@ -4,7 +4,7 @@ import hashlib
 import logging
 import os
 import subprocess
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -99,8 +99,9 @@ class Bundle(BaseModel):
 
     ``answers`` holds the model's answers about the examples by ``prompt_key``, for another build
     with the same model. A key covers the whole prompt, so an answer is not used after a change of
-    the prompt or of the windows. ``abstain`` is the ``AbstainRule`` of the model file, or ``None``
-    before its threshold was fitted.
+    the prompt or of the windows. ``sample_tokens`` holds the length of the answers about the short
+    sample, from which the page knows how long a search of it takes. ``abstain`` is the
+    ``AbstainRule`` of the model file, or ``None`` before its threshold was fitted.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -118,7 +119,12 @@ class Bundle(BaseModel):
     common: list[str]
     examples: list[Example]
     answers: dict[str, Reply]
+    sample_tokens: dict[str, int]
     abstain: dict[str, Any] | None = None
+
+    def sample_length(self, clauses: Iterable[str]) -> int:
+        """Return how many tokens the model writes about the short sample."""
+        return sum(self.sample_tokens[clause] for clause in clauses)
 
     @property
     def rule(self) -> AbstainRule | None:

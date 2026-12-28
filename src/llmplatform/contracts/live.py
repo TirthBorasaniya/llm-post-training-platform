@@ -60,9 +60,15 @@ class Plan:
 class Clock:
     """Turns token counts into the seconds that one host needs for them."""
 
-    def __init__(self, questions: Mapping[str, str], model: ClauseModel, speed: Speed) -> None:
+    def __init__(
+        self,
+        questions: Mapping[str, str],
+        model: ClauseModel,
+        speed: Speed,
+        written: int | None = None,
+    ) -> None:
         self.speed = speed
-        self.written = ANSWER_TOKENS * len(questions)
+        self.written = ANSWER_TOKENS * len(questions) if written is None else written
         self.asked = sum(
             TURN_TOKENS + len(model.offsets(ask(clause, question)))
             for clause, question in questions.items()
@@ -86,9 +92,15 @@ def plan_search(
     settings: WindowSection,
     max_parts: int,
     speed: Speed,
+    written: int | None = None,
 ) -> Plan:
-    """Return what ``finder.find_clauses`` will read with the same arguments, and the time."""
-    offsets, clock = model.offsets(text), Clock(questions, model, speed)
+    """
+    Return what ``finder.find_clauses`` will read with the same arguments, and the time.
+
+    ``written`` is the number of tokens that the model writes about a part, if it is known.
+    Without it, answers of average length are assumed.
+    """
+    offsets, clock = model.offsets(text), Clock(questions, model, speed, written)
     windows = cut_contract(Contract("", text, {}), offsets, settings)[:max_parts]
     sizes = [end - start for start, end in token_ranges(len(offsets), settings)[:max_parts]]
     return Plan(
@@ -157,9 +169,15 @@ class Host:
     speed: Speed
     parts: int
 
-    def plan(self, text: str, questions: Mapping[str, str], settings: WindowSection) -> Plan:
+    def plan(
+        self,
+        text: str,
+        questions: Mapping[str, str],
+        settings: WindowSection,
+        written: int | None = None,
+    ) -> Plan:
         """Return the plan of a search on this machine."""
-        return plan_search(text, questions, self.model, settings, self.parts, self.speed)
+        return plan_search(text, questions, self.model, settings, self.parts, self.speed, written)
 
     def words(self, settings: WindowSection) -> int:
         """Return about how many words of a contract this machine may read."""

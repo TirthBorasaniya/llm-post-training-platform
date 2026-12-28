@@ -16,9 +16,11 @@ from llmplatform.common.logging_utils import configure_logging
 from llmplatform.common.paths import repo_root, results_dir
 from llmplatform.common.results import build_results, write_results
 from llmplatform.contracts.abstain import pair_report
+from llmplatform.contracts.answers import window_prompt
 from llmplatform.contracts.bundle import (
     CONFIG_RELPATH,
     Bundle,
+    ExampleText,
     RecordingModel,
     answer_examples,
     common_clauses,
@@ -110,8 +112,9 @@ def cmd_build(args: argparse.Namespace) -> int:
     model = GgufModel(path, settings.context_tokens, limit, args.threads or settings.threads)
     checksum = sha256_file(path)
     rule = fitted_rule(quantized_name(args.name, settings.quant_type), checksum)
-    examples, answers = answer_examples(
-        texts, corpus.questions, model, config.windows, settings.max_parts, known, rule
+    sample = ExampleText(label=SAMPLE_NAME, title=settings.sample, text=settings.sample_text())
+    (*examples, _), answers = answer_examples(
+        [*texts, sample], corpus.questions, model, config.windows, settings.max_parts, known, rule
     )
     bundle = Bundle(
         name=args.name,
@@ -127,6 +130,11 @@ def cmd_build(args: argparse.Namespace) -> int:
         common=common,
         examples=examples,
         answers=answers,
+        # the sample fits into one window
+        sample_tokens={
+            clause: answers[prompt_key(window_prompt(sample.text, clause, question))]["tokens"]
+            for clause, question in corpus.questions.items()
+        },
         abstain=rule.to_dict() if rule else None,
     )
     # the folder can be uploaded as it is
@@ -151,7 +159,8 @@ def cmd_time(args: argparse.Namespace) -> int:
     texts |= {example.label: example.text for example in bundle.examples}
     rows = []
     for name, text in texts.items():
-        plan = host.plan(text, questions, bundle.windows)
+        written = bundle.sample_length(questions) if name == SAMPLE_NAME else None
+        plan = host.plan(text, questions, bundle.windows, written)
         started = time.monotonic()
         states = find_clauses(
             text, questions, host.model, bundle.windows, host.parts, rule=bundle.rule

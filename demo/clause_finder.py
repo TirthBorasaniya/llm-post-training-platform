@@ -218,7 +218,8 @@ def search_live(way: str, bundle: Bundle, settings: DemoConfig, source: str, thr
     if not text:
         st.markdown(LIMIT.format(words=rounded_words(host.words(bundle.windows))))
         return
-    plan = host.plan(text, questions, bundle.windows)
+    written = bundle.sample_length(questions) if way == SAMPLE else None
+    plan = host.plan(text, questions, bundle.windows, written)
     st.markdown(expectation(text, plan, len(questions)))
     if host.model.turns.locked():
         st.caption(BUSY)

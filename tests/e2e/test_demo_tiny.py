@@ -133,6 +133,7 @@ def bundle(data: SmallData, merged: Path, tools: Path) -> Path:
             common=["Governing Law"],
             examples=examples,
             answers=answers,
+            sample_tokens=dict.fromkeys(QUESTIONS, 5),
         ),
     )
     return folder
@@ -150,7 +151,7 @@ def page(bundle: Path, root: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
 
 
 def test_the_converted_model_computes_the_same_probabilities(
-    data: SmallData, merged: Path, tools: Path
+    data: SmallData, merged: Path, tools: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Without quantization only rounding is left, so another prompt or template would show."""
     import torch
@@ -169,7 +170,7 @@ def test_the_converted_model_computes_the_same_probabilities(
         seen.append(tokens)
         return generate(tokens, **options)
 
-    whole.llama.generate = watch
+    monkeypatch.setattr(whole.llama, "generate", watch)
     for contract in data.validation[:5]:
         for clause, question in QUESTIONS.items():
             window = data.windows[contract.title][0]
@@ -191,7 +192,7 @@ def test_the_converted_model_computes_the_same_probabilities(
 
 
 def test_an_answer_comes_with_the_probabilities_of_its_tokens(
-    data: SmallData, merged: Path, tools: Path
+    data: SmallData, merged: Path, tools: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The threshold rests on them, so they are compared with those of the trained model."""
     import torch
@@ -209,7 +210,7 @@ def test_an_answer_comes_with_the_probabilities_of_its_tokens(
         chosen.append(token)
         return chance(token, alternatives)
 
-    model._chance = watch  # type: ignore[method-assign]
+    monkeypatch.setattr(model, "_chance", watch)
 
     def compare(reply: dict[str, Any], prompt: str) -> None:
         """Compare the statistics of an answer with one pass of the trained model over it."""
@@ -416,7 +417,9 @@ def test_a_long_contract_is_announced_and_cut(page: Any, data: SmallData) -> Non
     assert '<span class="unread">' in marks(page)[0]
 
 
-def test_a_long_prompt_is_read_in_the_batches_of_the_library(bundle: Path, data: SmallData) -> None:
+def test_a_long_prompt_is_read_in_the_batches_of_the_library(
+    bundle: Path, data: SmallData, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The page looks for a click between two batches, and that must not change an answer."""
     _, path = open_bundle(str(bundle), bundle)
     contract = data.validation[0]
@@ -430,7 +433,7 @@ def test_a_long_prompt_is_read_in_the_batches_of_the_library(bundle: Path, data:
         sizes.append(batch.batch.n_tokens)
         decode(batch)
 
-    model.llama._ctx.decode = watch
+    monkeypatch.setattr(model.llama._ctx, "decode", watch)
 
     def by_the_library(prompt: str) -> Reply:
         with pytest.MonkeyPatch.context() as patch:

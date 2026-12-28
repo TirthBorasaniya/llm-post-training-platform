@@ -374,6 +374,10 @@ def test_a_plan_covers_what_the_search_reads() -> None:
     one = {"Law": QUESTIONS["Law"]}
     assert plan_search(TEXT, one, model, WINDOWS, 9, SPEED).seconds < plan.seconds
     assert plan_search(TEXT, QUESTIONS, model, WINDOWS, 1, SPEED).seconds < plan.seconds
+    # an answer of known length takes its own time and not that of an average one
+    known = plan_search(TEXT, QUESTIONS, model, WINDOWS, 1, SPEED, 124)
+    average = plan_search(TEXT, QUESTIONS, model, WINDOWS, 1, SPEED)
+    assert known.seconds - average.seconds == pytest.approx(100 * SPEED.write * (1 + 8 / 3000))
     twice = Speed(read=0.02, write=0.1)
     assert plan_search(TEXT, QUESTIONS, model, WINDOWS, 9, twice).seconds == pytest.approx(
         2 * plan.seconds
@@ -566,6 +570,7 @@ def bundle(tmp_path: Path) -> tuple[Bundle, Path]:
             )
         ],
         answers={"key": with_statistics("[]")},
+        sample_tokens={"Law": 9, "Term": 2},
         abstain=AbstainRule(BY_LOWEST, 0.25).to_dict(),
     )
     write_bundle(folder, item)
@@ -748,10 +753,14 @@ def test_the_build_command_writes_a_complete_bundle(
     assert builder.converted == [(Path("/checkpoints/contracts_sft/merged"), "contracts_sft")]
     assert built.questions == QUESTIONS and built.common == ["Law"]
     assert built.windows == builder.config.windows
+    # two questions about the example and two about the sample
     assert built.answers == {
         prompt_key(prompt): with_statistics(answer)
-        for prompt, answer in zip(prompts, ('["one two"]', "[]"), strict=True)
+        for prompt, answer in zip(prompts, ('["one two"]', "[]", "[]", "[]"), strict=True)
     }
+    sample = load_demo_config().sample_text()
+    assert [sample in prompt for prompt in prompts] == [False, False, True, True]
+    assert built.sample_tokens == {"Law": 2, "Term": 2} and built.sample_length(["Law"]) == 2
     (example,) = built.examples
     assert example.label == "One" and example.result.finished
     assert example.result.findings == {"Law": Finding(((0, 7),)), "Term": Finding()}
@@ -825,6 +834,11 @@ def test_the_time_command_measures_the_sample_and_the_examples(
     assert (sample["text"], sample["parts"]) == (demo_cli.SAMPLE_NAME, 2)
     assert (example["text"], example["parts"], example["words"]) == ("e", 2, 12)
     assert example["clause_types_found"] == 1 and example["expected_seconds"] > 0
+    # the sample is announced with the length of its own answers
+    plan = Host(model, SPEED, 2).plan(
+        load_demo_config().sample_text(), {"Law": QUESTIONS["Law"]}, WINDOWS, 9
+    )
+    assert sample["expected_seconds"] == pytest.approx(plan.seconds)
     result["environment"]["hardware"]["cpu"] = "x86_64 Intel(R) Xeon(R) Gold 6130 CPU @ 2.10GHz"
     sample["seconds"], example["seconds"] = 48.4, 1.2
     assert render_contracts_demo_time(result) == (
@@ -947,6 +961,7 @@ class ValidationRun:
             common=[],
             examples=[],
             answers={},
+            sample_tokens={},
         )
         write_bundle(self.files, bundle)
         self.answers = cli.predictions_path(folder, "sft_q4_k_m", "validation")
