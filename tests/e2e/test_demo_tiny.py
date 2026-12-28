@@ -28,7 +28,12 @@ from llmplatform.contracts.bundle import (
     quantize_checkpoint,
     write_bundle,
 )
-from llmplatform.contracts.confidence import AbstainRule, fit_confidence, read_answers
+from llmplatform.contracts.confidence import (
+    AbstainRule,
+    ConfidenceModel,
+    fit_confidence,
+    read_answers,
+)
 from llmplatform.contracts.evaluation import EvaluationSet
 from llmplatform.contracts.finder import GgufModel, Reply, SearchStoppedError, find_clauses
 from llmplatform.contracts.handoff import Combiner
@@ -355,6 +360,34 @@ def test_pasted_text_is_searched_and_marked(page: Any, bundle: Path, data: Small
     # the result stays when something else on the page changes
     page.run()
     assert marks(page)[0] == expected
+
+
+def test_the_page_uses_the_threshold_of_its_files(
+    bundle: Path, data: SmallData, root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With a threshold above every confidence, a live search marks nothing."""
+    from streamlit.testing.v1 import AppTest
+
+    saved, path = open_bundle(str(bundle), bundle)
+    (tmp_path / saved.file).symlink_to(path)
+    rule = AbstainRule(ConfidenceModel.constant(0.5), 0.9)
+    write_bundle(tmp_path, saved.model_copy(update={"abstain": rule.to_dict()}))
+    monkeypatch.setenv("CONTRACTS_DEMO_BUNDLE", str(tmp_path))
+    page = AppTest.from_file(str(root / "demo/clause_finder.py"), default_timeout=120)
+    contract = with_both_clauses(data)[2]
+    choose(page, "Paste text")
+    page.segmented_control(key="scope").set_value("All 2 types, slower").run()
+    page.text_area(key="text").set_value(contract.text).run()
+    page.button[0].click().run()
+    assert not page.exception and page.subheader[0].value == "0 of 2 clause types found"
+    model = GgufModel(path, CONTEXT_TOKENS, ANSWER_TOKENS, threads=2)
+    search = find_clauses(contract.text, QUESTIONS, model, saved.windows, MAX_PARTS, rule=rule)
+    *_, last = search
+    text, clauses = marks(page)
+    assert "<mark" not in text and clauses == clause_list(contract.text, list(QUESTIONS), last)
+    # the page says so when the model had quoted something
+    unsure = any(finding.unsure for finding in last.findings.values())
+    assert any('"not sure"' in caption.value for caption in page.caption) == unsure
 
 
 def test_the_sample_can_be_searched_at_once(page: Any) -> None:
