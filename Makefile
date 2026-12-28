@@ -30,6 +30,7 @@ BUNDLE ?= .cache/contracts-demo
 	contracts-data contracts-baselines contracts-check contracts-train contracts-predict \
 	contracts-checkpoints contracts-gate contracts-handoff contracts-abstain contracts-package contracts-load \
 	contracts-test contracts-test-score contracts-large contracts-summary contracts-release-summary \
+	contracts-fetch contracts-throughput contracts-sizes \
 	contracts-demo-build contracts-demo-score contracts-demo-time contracts-demo \
 	contracts-demo-requirements \
 	demo smoke results results-check
@@ -213,6 +214,19 @@ contracts-train:
 contracts-predict:
 	$(RUN) contracts_predict --gpus 1 -- --run $(RUN_NAME) \
 		$(if $(SPLIT),--split $(SPLIT)) $(if $(RELEASE),--release $(RELEASE))
+
+# downloads base models at their pinned revision; make contracts-fetch MODELS="minicpm5_2b"
+contracts-fetch:
+	$(RUN) fetch_models --gpus 0 -- $(MODELS)
+
+# speed and cost of a model without a server; make contracts-throughput RUN_NAME=contracts_sft
+contracts-throughput:
+	$(RUN) contracts_throughput --gpus 1 $(if $(GPU_TYPE),--gpu-type $(GPU_TYPE)) \
+		-- --run $(RUN_NAME)
+
+# compares the base models of configs/contracts/sizes.yaml from their saved answers
+contracts-sizes:
+	$(RUN) contracts_sizes --gpus 0
 
 # scores every checkpoint of a run; make contracts-checkpoints RUN_NAME=contracts_sft
 contracts-checkpoints:

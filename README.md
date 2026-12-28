@@ -170,6 +170,7 @@ These are validation scores, not test scores. Every choice before a release is m
 | `contracts_sft`, `contracts_sft_shared` | the small model after SFT, with one question per example and with shared windows |
 | `contracts_grpo` | the small model after GRPO |
 | `contracts_sft_q4_k_m` | `contracts_sft` with 4-bit weights on a CPU, as the clause finder runs it |
+| `contracts_sft_minicpm5_2b`, `contracts_sft_granite_4_2_8b` | larger base models after the same SFT, see [Model size](#model-size) |
 | `gpt_oss_120b` | the large model, with a whole contract and all questions in one request |
 
 A name that ends in `_s43` or `_s44` is the same run with another seed.
@@ -242,6 +243,17 @@ Serving answered 75 questions per second.
 
 <!-- results:contracts_speed:end -->
 
+### Model size
+
+Two newer base models under the Apache 2.0 license are trained and scored in the same way as the 1.5B model: MiniCPM5-2B and Granite 4.2 8B. Training examples, windows, prompts, training settings, scoring, and the way to choose a threshold are the same, and nothing is tuned for a model. The three come from different families, so a difference cannot be credited to size alone.
+
+A larger model is trained with two more seeds only when its F1 with a threshold is at least 2 points above the mean of the three seeds of the 1.5B model. Smaller differences cannot be told from noise on 82 contracts. The rule and the expectation were written down before any of the larger models was scored (D-058).
+
+`make contracts-throughput RUN_NAME=<run>` gives all validation questions to vLLM at once, without a server. That shows what a contract costs when the model is the limit and not the handling of requests. `make contracts-sizes` compares the models from their saved answers.
+
+<!-- results:contracts_sizes:start -->
+<!-- results:contracts_sizes:end -->
+
 ### Hand-off and cost
 
 `make contracts-handoff SYSTEM=<run>/checkpoint-<step>` fits the confidence and compares every threshold on the saved answers of both models, without new requests.
@@ -285,7 +297,7 @@ Not part of this repository: a production service, a judge model for contracts, 
 ## Limitations
 
 - CUAD has been public since 2021, so a pretrained model may have seen its contracts. No contracts from outside CUAD are measured here.
-- One task, one dataset, and one small base model are measured. The results say nothing about other languages or kinds of text.
+- One task and one dataset are measured. The results say nothing about other languages or kinds of text.
 - A window question is asked without the rest of the contract, and the 8 of 13,823 marked passages that fit whole into no window count as missed.
 - Clause types with fewer than 20 present cases are pooled, and the test set has no case of one type ("Price Restrictions").
 - The 82 validation contracts are too few to prove small changes. The release gate finds the collapse of a clause type, not a moderate drop. It still blocks some candidates that are equal to the released version and passes some that are 1 or 2 points worse (D-033).

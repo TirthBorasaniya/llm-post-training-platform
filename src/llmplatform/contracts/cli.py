@@ -394,15 +394,25 @@ def cmd_check_part(args: argparse.Namespace) -> int:
     return 0
 
 
+def speed_path(init: str | None) -> Path:
+    """Return the result of the check job, or of its check of another base model."""
+    folder = results_dir(repo_root())
+    if init is None:
+        return folder / "contracts_speed.json"
+    return folder / RESULTS_SUBDIR / "speed" / f"{init}.json"
+
+
 def cmd_speed(args: argparse.Namespace) -> int:
     """Turn the short runs of the check job into speeds and projected hours."""
+    from llmplatform.contracts.answers import parse_answer
     from llmplatform.contracts.check_parts import PART_FILENAME
-    from llmplatform.contracts.speed import RUNS, speed_report
+    from llmplatform.contracts.speed import RUNS, SFT_RUN, speed_report
 
     root = repo_root()
     ckpt_root, data_root = _roots()
     hardware = hardware_record(load_compute())
-    folders = {name: ckpt_root / folder for name, folder in zip(RUNS, args.runs, strict=True)}
+    names = [SFT_RUN] if args.init else list(RUNS)
+    folders = {name: ckpt_root / folder for name, folder in zip(names, args.runs, strict=True)}
     answers = predictions_path(data_root, args.answers, "validation")
     report = speed_report(
         folders,
@@ -410,38 +420,99 @@ def cmd_speed(args: argparse.Namespace) -> int:
         read_json(answers.with_suffix(".timing.json")),
         hardware.gpu_count or 1,
     )
+    unread = [parse_answer(row["answer"]) is None for row in read_jsonl(answers)]
+    report["answers_malformed"] = sum(unread) / len(unread)
     # parts of an earlier check were measured with the code of that time
     for name, folder in folders.items():
         report["training"][name]["git_sha"] = read_json(folder / PART_FILENAME)["git_sha"]
     result = build_results(
-        "contracts_speed",
+        f"contracts_speed_{args.init}" if args.init else "contracts_speed",
         report,
         config_ref(root / CONFIG_RELPATH, root),
         hardware,
         package_versions(PACKAGES),
         notes="measured on 50 optimizer steps after 10 warm-up steps; full-run hours are projected",
     )
-    write_results(results_dir(root) / "contracts_speed.json", result)
+    write_results(speed_path(args.init), result)
     return 0
 
 
 def cmd_plan(args: argparse.Namespace) -> int:
-    """Read the result of the check job: jobs per run, and whether to go on."""
-    from llmplatform.contracts.speed import run_plan
+    """Read the results of the check job: jobs per run, and whether to go on."""
+    from llmplatform.contracts.speed import run_plan, sizes_plan
 
-    path = results_dir(repo_root()) / "contracts_speed.json"
-    if not path.is_file():
-        raise SystemExit(f"{path} does not exist; the check job writes it at its end")
-    result = read_json(path)
-    hardware = result["environment"]["hardware"]
-    print(f"{hardware['gpu_model']}, code {result['git_sha']}, {result['timestamp_utc']}")
-    text, stop = run_plan(
-        result["metrics"]["training"],
-        hardware["gpu_memory_gb"],
-        load_compute().slurm.time_limit,
-    )
-    print(text)
+    stop, checks = False, {}
+    for init in args.init or [None]:
+        path = speed_path(init)
+        if not path.is_file():
+            raise SystemExit(f"{path} does not exist; the check job writes it at its end")
+        result = read_json(path)
+        hardware = result["environment"]["hardware"]
+        place = f"{hardware['gpu_model']}, code {result['git_sha']}, {result['timestamp_utc']}"
+        print(f"{init}: {place}" if init else place)
+        text, problem = run_plan(
+            result["metrics"]["training"],
+            hardware["gpu_memory_gb"],
+            load_compute().slurm.time_limit,
+        )
+        print(text)
+        stop, checks[init] = stop or problem, result["metrics"]
+    if args.init:
+        text, problem = sizes_plan(checks)
+        print(text)
+        stop = stop or problem
     return int(stop)
+
+
+def cmd_throughput(args: argparse.Namespace) -> int:
+    """Answer the validation questions without a server, and write the speed and the cost."""
+    from transformers import AutoTokenizer
+
+    from llmplatform.contracts.predict import questions_of
+    from llmplatform.contracts.throughput import (
+        measure,
+        open_engine,
+        prompt_tokens,
+        sampling,
+        share_equal,
+        throughput_report,
+        weights_gib,
+    )
+    from llmplatform.contracts.windows import cut_all
+
+    config, corpus, split = _load()
+    contracts = contracts_in(corpus, split, "validation")
+    if args.limit:
+        contracts = contracts[: args.limit]
+    windows = cut_all(contracts, _tokenizer(args.tokenizer), config.windows)
+    tokenizer = AutoTokenizer.from_pretrained(args.model)
+    prompts = prompt_tokens(contracts, windows, corpus.questions, tokenizer)
+    options = sampling(config.training.max_answer_tokens)
+    passes, answers = measure(open_engine(args.model), prompts, options, args.repeats)
+    hardware = hardware_record(load_compute())
+    report = {
+        "system": args.name,
+        "weights_gib": weights_gib(Path(args.model)),
+        **throughput_report(passes, len(contracts), hardware.gpu_hourly_usd),
+    }
+    saved = predictions_path(_roots()[1], args.name, "validation")
+    if saved.is_file():
+        questions = questions_of(contracts, windows, corpus.questions)
+        report["same_as_scored"] = share_equal(questions, answers, read_jsonl(saved))
+    logger.info("measured", extra=report)
+    if args.limit:
+        return 0
+    root = repo_root()
+    result = build_results(
+        f"contracts_serving_{args.name}",
+        report,
+        config_ref(root / CONFIG_RELPATH, root),
+        hardware,
+        package_versions(PACKAGES),
+        notes="all validation questions given to vLLM at once, from an empty prefix cache",
+    )
+    write_results(results_dir(root) / RESULTS_SUBDIR / "serving" / f"{args.name}.json", result)
+    return 0
 
 
 def cmd_summary(args: argparse.Namespace) -> int:
@@ -515,14 +586,22 @@ def main(argv: list[str] | None = None) -> int:
     part.add_argument("arguments", nargs="*", help="settings it depends on, after --")
     part.set_defaults(func=cmd_check_part)
     speed = sub.add_parser("speed", help="summarize the short runs of the check job")
-    speed.add_argument("--runs", nargs=3, required=True, help="folders of the SFT and GRPO runs")
+    speed.add_argument("--runs", nargs="+", required=True, help="folders of the SFT and GRPO runs")
     speed.add_argument("--answers", required=True, help="name of the timed answers")
+    speed.add_argument("--init", default=None, help="other base model, with its SFT run only")
     speed.set_defaults(func=cmd_speed)
     plan = sub.add_parser("plan", help="read the check job's result: go on or stop, and jobs")
+    plan.add_argument("--init", action="append", help="other base model that was checked")
     plan.set_defaults(func=cmd_plan)
+    clock = sub.add_parser("throughput", help="speed and cost of a model without a server")
+    clock.add_argument("--name", required=True, help="run or system that the model belongs to")
+    clock.add_argument("--model", required=True, help="folder of the merged model")
+    clock.add_argument("--repeats", type=int, default=3, help="passes over all questions")
+    clock.add_argument("--limit", type=int, default=None, help="contracts, for a check")
+    clock.set_defaults(func=cmd_throughput)
     summary = sub.add_parser("summary", help="combine the results of a split")
     summary.set_defaults(func=cmd_summary)
-    for command in (data, predict, large):
+    for command in (data, predict, large, clock):
         command.add_argument("--tokenizer", default=None, help="tokenizer that cuts the windows")
     for command in (predict, large, scored, baselines, summary):
         command.add_argument("--split", choices=EVALUATED_SPLITS, default="validation")

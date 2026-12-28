@@ -1038,6 +1038,39 @@ def test_run_plan_gives_jobs_and_a_verdict(tmp_path: Path) -> None:
     assert stop and "GPU hours" in text
 
 
+def test_the_check_of_another_base_model_has_its_own_result_and_plan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(cli, "results_dir", lambda root: tmp_path / "results")
+    monkeypatch.setattr(cli, "_roots", lambda: (tmp_path, tmp_path))
+    write_check(tmp_path / "check", [2.0, 1.0], [1.0, 0.5])
+    folder = tmp_path / "check/contracts_sft"
+    (folder / "part.json").write_text(json.dumps({"git_sha": "abc"}))
+    (tmp_path / "contracts").mkdir()
+    manifest = {"files": {"contracts_sft.jsonl": {"rows": 1600}}}
+    (tmp_path / "contracts/manifest.json").write_text(json.dumps(manifest))
+    answers = cli.predictions_path(tmp_path, "check-answers", "validation")
+    answers.parent.mkdir(parents=True)
+    texts = ["[]", '["a"]', "<think>", "[]"]
+    answers.write_text("".join(json.dumps({"answer": text}) + "\n" for text in texts))
+    timing = {"new_answers": 4, "seconds": 2.0}
+    answers.with_suffix(".timing.json").write_text(json.dumps(timing))
+    command = ["speed", "--runs", "check/contracts_sft", "--answers", "check-answers"]
+    assert cli.main([*command, "--init", "minicpm5_2b"]) == 0
+    result = tmp_path / "results/contracts/speed/minicpm5_2b.json"
+    metrics = json.loads(result.read_text())["metrics"]
+    assert list(metrics["training"]) == ["contracts_sft"]
+    assert metrics["answers_malformed"] == 0.25 and metrics["answers_per_second"] == 2.0
+    assert not (tmp_path / "results/contracts_speed.json").exists()
+
+    assert cli.main(["plan", "--init", "minicpm5_2b"]) == 0
+    text = capsys.readouterr().out
+    assert text.startswith("minicpm5_2b: ") and "go on" in text and "GRPO" not in text
+    assert "training: 0.1 GPU hours for one seed of each, 0.3 with 2 more seeds" in text
+    with pytest.raises(SystemExit, match="granite_4_2_8b.json does not exist"):
+        cli.main(["plan", "--init", "granite_4_2_8b"])
+
+
 def test_run_plan_tells_a_collapse_from_a_start_that_is_too_weak(tmp_path: Path) -> None:
     from llmplatform.contracts.speed import run_plan
 

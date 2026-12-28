@@ -63,6 +63,7 @@ class RequestOutput:
         self, prompt: list[int], tokens: list[int], values: list[float], text: str
     ) -> None:
         self.prompt_token_ids = prompt
+        self.num_cached_tokens = 0
         logprobs = [{token: Logprob(value, 1)} for token, value in zip(tokens, values, strict=True)]
         self.outputs = [SimpleNamespace(token_ids=tokens, logprobs=logprobs, text=text)]
 

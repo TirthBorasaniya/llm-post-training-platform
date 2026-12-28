@@ -114,6 +114,10 @@ JOB_CASES = [
         "contracts_check",
         finished=("contracts_sft", "contracts_sft_shared"),
     ),
+    JobCase("contracts-check-init", "contracts_check", 1, ("--init", "minicpm5_2b")),
+    JobCase("fetch-models", "fetch_models", 0, ("minicpm5_2b", "granite_4_2_8b"), backend="slurm"),
+    JobCase("contracts-throughput", "contracts_throughput", 1, ("--run", "contracts_sft")),
+    JobCase("contracts-sizes", "contracts_sizes", 0, backend="slurm"),
     JobCase("contracts-sft", "contracts_train", 1, ("--stage", "contracts_sft")),
     JobCase("contracts-sft-shared", "contracts_train", 1, SHARED_WINDOWS),
     JobCase(

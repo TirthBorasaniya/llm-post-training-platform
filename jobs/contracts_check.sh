@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Run every clause extraction path for a few steps and project the time of the full runs.
-# Usage: jobs/contracts_check.sh
+# Usage: jobs/contracts_check.sh [--init NAME]
+# --init checks only the SFT of another base model of configs/models.yaml, for the comparison of
+# sizes, and writes results/contracts/speed/NAME.json.
 # Run this first on a new machine. It writes results/contracts_speed.json and no model to keep;
 # "python scripts/contracts.py plan" reads the result. Run again, it takes over the finished parts
 # that were measured on the same GPU type with the same settings, data, and pins.
@@ -12,6 +14,12 @@ cd "$REPO_DIR"
 # Everything that is not named here has the setting of a full run, tracking included, so that the
 # check fails where a full run would
 STEPS=60
+INIT=""
+if [ "${1:-}" = "--init" ] && [ -n "${2:-}" ]; then
+  INIT="$2"
+elif [ "$#" -gt 0 ]; then
+  die "usage: jobs/contracts_check.sh [--init NAME]"
+fi
 SHARED=(--set data.file=contracts/contracts_sft_shared.jsonl --set data.format=answers
   --set lengths.max_length=4096)
 SHORT=(--set "optim.max_steps=$STEPS" --set checkpointing.save_steps=25)
@@ -42,26 +50,36 @@ train_part() {
 
 log_hardware
 require_price
-train_part contracts_sft contracts_sft train "${SHORT[@]}"
-train_part contracts_sft_shared contracts_sft train "${SHARED[@]}" "${SHORT[@]}"
-# from the SFT model of the first part, as a full run starts from the full SFT model: the base model
-# finds almost no clause, which teaches GRPO nothing but "none". The guard only records, because a
-# speed needs all steps; the plan says what it would have done
-train_part contracts_grpo contracts_grpo "$(pick_env grpo train)" \
-  --set "model.init=run:${RUNS[0]}" --set grpo.probe.enforce=false \
-  --set grpo.probe.compare_windows=64 "${SHORT[@]}"
+if [ -n "$INIT" ]; then
+  train_part "contracts_sft-$INIT" contracts_sft train --set "model.init=$INIT" "${SHORT[@]}"
+else
+  train_part contracts_sft contracts_sft train "${SHORT[@]}"
+  train_part contracts_sft_shared contracts_sft train "${SHARED[@]}" "${SHORT[@]}"
+  # from the SFT model of the first part, as a full run starts from the full SFT model: the base
+  # model finds almost no clause, which teaches GRPO nothing but "none". The guard only records,
+  # because a speed needs all steps; the plan says what it would have done
+  train_part contracts_grpo contracts_grpo "$(pick_env grpo train)" \
+    --set "model.init=run:${RUNS[0]}" --set grpo.probe.enforce=false \
+    --set grpo.probe.compare_windows=64 "${SHORT[@]}"
+fi
 
 SERVER=(--max-model-len 4096 --mem-fraction 0.85)
 CONTRACTS=8
 claim answers serve-vllm -- "${RUNS[0]}" "${SERVER[@]}" "$CONTRACTS"
 ANSWERS="check-$(basename "$RUN")"
+MODEL="$CKPT_ROOT/${RUNS[0]}/merged"
+WINDOWS="$(windows_tokenizer serve-vllm)"
 if [ "$STATE" = open ]; then
-  MODEL="$CKPT_ROOT/${RUNS[0]}/merged"
-  WINDOWS="$(windows_tokenizer serve-vllm)"
   run_in_env serve-vllm python -m llmplatform.serve.launch --engine vllm --model "$MODEL" \
     --served-model-name "$ANSWERS" "${SERVER[@]}" --log logs/contracts_check.log \
     -- python scripts/contracts.py predict --name "$ANSWERS" --base-url '{openai_url}' \
     --tokenizer "$WINDOWS" --limit "$CONTRACTS"
   run_in_env core python scripts/contracts.py check-part --finish "$RUN"
 fi
-run_in_env core python scripts/contracts.py speed --runs "${RUNS[@]}" --answers "$ANSWERS"
+if [ -n "$INIT" ]; then
+  # the way without a server, which the cost of a contract is measured with
+  run_in_env serve-vllm python scripts/contracts.py throughput --name "$ANSWERS" \
+    --model "$MODEL" --tokenizer "$WINDOWS" --limit "$CONTRACTS"
+fi
+run_in_env core python scripts/contracts.py speed --runs "${RUNS[@]}" --answers "$ANSWERS" \
+  ${INIT:+--init "$INIT"}

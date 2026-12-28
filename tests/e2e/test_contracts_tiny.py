@@ -10,14 +10,19 @@ from typing import Any
 import pytest
 from transformers import AutoTokenizer
 
+from llmplatform.common.hashing import sha256_text
 from llmplatform.common.io import read_jsonl, write_jsonl
 from llmplatform.common.paths import repo_root
+from llmplatform.contracts import cli as contracts_cli
 from llmplatform.contracts.baselines import always_none
 from llmplatform.contracts.guard import PROBE_FILENAME, drawback, read_history
 from llmplatform.contracts.predict import chat_texts
+from llmplatform.contracts.source import Corpus
+from llmplatform.contracts.split import Split, SplitName, SplitRow
 from llmplatform.smoke.contracts import (
     GRPO_OVERRIDES,
     GRPO_STEPS,
+    QUESTIONS,
     SFT_OVERRIDES,
     SHARED_OVERRIDES,
     SmallData,
@@ -188,6 +193,41 @@ def test_grpo_refuses_the_model_before_sft(data: SmallData) -> None:
     (check,) = read_jsonl(output / PROBE_FILENAME)
     assert check["step"] == 0 and check["present_recall"] < 0.2
     assert not list(output.glob("checkpoint-*")) and not (output / "adapter").exists()
+
+
+def test_the_speed_belongs_to_the_answers_that_were_scored(
+    data: SmallData, sft: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The way without a server sends the prompts as tokens, and the answers have to be the same."""
+    evaluate(data, sft, "scored")
+    names: SplitName = "validation"
+    rows = [
+        SplitRow(item.title, sha256_text(item.text), names, number, "synthetic")
+        for number, item in enumerate(data.validation)
+    ]
+    corpus = Corpus(data.validation, QUESTIONS, frozenset())
+    config = data.config.model_copy(
+        update={"training": data.config.training.model_copy(update={"max_answer_tokens": 24})}
+    )
+    scored = data.root / "predictions/scored.jsonl"
+    monkeypatch.setitem(sys.modules, "vllm", engine_stub)
+    monkeypatch.setenv("ENGINE_STUB_LOG", str(tmp_path / "calls.jsonl"))
+    monkeypatch.setattr(contracts_cli, "_load", lambda: (config, corpus, Split("x", tuple(rows))))
+    monkeypatch.setattr(contracts_cli, "predictions_path", lambda *_: scored)
+    monkeypatch.setattr(contracts_cli, "results_dir", lambda root: tmp_path)
+    command = ["throughput", "--name", "scored", "--model", str(sft), "--tokenizer", str(sft)]
+    assert contracts_cli.main([*command, "--repeats", "1"]) == 0
+    result = json.loads((tmp_path / "contracts/serving/scored.json").read_text())
+    metrics = result["metrics"]
+    assert metrics["contracts"] == len(data.validation) and metrics["same_as_scored"] >= 0.95
+    answered = sum(map(len, data.windows.values())) * len(QUESTIONS)
+    assert metrics["tokens_written"] >= answered and metrics["tokens_read"] > 50 * answered
+    calls = [row for row in read_jsonl(tmp_path / "calls.jsonl") if row["kind"] == "generate"]
+    assert [row["prompts"] for row in calls] == [min(256, answered), answered]
+    assert calls[1]["temperature"] == 0.0 and calls[1]["max_tokens"] == 24
+    # a check of a few contracts leaves no result
+    assert contracts_cli.main([*command, "--limit", "1", "--name", "short"]) == 0
+    assert not (tmp_path / "contracts/serving/short.json").exists()
 
 
 # ============= vLLM =============

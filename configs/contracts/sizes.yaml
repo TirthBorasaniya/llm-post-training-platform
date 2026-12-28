@@ -1,0 +1,16 @@
+# Base models of several sizes after the same SFT, compared on the validation contracts (D-058).
+version: 1
+# the model that is released; its three seeds were trained before the comparison
+reference: { label: Qwen2.5-1.5B, model: base_1_5b, run: contracts_sft }
+# smallest first
+candidates:
+  - { label: MiniCPM5-2B, model: minicpm5_2b, run: contracts_sft_minicpm5_2b }
+  - { label: Granite 4.2 8B, model: granite_4_2_8b, run: contracts_sft_granite_4_2_8b }
+# further seeds of a run have its name with _s<seed>
+extra_seeds: [43, 44]
+# fixed before any candidate was scored. The better candidate is trained with the further seeds only
+# when its F1 with a threshold is this much above the mean of the reference; on these contracts the
+# interval of a difference reaches 1.6 to 2.0 points to each side
+min_lead: 0.02
+# candidates that both lead by enough and are this close count as equal: the smaller one gets them
+tie: 0.02

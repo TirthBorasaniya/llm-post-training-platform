@@ -12,6 +12,17 @@ models:
     hub_id: Qwen/Qwen2.5-1.5B-Instruct
     revision: 989aa7980e4cf806f80c7fef2b1adb7bc71aa306  # pragma: allowlist secret
     license: apache-2.0
+  # other base models for the size comparison (configs/contracts/sizes.yaml)
+  minicpm5_2b:
+    kind: hub
+    hub_id: openbmb/MiniCPM5-2B
+    revision: d51d4c66ed6602a87bb6db31e61f0517e04cac22  # pragma: allowlist secret
+    license: apache-2.0
+  granite_4_2_8b:
+    kind: hub
+    hub_id: ibm-granite/granite-4.2-8b
+    revision: a7042144125ce5ae64f89610e8289647fc000b9a  # pragma: allowlist secret
+    license: apache-2.0
   tiny_reference:
     kind: hub
     hub_id: Qwen/Qwen2.5-0.5B-Instruct

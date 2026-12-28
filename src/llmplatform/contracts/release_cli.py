@@ -19,7 +19,12 @@ from llmplatform.common.logging_utils import configure_logging
 from llmplatform.common.models import fetch_model, load_models
 from llmplatform.common.paths import repo_root, results_dir
 from llmplatform.common.results import build_results, write_results
-from llmplatform.contracts.abstain import abstain_elsewhere, abstain_report, seeds_report
+from llmplatform.contracts.abstain import (
+    Comparison,
+    abstain_elsewhere,
+    abstain_report,
+    seeds_report,
+)
 from llmplatform.contracts.baselines import SentenceRanker, always_none
 from llmplatform.contracts.cli import (
     PACKAGES,
@@ -59,7 +64,9 @@ from llmplatform.contracts.releases import (
     ReleaseStore,
     build_release,
 )
-from llmplatform.contracts.scoring import ContractInfo, Predictions
+from llmplatform.contracts.scoring import ContractInfo, Predictions, group_weights
+from llmplatform.contracts.sizes import CONFIG_RELPATH as SIZES_CONFIG_RELPATH
+from llmplatform.contracts.sizes import lead, load_sizes_config, next_step, training_cost
 from llmplatform.contracts.source import Contract
 from llmplatform.contracts.split import SplitName, contracts_in
 
@@ -77,6 +84,7 @@ CHECKPOINTS = "checkpoints"
 # the best system without a language model, which the first release has to replace
 WORD_RANKER = "word_ranker"
 GATE = "gate"
+SERVING = "serving"
 HANDOFF = "handoff"
 STACKED_DIRNAME = "stacked"
 
@@ -193,14 +201,16 @@ def model_directory(location: str, ckpt_root: Path) -> str:
 # ============= Results =============
 
 
-def _write(path: Path, metrics: dict[str, Any], notes: str) -> Path:
+def _write(
+    path: Path, metrics: dict[str, Any], notes: str, config_relpath: str = CONFIG_RELPATH
+) -> Path:
     """Write a results file of the release steps, tied to the committed split."""
     root, config = repo_root(), load_contracts_config()
     name = path.relative_to(results_dir(root)).with_suffix("").as_posix().replace("/", "_")
     result = build_results(
         name,
         {"split": SPLIT, "split_sha256": sha256_file(root / config.split.file), **metrics},
-        config_ref(root / CONFIG_RELPATH, root),
+        config_ref(root / config_relpath, root),
         hardware_record(load_compute()),
         package_versions(PACKAGES),
         notes=notes,
@@ -413,6 +423,74 @@ def cmd_abstain(args: argparse.Namespace) -> int:
         "other companies",
     )
     logger.info("measured abstaining", extra={"path": str(path)})
+    return 0
+
+
+def _size_report(
+    data: EvaluationSet, runs: Sequence[str]
+) -> tuple[dict[str, Any], list[Comparison]] | None:
+    """Return the scores of a model's runs, its training cost, and its speed, or ``None``."""
+    settings, scores, counts = load_release_config().handoff, {}, []
+    for name in runs:
+        path = predictions_path(_roots()[1], name, SPLIT)
+        if not path.is_file():
+            continue
+        report, item = abstain_report(data, read_answers(data, read_jsonl(path)), settings)
+        scores[name] = {key: report[key] for key in ("before", "after")}
+        scores[name]["answers_sha256"] = sha256_file(path)
+        counts.append(item)
+    if runs[0] not in scores:
+        return None
+    training, serving = _roots()[0] / runs[0], result_path(SERVING, runs[0])
+    return {
+        "runs": scores,
+        "mean_f1": float(np.mean([item["after"]["f1"]["value"] for item in scores.values()])),
+        "training": training_cost(training) if training.is_dir() else None,
+        "serving": read_json(serving) if serving.is_file() else None,
+    }, counts
+
+
+def cmd_sizes(args: argparse.Namespace) -> int:
+    """Compare base models of several sizes, and say which run comes next."""
+    settings, data = load_sizes_config(), _validation()
+    weights = group_weights(data.groups, data.scoring.resamples, data.scoring.seed)
+    models: dict[str, dict[str, Any]] = {}
+    counts: dict[str, list[Comparison]] = {}
+    for item in (settings.reference, *settings.candidates):
+        found = _size_report(data, settings.runs(item))
+        if found is not None:
+            models[item.label], counts[item.label] = found
+            models[item.label] |= {"label": item.label, "model": item.model, "run": item.run}
+    base = settings.reference.label
+    if base not in models:
+        raise SystemExit(f"{settings.reference.run} has no answers to the validation questions")
+    gpus = {
+        model["serving"]["environment"]["hardware"]["gpu_model"]
+        for model in models.values()
+        if model["serving"]
+    }
+    if len(gpus) > 1:
+        raise SystemExit(f"the speeds are from different GPU types: {', '.join(sorted(gpus))}")
+    for label, model in models.items():
+        model["serving"] = model["serving"] and model["serving"]["metrics"]
+        if label != base:
+            level = data.scoring.confidence
+            model["lead"] = lead(counts[label], counts[base], weights, level)
+    step = next_step(settings, models)
+    path = _write(
+        results_dir(repo_root()) / "contracts_sizes.json",
+        {
+            "reference": base,
+            "gpu": next(iter(gpus), None),
+            # a list, because the keys of a file are sorted by name and not by size
+            "models": list(models.values()),
+            "next": step,
+        },
+        "validation contracts; confidence and threshold for every company come from the others",
+        SIZES_CONFIG_RELPATH,
+    )
+    logger.info("compared sizes", extra={"path": str(path)})
+    print(step)
     return 0
 
 
@@ -675,6 +753,8 @@ def main(argv: list[str] | None = None) -> int:
         command.add_argument("--release", required=True, help="name of the release")
     release_args.add_argument("--next", default=None, help="release that the load test switches to")
     load.add_argument("--next", required=True, help="release to switch to")
+    sizes = sub.add_parser("sizes", help="compare base models of several sizes")
+    sizes.set_defaults(func=cmd_sizes)
     summary = sub.add_parser("summary", help="combine the results for the README")
     summary.set_defaults(func=cmd_summary)
     args = parser.parse_args(argv)

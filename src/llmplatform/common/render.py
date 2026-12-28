@@ -584,6 +584,64 @@ def render_contracts_load(result: dict[str, Any]) -> str:
     return f"{caption(result)}\n\n{table(headers, rows)}\n\n{within} {change}"
 
 
+def _seeds(item: dict[str, Any]) -> str:
+    """Return the mean over seeds, which is left out for a single one."""
+    count = len(item["runs"])
+    return f"{num(item['mean_f1'])} ({count} seeds)" if count > 1 else "one seed"
+
+
+def render_contracts_sizes(result: dict[str, Any]) -> str:
+    """Quality and cost of base models of several sizes after the same training."""
+    metrics = result["metrics"]
+    quality, cost = [], []
+    for item in metrics["models"]:
+        label, first = item["label"], item["runs"][item["run"]]
+        before, after = first["before"], first["after"]
+        quality.append(
+            [
+                label,
+                _with_interval(before["f1"]),
+                _with_interval(after["f1"]),
+                num(after["present_recall"]["value"]),
+                num(after["absent_accuracy"]["value"]),
+                _seeds(item),
+                _with_interval(item["lead"]) if "lead" in item else "reference",
+            ]
+        )
+        training, serving = item["training"] or {}, item["serving"] or {}
+        weights = serving.get("weights_gib")
+        dollars = serving.get("usd_per_contract")
+        cost.append(
+            [
+                label,
+                num(None if weights is None else weights * (1 << 30) / 2e9, 1),
+                num(training.get("gpu_hours"), 2),
+                num(training.get("tokens_per_second"), 0),
+                num(training.get("peak_memory_gib"), 1),
+                num(weights, 1),
+                num(serving.get("tokens_per_second"), 0),
+                "n/a" if dollars is None else f"${dollars:.4f}",
+            ]
+        )
+    headers = ["Model", "F1", "F1 with threshold", "Recall, clause present"]
+    headers += ["Accuracy, clause absent", "Mean F1 with threshold", "Difference in F1"]
+    first_table = table(headers, quality)
+    headers = ["Model", "Billion parameters", "Training hours", "Tokens/s in training"]
+    headers += ["Peak GiB in training", "GiB of weights", "Tokens/s without a server"]
+    second_table = table([*headers, "Cost per contract"], cost)
+    speed = "Speed and cost have not been measured yet."
+    if metrics["gpu"]:
+        speed = (
+            f"Speed and cost are measured on one {metrics['gpu']}. A cost follows from its list "
+            "price per hour."
+        )
+    return (
+        "Validation scores, not test scores. Recall and accuracy are those with the threshold. "
+        f"The difference is to the mean of the seeds of {metrics['reference']}. Intervals are 95% "
+        f"and resample companies.\n\n{first_table}\n\n{speed}\n\n{second_table}"
+    )
+
+
 def render_contracts_demo_time(result: dict[str, Any]) -> str:
     """Time of a search on the few cores that a free host gives to the clause finder."""
     metrics = result["metrics"]
@@ -768,6 +826,7 @@ BLOCKS: dict[str, Block] = {
     "contracts_abstain": Block("contracts_abstain.json", render_contracts_abstain),
     "contracts_handoff": Block("contracts_handoff.json", render_contracts_handoff),
     "contracts_load": Block("contracts_load.json", render_contracts_load),
+    "contracts_sizes": Block("contracts_sizes.json", render_contracts_sizes),
     "contracts_demo_time": Block("contracts_demo_time.json", render_contracts_demo_time),
     "data_manifest": Block("data_manifest.json", render_data),
 }

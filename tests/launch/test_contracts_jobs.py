@@ -130,6 +130,48 @@ def test_check_job_continues_after_the_finished_parts(job_runs: dict[str, JobRun
         assert finish == ["check/answers"]
 
 
+def test_the_check_of_another_base_model_runs_its_sft_and_both_ways_to_answer(
+    root: Path, job_runs: dict[str, JobRun], engine_source: Callable[[str], Path]
+) -> None:
+    run = job_runs["contracts-check-init"]
+    ((_, arguments),) = fits(run)
+    config = config_of(root, arguments)
+    assert config.model.init == "minicpm5_2b" and config.optim.max_steps == 60
+    assert outputs(run) == ["check/contracts_sft-minicpm5_2b"]
+    (server,) = run.commands("server")
+    scripts = {argv[1]: argv for argv in run.commands("python") if argv[0].endswith("contracts.py")}
+    predict, clock, speed = (scripts[name] for name in ("predict", "throughput", "speed"))
+    assert clock[clock.index("--model") + 1] == server[2]
+    assert server[2].endswith("/check/contracts_sft-minicpm5_2b/merged")
+    for option in ("--name", "--tokenizer", "--limit"):
+        assert clock[clock.index(option) + 1] == predict[predict.index(option) + 1]
+    assert speed[speed.index("--runs") + 1 : speed.index("--answers")] == outputs(run)
+    assert speed[-2:] == ["--init", "minicpm5_2b"]
+    # what the way without a server uses of the pinned engine
+    source = engine_source("vllm")
+    engine = (source / "entrypoints/llm.py").read_text()
+    assert "def reset_prefix_cache(" in engine and "use_tqdm: bool" in engine
+    assert "self.num_cached_tokens = num_cached_tokens" in (source / "outputs.py").read_text()
+    settings = (source / "engine/arg_utils.py").read_text()
+    for name in ("max_model_len", "gpu_memory_utilization", "enable_prefix_caching"):
+        assert f"    {name}: " in settings
+
+
+def test_models_are_downloaded_and_compared_without_a_gpu(job_runs: dict[str, JobRun]) -> None:
+    fetch = job_runs["fetch-models"]
+    asked = [argv[-1] for argv in fetch.commands("python") if argv[-2:-1] == ["fetch"]]
+    assert asked == ["minicpm5_2b", "granite_4_2_8b"]
+    (submitted,) = fetch.commands("sbatch")
+    assert not [option for option in submitted if option.startswith("--gres")]
+    comparison = job_runs["contracts-sizes"].commands("python")
+    assert ["scripts/contracts_release.py", "sizes"] in comparison
+    clock = job_runs["contracts-throughput"].commands("python")
+    (measure,) = (argv for argv in clock if argv[1:2] == ["throughput"])
+    # this run has no merged model, so the registry is asked for one
+    assert measure[measure.index("--model") + 1].endswith("/hub/contracts_sft")
+    assert measure[measure.index("--name") + 1] == "contracts_sft" and "--limit" not in measure
+
+
 def test_seed_runs_get_their_own_directory(root: Path, job_runs: dict[str, JobRun]) -> None:
     run = job_runs["contracts-sft-seed"]
     ((_, arguments),) = fits(run)

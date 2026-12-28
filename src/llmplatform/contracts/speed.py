@@ -22,6 +22,8 @@ RUNS = {
     "contracts_sft_shared": ("contracts_sft", "contracts_sft_shared.jsonl"),
     "contracts_grpo": ("contracts_grpo", "contracts_grpo.jsonl"),
 }
+# the run that other base models repeat for the comparison of sizes
+SFT_RUN = "contracts_sft"
 SECONDS_PER_HOUR = 3600.0
 LENGTH_KEY = "completions/mean_length"
 # a full run is given this much more time than its projection
@@ -32,6 +34,11 @@ SMALLEST_AGREEMENT = 0.5
 # GRPO runs planned per SFT format, and the total above which the plan has to change
 GRPO_SEEDS = 3
 LARGEST_TOTAL_HOURS = 40.0
+# other base models: seeds after the first one, the total above which the comparison has to change,
+# and the share of answers without a readable list that points to a wrong format of the prompts
+MORE_SEEDS = 2
+LARGEST_SIZES_HOURS = 25.0
+LARGEST_MALFORMED_SHARE = 0.5
 
 
 # ============= Projection =============
@@ -82,12 +89,13 @@ def speed_report(
     """
     Return the measured speed, peak memory, and projected hours of every run.
 
-    ``folders`` holds the output of each run in ``RUNS``. ``seconds_per_step`` includes one GRPO
-    probe per 50 steps, the rate of a full run.
+    ``folders`` holds the output of runs in ``RUNS``. ``seconds_per_step`` includes one GRPO probe
+    per 50 steps, the rate of a full run.
     """
     runs = {}
-    for name, (stage, file) in RUNS.items():
-        rows = read_step_metrics(folders[name] / "step_metrics.jsonl")
+    for name, folder in folders.items():
+        stage, file = RUNS[name]
+        rows = read_step_metrics(folder / "step_metrics.jsonl")
         point = compute_point(rows, gpus)
         by_step = {int(row["step"]): float(row["time_s"]) for row in rows}
         seconds = (by_step[max(by_step)] - by_step[DISCARD_STEPS]) / point.steps_measured
@@ -99,13 +107,13 @@ def speed_report(
             "peak_memory_gib_per_gpu": point.peak_memory_gib_per_gpu,
             "full_run_steps": steps,
             "projected_hours": steps * seconds / SECONDS_PER_HOUR,
-            **training_health(folders[name]),
+            **training_health(folder),
         }
         if config.grpo is not None:
-            runs[name]["guard"] = guard_report(folders[name], config.grpo.probe)
-            runs[name]["micro_batch"] = read_record(folders[name])
-            runs[name]["step_seconds"] = read_profile(folders[name], DISCARD_STEPS)
-            runs[name]["answer_tokens"] = answer_tokens(folders[name])
+            runs[name]["guard"] = guard_report(folder, config.grpo.probe)
+            runs[name]["micro_batch"] = read_record(folder)
+            runs[name]["step_seconds"] = read_profile(folder, DISCARD_STEPS)
+            runs[name]["answer_tokens"] = answer_tokens(folder)
     return {
         "gpus": gpus,
         "training": runs,
@@ -206,12 +214,48 @@ def run_plan(
         if gpu_memory_gb and peak > LARGEST_MEMORY_SHARE * gpu_memory_gb:
             reasons.append(f"{name}: {peak:.0f} GiB is too close to the memory of the GPU")
     lines += notes
-    total = sum(
-        run["projected_hours"] * (GRPO_SEEDS if "grpo" in name else 1)
-        for name, run in training.items()
-    )
-    lines.append(f"both SFT formats and {GRPO_SEEDS} GRPO seeds: {total:.1f} GPU hours")
-    if total > LARGEST_TOTAL_HOURS:
-        reasons.append(f"{total:.0f} GPU hours is over the {LARGEST_TOTAL_HOURS:.0f} planned")
+    if training.keys() == RUNS.keys():
+        total = sum(
+            run["projected_hours"] * (GRPO_SEEDS if "grpo" in name else 1)
+            for name, run in training.items()
+        )
+        lines.append(f"both SFT formats and {GRPO_SEEDS} GRPO seeds: {total:.1f} GPU hours")
+        if total > LARGEST_TOTAL_HOURS:
+            reasons.append(f"{total:.0f} GPU hours is over the {LARGEST_TOTAL_HOURS:.0f} planned")
     lines += [f"stop: {reason}" for reason in reasons] or ["go on"]
+    return "\n".join(lines), bool(reasons)
+
+
+def sizes_plan(checks: Mapping[str, Mapping[str, Any]]) -> tuple[str, bool]:
+    """
+    Judge the checks of other base models together.
+
+    Parameters
+    ----------
+    checks : mapping
+        The metrics of ``speed_report`` by model.
+
+    Returns
+    -------
+    text : str
+        The training hours of all planned runs, and reasons to stop.
+    stop : bool
+        Whether something has to be decided before the full runs.
+    """
+    hours = {name: item["training"][SFT_RUN]["projected_hours"] for name, item in checks.items()}
+    once = sum(hours.values())
+    slowest = max(hours, key=lambda name: hours[name])
+    most = once + MORE_SEEDS * hours[slowest]
+    lines = [
+        f"training: {once:.1f} GPU hours for one seed of each, "
+        f"{most:.1f} with {MORE_SEEDS} more seeds of {slowest}"
+    ]
+    reasons = [
+        f"{name}: {item['answers_malformed']:.0%} of its answers are no list, so check the format"
+        for name, item in checks.items()
+        if item["answers_malformed"] > LARGEST_MALFORMED_SHARE
+    ]
+    if most > LARGEST_SIZES_HOURS:
+        reasons.append(f"{most:.0f} GPU hours is over the {LARGEST_SIZES_HOURS:.0f} planned")
+    lines += [f"stop: {reason}" for reason in reasons]
     return "\n".join(lines), bool(reasons)
