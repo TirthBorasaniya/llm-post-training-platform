@@ -147,6 +147,14 @@ def test_the_check_of_another_base_model_runs_its_sft_and_both_ways_to_answer(
         assert clock[clock.index(option) + 1] == predict[predict.index(option) + 1]
     assert speed[speed.index("--runs") + 1 : speed.index("--answers")] == outputs(run)
     assert speed[-2:] == ["--init", "minicpm5_2b"]
+    # checks of two models can run at the same time, and a server is judged by its own log
+    logs = {
+        launch[launch.index("--log") + 1]
+        for name in ("contracts-check", "contracts-check-init")
+        for launch in job_runs[name].commands("python")
+        if "llmplatform.serve.launch" in launch
+    }
+    assert logs == {"logs/contracts_check.log", "logs/contracts_check_minicpm5_2b.log"}
     # what the way without a server uses of the pinned engine
     source = engine_source("vllm")
     engine = (source / "entrypoints/llm.py").read_text()

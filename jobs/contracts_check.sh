@@ -71,7 +71,8 @@ MODEL="$CKPT_ROOT/${RUNS[0]}/merged"
 WINDOWS="$(windows_tokenizer serve-vllm)"
 if [ "$STATE" = open ]; then
   run_in_env serve-vllm python -m llmplatform.serve.launch --engine vllm --model "$MODEL" \
-    --served-model-name "$ANSWERS" "${SERVER[@]}" --log logs/contracts_check.log \
+    --served-model-name "$ANSWERS" "${SERVER[@]}" \
+    --log "logs/contracts_check${INIT:+_$INIT}.log" \
     -- python scripts/contracts.py predict --name "$ANSWERS" --base-url '{openai_url}' \
     --tokenizer "$WINDOWS" --limit "$CONTRACTS"
   run_in_env core python scripts/contracts.py check-part --finish "$RUN"
