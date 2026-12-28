@@ -184,7 +184,7 @@ A name that ends in `_s43` or `_s44` is the same run with another seed.
 | contracts_sft | 0.550 (0.516 to 0.584) | 0.623 (0.585 to 0.658) | 0.808 (0.776 to 0.837) | 0.687 | `12460d7` |
 | contracts_sft_s43 | 0.548 (0.518 to 0.580) | 0.630 (0.599 to 0.662) | 0.811 (0.782 to 0.838) | 0.686 | `3af8e85` |
 | contracts_sft_s44 | 0.540 (0.506 to 0.574) | 0.619 (0.581 to 0.658) | 0.799 (0.769 to 0.826) | 0.684 | `3af8e85` |
-| contracts_sft_q4_k_m | 0.524 (0.494 to 0.554) | 0.637 (0.604 to 0.671) | 0.772 (0.737 to 0.802) | 0.654 | `30aa3bf` |
+| contracts_sft_q4_k_m | 0.524 (0.494 to 0.554) | 0.637 (0.604 to 0.671) | 0.772 (0.737 to 0.802) | 0.654 | `791b9f5` |
 | contracts_grpo | 0.481 (0.449 to 0.516) | 0.642 (0.605 to 0.679) | 0.682 (0.641 to 0.722) | 0.595 | `3af8e85` |
 | contracts_sft_shared | 0.466 (0.434 to 0.500) | 0.563 (0.533 to 0.595) | 0.767 (0.732 to 0.799) | 0.640 | `12460d7` |
 | word_ranker | 0.223 (0.201 to 0.248) | 0.160 (0.141 to 0.180) | 0.901 (0.885 to 0.917) | 0.652 | `07475e1` |
@@ -263,6 +263,8 @@ A larger model is trained with two more seeds only when its F1 with a threshold 
 
 contracts_sft/checkpoint-1906: the calibration error of its confidence is 0.001, and 0.056 for its raw token probabilities.
 
+contracts_sft_q4_k_m: the calibration error of its confidence is 0.001, and 0.065 for its raw token probabilities.
+
 <!-- results:contracts_handoff:end -->
 
 ### Serving under load
@@ -278,19 +280,22 @@ contracts_sft/checkpoint-1906: the calibration error of its confidence is 0.001,
 
 <!-- results:contracts_demo_quality:start -->
 
-Validation scores, not test scores. Intervals are 95% and resample companies.
+Validation scores, not test scores. Each model has a threshold of its own, and the threshold for a company comes from the contracts of other companies. Intervals are 95% and resample companies.
 
-| Model | Bits per weight | GiB of weights | F1 | Recall, clause present | Accuracy, clause absent |
-|---|---|---|---|---|---|
-| contracts_sft | 16 | 2.9 | 0.550 | 0.623 | 0.808 |
-| contracts_sft_q4_k_m | 4 | 0.9 | 0.524 | 0.637 | 0.772 |
-| difference |  |  | -0.026 (-0.042 to -0.005) | 0.015 (-0.004 to 0.036) | -0.037 (-0.047 to -0.027) |
+| Model | Bits per weight | GiB of weights | F1 | with threshold | Recall, clause present | with threshold | Accuracy, clause absent | with threshold |
+|---|---|---|---|---|---|---|---|---|
+| contracts_sft | 16 | 2.9 | 0.550 | 0.579 | 0.623 | 0.533 | 0.808 | 0.899 |
+| contracts_sft_q4_k_m | 4 | 0.9 | 0.524 | 0.553 | 0.637 | 0.524 | 0.772 | 0.889 |
+| difference |  |  | -0.026 (-0.042 to -0.005) | -0.026 (-0.041 to -0.012) | 0.015 (-0.004 to 0.036) | -0.009 (-0.029 to 0.010) | -0.037 (-0.047 to -0.027) | -0.010 (-0.020 to 0.000) |
 
 <!-- results:contracts_demo_quality:end -->
 
 `make contracts-demo-time RUN_NAME=<run>` times the searches of the page with the two threads that it uses on a free host.
 
 <!-- results:contracts_demo_time:start -->
+
+Measured on 2 cores (x86_64 Intel Xeon E5-2680 v4): the short sample takes 57 seconds, and longer contracts take 1.3 minutes per 1,000 words, with the 15 most common clause types.
+
 <!-- results:contracts_demo_time:end -->
 
 ## Design decisions
@@ -316,7 +321,7 @@ Not part of this repository: a production service, a judge model for contracts, 
 - A window question is asked without the rest of the contract, and the 8 of 13,823 marked passages that fit whole into no window count as missed.
 - Clause types with fewer than 20 present cases are pooled, and the test set has no case of one type ("Price Restrictions").
 - The 82 validation contracts are too few to prove small changes. The release gate finds the collapse of a clause type, not a moderate drop. It still blocks some candidates that are equal to the released version and passes some that are 1 or 2 points worse (D-033).
-- The clause finder runs a model with 4-bit weights, which scores lower than the full one. Its scores cover whole contracts, and the page stops after six windows.
+- The clause finder runs a model with 4-bit weights, which scores lower than the full one. Its scores cover whole contracts, and the page reads only what its host manages in five minutes, at most six windows.
 - The hand-off is evaluated on saved answers; no service here calls the large model. Its answers come from requests about whole contracts, and the price of a request about one window is derived from them. The output tokens of a request with few questions are partly assumed (`configs/contracts/release.yaml`).
 - The load test keeps a fixed number of contracts in flight, so it does not show queueing under irregular arrivals. It counts the answers that would go to the large model and does not call it.
 - Costs cover GPU time and API requests at the list prices named in the results files, and nothing else.

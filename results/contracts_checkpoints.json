@@ -3,7 +3,7 @@
   "config_sha256": "d20fff8b29178586f378c2f24a2df17dc201685e9b07c2c1597fb7b1cd35c6da",
   "environment": {
     "hardware": {
-      "cpu": "x86_64 x86_64",
+      "cpu": "arm64 Apple M4",
       "cuda": null,
       "driver": null,
       "gpu_count": 0,
@@ -12,15 +12,19 @@
       "gpu_model": "none",
       "price_date": null,
       "price_source": null,
-      "provider_label": "slurm cluster"
+      "provider_label": "unspecified"
     },
     "packages": {
-      "numpy": "2.4.6"
+      "numpy": "2.4.6",
+      "peft": "0.21.2",
+      "torch": "2.15.0",
+      "transformers": "5.22.1",
+      "trl": "1.17.1"
     },
-    "python": "3.11.18",
+    "python": "3.11.17",
     "runtime": null
   },
-  "git_sha": "717b496",
+  "git_sha": "791b9f5",
   "metrics": {
     "reference_epochs": 1.0,
     "reference_run": "contracts_sft",
@@ -597,8 +601,8 @@
     "target_f1": 0.5160701241782323
   },
   "notes": "copied from the results file of each run or system",
-  "run_id": "2026-12-27T05-34-16Z_contracts_checkpoints",
+  "run_id": "2026-12-28T18-30-40Z_contracts_checkpoints",
   "schema_version": 1,
   "sync_sha": null,
-  "timestamp_utc": "2026-12-27T05:34:16Z"
+  "timestamp_utc": "2026-12-28T18:30:40Z"
 }

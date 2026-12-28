@@ -3,7 +3,7 @@
   "config_sha256": "0d4d6dc8eb2fb5aeee7e6f842b71ca2b59e97a10a8070b9290ea0fbd2ee84540",
   "environment": {
     "hardware": {
-      "cpu": "x86_64 x86_64",
+      "cpu": "x86_64 Intel(R) Xeon(R) Platinum 8276 CPU @ 2.20GHz",
       "cuda": null,
       "driver": null,
       "gpu_count": 0,
@@ -23,7 +23,7 @@
     "python": "3.11.18",
     "runtime": "venv"
   },
-  "git_sha": "30aa3bf",
+  "git_sha": "791b9f5",
   "metrics": {
     "answers": {
       "answers": 25666,
@@ -1139,15 +1139,15 @@
       },
       "questions": 3362
     },
-    "predictions_sha256": "f71326a2a7cc01bb230d4bc074039e3703f902fc570999878abb0236725c2e4b",
+    "predictions_sha256": "0bcba3b1d5ec503d2945969b00b0005a8527480e6d4747b289a6c458a7a921cc",
     "release": null,
     "split": "validation",
     "split_sha256": "a86e46a89e6abfd9768b9bfe2b905b639cb8383ba6b613efdd4e3eebd45f1c58",
     "system": "contracts_sft_q4_k_m"
   },
   "notes": "every clause question of every contract in the split, at the natural absent rate",
-  "run_id": "2026-12-28T04-39-03Z_contracts_validation_contracts_sft_q4_k_m",
+  "run_id": "2026-12-28T17-43-34Z_contracts_validation_contracts_sft_q4_k_m",
   "schema_version": 1,
   "sync_sha": null,
-  "timestamp_utc": "2026-12-28T04:39:03Z"
+  "timestamp_utc": "2026-12-28T17:43:34Z"
 }

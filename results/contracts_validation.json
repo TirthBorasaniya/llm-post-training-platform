@@ -24,7 +24,7 @@
     "python": "3.11.17",
     "runtime": null
   },
-  "git_sha": "61a4e34",
+  "git_sha": "791b9f5",
   "metrics": {
     "split": "validation",
     "split_sha256": "a86e46a89e6abfd9768b9bfe2b905b639cb8383ba6b613efdd4e3eebd45f1c58",
@@ -183,7 +183,7 @@
       },
       "contracts_sft_q4_k_m": {
         "contracts": 82,
-        "git_sha": "30aa3bf",
+        "git_sha": "791b9f5",
         "overall": {
           "absent": 2158,
           "absent_accuracy": {
@@ -216,7 +216,7 @@
           },
           "questions": 3362
         },
-        "run_id": "2026-12-28T04-39-03Z_contracts_validation_contracts_sft_q4_k_m",
+        "run_id": "2026-12-28T17-43-34Z_contracts_validation_contracts_sft_q4_k_m",
         "split_sha256": "a86e46a89e6abfd9768b9bfe2b905b639cb8383ba6b613efdd4e3eebd45f1c58"
       },
       "contracts_sft_s43": {
@@ -412,8 +412,8 @@
     }
   },
   "notes": "scores are copied from the results file of each system",
-  "run_id": "2026-12-28T05-29-37Z_contracts_validation",
+  "run_id": "2026-12-28T18-30-39Z_contracts_validation",
   "schema_version": 1,
   "sync_sha": null,
-  "timestamp_utc": "2026-12-28T05:29:37Z"
+  "timestamp_utc": "2026-12-28T18:30:39Z"
 }

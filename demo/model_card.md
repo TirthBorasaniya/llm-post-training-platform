@@ -31,13 +31,13 @@ An answer says nothing about how sure the model is. With `abstain`, the page tur
 
 <!-- results:contracts_demo_quality:start -->
 
-Validation scores, not test scores. Intervals are 95% and resample companies.
+Validation scores, not test scores. Each model has a threshold of its own, and the threshold for a company comes from the contracts of other companies. Intervals are 95% and resample companies.
 
-| Model | Bits per weight | GiB of weights | F1 | Recall, clause present | Accuracy, clause absent |
-|---|---|---|---|---|---|
-| contracts_sft | 16 | 2.9 | 0.550 | 0.623 | 0.808 |
-| contracts_sft_q4_k_m | 4 | 0.9 | 0.524 | 0.637 | 0.772 |
-| difference |  |  | -0.026 (-0.042 to -0.005) | 0.015 (-0.004 to 0.036) | -0.037 (-0.047 to -0.027) |
+| Model | Bits per weight | GiB of weights | F1 | with threshold | Recall, clause present | with threshold | Accuracy, clause absent | with threshold |
+|---|---|---|---|---|---|---|---|---|
+| contracts_sft | 16 | 2.9 | 0.550 | 0.579 | 0.623 | 0.533 | 0.808 | 0.899 |
+| contracts_sft_q4_k_m | 4 | 0.9 | 0.524 | 0.553 | 0.637 | 0.524 | 0.772 | 0.889 |
+| difference |  |  | -0.026 (-0.042 to -0.005) | -0.026 (-0.041 to -0.012) | 0.015 (-0.004 to 0.036) | -0.009 (-0.029 to 0.010) | -0.037 (-0.047 to -0.027) | -0.010 (-0.020 to 0.000) |
 
 <!-- results:contracts_demo_quality:end -->
 
