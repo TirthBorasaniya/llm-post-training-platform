@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
+from llmplatform.common import hardware
 from llmplatform.common.checkpoints import is_complete, latest_checkpoint, mark_complete
 from llmplatform.common.config import ConfigModel, config_ref, load_config
 from llmplatform.common.hardware import (
@@ -83,6 +84,20 @@ def test_parse_nvidia_smi_csv() -> None:
     assert len(gpu_list) == 2
     assert gpu_list[0]["name"] == "NVIDIA A100-SXM4-80GB"
     assert parse_nvidia_smi_csv("") == []
+
+
+def test_the_processor_is_named_from_what_the_system_tells(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    file = tmp_path / "cpuinfo"
+    file.write_text(
+        "processor\t: 0\nmodel name\t: AMD EPYC 7763 64-Core Processor\nflags\t: avx2\n"
+    )
+    monkeypatch.setattr(hardware, "CPU_INFO", file)
+    assert hardware.host_cpu_description().endswith(" AMD EPYC 7763 64-Core Processor")
+    # processors that are not x86 have no such line
+    file.write_text("processor\t: 0\nCPU part\t: 0xd0c\n")
+    assert hardware.cpu_name() is None and hardware.host_cpu_description()
 
 
 def test_build_hardware_record_applies_overrides() -> None:

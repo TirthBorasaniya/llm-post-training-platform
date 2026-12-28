@@ -1,10 +1,12 @@
 """Hardware detection for results files: GPU model and count, driver, CUDA, and host CPU."""
 
 import platform
+import re
 import shutil
 import subprocess
 import time
 from importlib import metadata
+from pathlib import Path
 
 from pydantic import BaseModel
 
@@ -14,6 +16,8 @@ NVIDIA_SMI_QUERY = ["--query-gpu=name,driver_version,memory.total", "--format=cs
 NO_GPU_LABEL = "none"
 BYTES_PER_GIB = 1 << 30
 SMI_TIMEOUT_SECONDS = 20
+CPU_INFO = Path("/proc/cpuinfo")
+MACOS_CPU_COMMAND = ["sysctl", "-n", "machdep.cpu.brand_string"]
 
 
 # ============= Models =============
@@ -99,9 +103,24 @@ def detect_cuda_version() -> str | None:
     return getattr(torch.version, "cuda", None)
 
 
+def cpu_name() -> str | None:
+    """Return the name of the processor, or ``None`` where the system does not tell."""
+    if CPU_INFO.is_file():
+        match = re.search(r"^model name\s*:\s*(.+)$", CPU_INFO.read_text(), re.MULTILINE)
+        return match.group(1).strip() if match else None
+    if platform.system() != "Darwin":
+        return None
+    try:
+        done = subprocess.run(MACOS_CPU_COMMAND, capture_output=True, text=True, check=True)
+    except (subprocess.SubprocessError, OSError):
+        return None
+    return done.stdout.strip() or None
+
+
 def host_cpu_description() -> str:
-    """Return a short CPU description for the host."""
-    return f"{platform.machine()} {platform.processor() or platform.system()}".strip()
+    """Return the architecture and the processor of the host."""
+    name = cpu_name() or platform.processor() or platform.system()
+    return f"{platform.machine()} {name}".strip()
 
 
 def package_versions(name_list: list[str]) -> dict[str, str]:
