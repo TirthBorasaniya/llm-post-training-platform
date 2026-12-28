@@ -22,7 +22,7 @@ All heavy stages run through `scripts/run_job.sh JOB [--gpus N] [--chain K] [--t
 | `slurm.max_chain` | Longest `--chain` accepted |
 | `local.max_gpus`, `time_limit_hours`, `max_restarts` | Single-machine limits and restart policy |
 | `local.use_docker`, `docker_image`, `docker_extra_args` | Run job bodies inside the container |
-| `jobs.<name>.gpus`, `short` | Default GPU count of each job body, and whether it fits the short partition |
+| `jobs.<name>.gpus`, `cpus`, `mem_gb`, `short` | Default GPU count of each job body, its CPU cores and memory where those per GPU do not fit, and whether it fits the short partition |
 
 A job that asks for more GPUs than the backend allows fails before submission with a message naming the limit. Multi-GPU jobs need a partition or machine that provides them; the scaling experiment skips GPU counts above `max_gpus_per_job`.
 
