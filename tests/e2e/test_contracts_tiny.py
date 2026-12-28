@@ -5,13 +5,16 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
+from transformers import AutoTokenizer
 
-from llmplatform.common.io import read_jsonl
+from llmplatform.common.io import read_jsonl, write_jsonl
 from llmplatform.common.paths import repo_root
 from llmplatform.contracts.baselines import always_none
 from llmplatform.contracts.guard import PROBE_FILENAME, drawback, read_history
+from llmplatform.contracts.predict import chat_texts
 from llmplatform.smoke.contracts import (
     GRPO_OVERRIDES,
     GRPO_STEPS,
@@ -23,7 +26,13 @@ from llmplatform.smoke.contracts import (
     score_small,
     train_stage,
 )
-from llmplatform.train.config import load_train_config
+from llmplatform.train.config import LengthSection, load_train_config
+from llmplatform.train.stages import (
+    build_stage_args,
+    load_stage_dataset,
+    require_whole_answers,
+    trainer_classes,
+)
 from llmplatform.train.step_profile import PROFILE_FILENAME
 from tests.e2e import engine_stub
 
@@ -67,6 +76,51 @@ def test_shared_window_format_trains(data: SmallData) -> None:
         "shared",
     )
     assert (merged / "model.safetensors").is_file()
+
+
+def test_a_model_that_can_think_is_trained_on_what_the_server_sends(
+    data: SmallData, tmp_path: Path
+) -> None:
+    """
+    The prompt of an example and of a request have to be the same tokens, and the list comes next.
+
+    By default this template puts an empty block of thoughts into the answer of an example.
+    """
+    import trl
+    from transformers import AutoModelForCausalLM
+
+    tokenizer = AutoTokenizer.from_pretrained(data.base)
+    template = Path(trl.__file__).parent / "chat_templates/qwen3.jinja"
+    tokenizer.chat_template = template.read_text(encoding="utf-8")
+    config = load_train_config(repo_root() / "configs/train/contracts_sft.yaml", SFT_OVERRIDES)
+    rows = read_jsonl(data.root / config.data.file)[:20]
+    write_jsonl(tmp_path / "rows.jsonl", rows)
+    args_class, trainer_class = trainer_classes("sft")
+
+    def prepared(max_length: int) -> Any:
+        settings = config.model_copy(update={"lengths": LengthSection(max_length=max_length)})
+        trainer = trainer_class(
+            model=AutoModelForCausalLM.from_pretrained(data.base),
+            args=args_class(**build_stage_args(settings, tmp_path / "out", o_cpu=True)),
+            train_dataset=load_stage_dataset(settings, tmp_path / "rows.jsonl"),
+            processing_class=tokenizer,
+        )
+        return trainer.train_dataset
+
+    examples = prepared(config.lengths.max_length)
+    requests = chat_texts(tokenizer, [row["prompt"][0]["content"] for row in rows])
+    for example, request, row in zip(examples, requests, rows, strict=True):
+        tokens, labels = example["input_ids"], example["labels"]
+        start = next(i for i, label in enumerate(labels) if label >= 0)
+        assert labels[start:] == tokens[start:]
+        assert tokenizer.decode(tokens[:start]) == request
+        assert tokenizer.decode(tokens[start:]) == row["completion"][0]["content"] + "<|im_end|>\n"
+    lengths = sorted(map(len, examples["input_ids"]))
+    require_whole_answers(prepared(lengths[-1] + 1), len(rows), lengths[-1] + 1)
+    # the trainer cuts the long examples and drops those that lose their whole answer
+    for limit in (lengths[-1] - 1, lengths[0] - 10):
+        with pytest.raises(ValueError, match="answers would be cut"):
+            require_whole_answers(prepared(limit), len(rows), limit)
 
 
 @pytest.fixture(scope="module")

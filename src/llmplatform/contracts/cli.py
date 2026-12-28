@@ -523,7 +523,7 @@ def main(argv: list[str] | None = None) -> int:
     summary = sub.add_parser("summary", help="combine the results of a split")
     summary.set_defaults(func=cmd_summary)
     for command in (data, predict, large):
-        command.add_argument("--tokenizer", default=None, help="tokenizer path, else the Hub")
+        command.add_argument("--tokenizer", default=None, help="tokenizer that cuts the windows")
     for command in (predict, large, scored, baselines, summary):
         command.add_argument("--split", choices=EVALUATED_SPLITS, default="validation")
     for command in (predict, large, scored, baselines):

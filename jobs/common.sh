@@ -63,6 +63,12 @@ run_in_env() {
   fi
 }
 
+# print the folder of the tokenizer that cuts the contracts into windows, for an environment. It is
+# that of the small base model for every model, so that all of them answer the same questions
+windows_tokenizer() {
+  run_in_env "$1" python -m llmplatform.common.models fetch student_base
+}
+
 # print the first environment name that exists, for jobs with an optional faster environment
 pick_env() {
   local candidate

@@ -29,8 +29,9 @@ optim:
   max_grad_norm: 1.0
   gradient_checkpointing: true
 lengths:
-  # the longest example the data job writes, so no answer is cut off
-  max_length: 3072
+  # the data job writes examples of up to 3,072 tokens, counted with the tokenizer of the 1.5B
+  # model. Other tokenizers need up to 3,086 for the same text; the run refuses to cut an answer
+  max_length: 3200
 objective:
   beta: 0.0
   simpo_gamma: 0.0

@@ -9,6 +9,7 @@ import yaml
 
 from llmplatform.common.config import apply_overrides
 from llmplatform.common.models import fetch_model, load_models
+from llmplatform.contracts.config import load_contracts_config
 from llmplatform.train.config import (
     STAGES,
     StagePaths,
@@ -91,7 +92,8 @@ def test_contract_sft_trains_on_answers_only(root: Path) -> None:
     single = build_stage_args(load_train_config(path), Path("/o"))
     shared = build_stage_args(load_train_config(path, ["data.format=answers"]), Path("/o"))
     assert single["assistant_only_loss"] is False and shared["assistant_only_loss"] is True
-    assert single["max_length"] == 3072
+    # room for tokenizers that need more tokens for an example than the one it was measured with
+    assert single["max_length"] > load_contracts_config().training.max_example_tokens.single
 
 
 def test_unknown_key_rejected(root: Path, tmp_path: Path) -> None:

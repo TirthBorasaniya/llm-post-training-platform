@@ -57,10 +57,11 @@ claim answers serve-vllm -- "${RUNS[0]}" "${SERVER[@]}" "$CONTRACTS"
 ANSWERS="check-$(basename "$RUN")"
 if [ "$STATE" = open ]; then
   MODEL="$CKPT_ROOT/${RUNS[0]}/merged"
+  WINDOWS="$(windows_tokenizer serve-vllm)"
   run_in_env serve-vllm python -m llmplatform.serve.launch --engine vllm --model "$MODEL" \
     --served-model-name "$ANSWERS" "${SERVER[@]}" --log logs/contracts_check.log \
     -- python scripts/contracts.py predict --name "$ANSWERS" --base-url '{openai_url}' \
-    --tokenizer "$MODEL" --limit "$CONTRACTS"
+    --tokenizer "$WINDOWS" --limit "$CONTRACTS"
   run_in_env core python scripts/contracts.py check-part --finish "$RUN"
 fi
 run_in_env core python scripts/contracts.py speed --runs "${RUNS[@]}" --answers "$ANSWERS"

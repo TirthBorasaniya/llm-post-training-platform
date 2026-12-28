@@ -14,6 +14,9 @@ INSTRUCTION = (
     "no matching passage."
 )
 NO_CLAUSE = "[]"
+# options of the chat template, the same in training and in every request. A model that can think
+# would put a block in front of the list; templates of other models ignore the option
+CHAT_OPTIONS = {"enable_thinking": False}
 
 
 # ============= Prompt =============

@@ -168,8 +168,28 @@ def test_one_server_offers_every_checkpoint_of_a_run(job_runs: dict[str, JobRun]
     (client,) = (argv for argv in run.commands("python") if argv[1:2] == ["checkpoints"])
     assert client[client.index("--run") + 1] == "contracts_sft"
     assert client[client.index("--base-url") + 1] == "http://127.0.0.1:8000/v1"
-    # the windows are cut with the tokenizer of the served model
-    assert client[client.index("--tokenizer") + 1] == server[2]
+    assert "--tokenizer" in client
+
+
+def test_every_model_answers_the_windows_of_the_small_model(job_runs: dict[str, JobRun]) -> None:
+    """Another tokenizer would cut other windows, and the scores could not be compared."""
+    seen = {}
+    for name, command in (
+        ("contracts-predict", "predict"),
+        ("contracts-predict-test", "predict"),
+        ("contracts-check", "predict"),
+        ("contracts-checkpoints", "checkpoints"),
+        ("contracts-load", "load-test"),
+        ("contracts-test", "test-answers"),
+    ):
+        run = job_runs[name]
+        asked = [argv for argv in run.commands("python") if argv[-2:] == ["fetch", "student_base"]]
+        assert asked, name
+        (client,) = (argv for argv in run.commands("python") if argv[1:2] == [command])
+        seen[name] = client[client.index("--tokenizer") + 1]
+    assert len({Path(path).name for path in seen.values()}) == 1, seen
+    (server,) = job_runs["contracts-predict"].commands("server")
+    assert not seen["contracts-predict"].startswith(server[2])
 
 
 def test_load_test_serves_both_releases_with_adapters_loaded_at_run_time(

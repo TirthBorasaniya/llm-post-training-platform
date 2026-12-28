@@ -106,7 +106,10 @@ class TinyServer:
             return httpx.Response(NOT_FOUND, json={"error": {"message": f"no model {name}"}})
         self.requests += 1
         text = self._tokenizer.apply_chat_template(
-            body["messages"], add_generation_prompt=True, tokenize=False
+            body["messages"],
+            add_generation_prompt=True,
+            tokenize=False,
+            **body.get("chat_template_kwargs", {}),
         )
         inputs = self._tokenizer(text, return_tensors="pt", add_special_tokens=False)
         model, bare = self._model or self._base, nullcontext()

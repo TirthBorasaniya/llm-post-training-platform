@@ -11,6 +11,7 @@ from llmplatform.common.checkpoints import is_complete, latest_checkpoint, mark_
 from llmplatform.common.hardware import detect_cuda_version, query_nvidia_smi
 from llmplatform.common.io import read_jsonl
 from llmplatform.common.tracking import start_tracking
+from llmplatform.contracts.answers import CHAT_OPTIONS
 from llmplatform.contracts.probe import ProbeCallback
 from llmplatform.contracts.reward import make_reward
 from llmplatform.distill.accounting import LEDGER_FILENAME, GpuLedger, LedgerCallback
@@ -35,6 +36,8 @@ COLUMNS_BY_FORMAT = {
     "answers": ["messages"],
     "completion": ["prompt", "completion"],
 }
+# SFT formats of the contract stages, which end in an answer that code has to read
+ANSWER_FORMATS = ("answers", "completion")
 COLUMNS_BY_STAGE = {
     "dpo": ["prompt", "chosen", "rejected"],
     "orpo": ["prompt", "chosen", "rejected"],
@@ -136,6 +139,7 @@ def grpo_args(section: GrpoSection, o_cpu: bool = False) -> dict[str, Any]:
         "temperature": section.temperature,
         "repetition_penalty": 1.0,
         "scale_rewards": "none",
+        "chat_template_kwargs": CHAT_OPTIONS,
         "use_vllm": use_vllm,
     }
     if use_vllm:
@@ -160,6 +164,11 @@ def tracking_tags(stage: str) -> dict[str, str]:
 # ============= Data =============
 
 
+def trains_answers(config: TrainConfig) -> bool:
+    """Return whether a stage is an SFT on the answers about contracts."""
+    return config.stage == "sft" and config.data.format in ANSWER_FORMATS
+
+
 def load_stage_dataset(config: TrainConfig, data_path: Path) -> Any:
     """Load the prepared JSON Lines file as a ``datasets.Dataset`` with the stage columns only."""
     from datasets import Dataset
@@ -171,7 +180,33 @@ def load_stage_dataset(config: TrainConfig, data_path: Path) -> Any:
         columns = COLUMNS_BY_FORMAT[config.data.format]
     else:
         columns = COLUMNS_BY_STAGE[config.stage]
-    return Dataset.from_list([{name: row[name] for name in columns} for row in rows])
+    options = {"chat_template_kwargs": CHAT_OPTIONS} if trains_answers(config) else {}
+    return Dataset.from_list([{name: row[name] for name in columns} | options for row in rows])
+
+
+def require_whole_answers(prepared: Any, rows: int, max_length: int) -> None:
+    """
+    Raise ``ValueError`` when the trainer cut an example, which would take the end of its answer.
+
+    The data job limits examples with the tokenizer of the small model, and another tokenizer can
+    need more tokens for the same text. The trainer drops an example whose answer is cut off whole.
+
+    Parameters
+    ----------
+    prepared : datasets.Dataset
+        The examples as the trainer has tokenized them.
+    rows : int
+        How many examples it was given.
+    max_length : int
+        Tokens to which it cuts an example.
+    """
+    cut = rows - len(prepared)
+    cut += sum(len(tokens) >= max_length for tokens in prepared["input_ids"])
+    if cut:
+        raise ValueError(
+            f"{cut} examples have {max_length} tokens or more with the tokenizer of this model, "
+            "so their answers would be cut; raise lengths.max_length"
+        )
 
 
 # ============= Run =============
@@ -275,6 +310,8 @@ def run_stage(
         callbacks=callbacks,
         **extra,
     )
+    if trains_answers(config):
+        require_whole_answers(trainer.train_dataset, len(dataset), config.lengths.max_length)
     if probe is not None and profile is not None:
         if args.use_vllm:
             probe.use_engine(trainer)

@@ -11,7 +11,7 @@ from typing import Any
 
 from llmplatform.common.io import read_appended
 from llmplatform.common.server_client import Poster, RetryingClient
-from llmplatform.contracts.answers import locate, parse_answer, window_prompt
+from llmplatform.contracts.answers import CHAT_OPTIONS, locate, parse_answer, window_prompt
 from llmplatform.contracts.finder import ClauseModel
 from llmplatform.contracts.source import Contract, Span
 from llmplatform.contracts.windows import Window, merge_spans
@@ -52,7 +52,10 @@ def chat_texts(tokenizer: Any, prompts: Sequence[str]) -> list[str]:
     return [
         str(
             tokenizer.apply_chat_template(
-                [{"role": "user", "content": prompt}], add_generation_prompt=True, tokenize=False
+                [{"role": "user", "content": prompt}],
+                add_generation_prompt=True,
+                tokenize=False,
+                **CHAT_OPTIONS,
             )
         )
         for prompt in prompts
@@ -131,6 +134,7 @@ def server_answerer(
         body = {
             "model": model_name,
             "messages": [{"role": "user", "content": prompt}],
+            "chat_template_kwargs": CHAT_OPTIONS,
             "temperature": 0.0,
             "repetition_penalty": 1.0,
             "max_tokens": max_new_tokens,

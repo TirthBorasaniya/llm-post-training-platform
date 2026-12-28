@@ -13,6 +13,7 @@ RELEASE="$2"
 log_hardware
 require_price
 # assigned first, so that an error stops the job
+WINDOWS="$(windows_tokenizer serve-vllm)"
 LINES_OUT="$(run_in_env serve-vllm python scripts/contracts_release.py release-args \
   --release "$RELEASE")"
 SERVER=()
@@ -22,4 +23,4 @@ done <<< "$LINES_OUT"
 run_in_env serve-vllm python -m llmplatform.serve.launch --engine vllm "${SERVER[@]}" \
   --max-model-len 4096 --mem-fraction 0.85 --log "logs/contracts_test_$RELEASE.log" -- \
   python scripts/contracts_release.py test-answers --release "$RELEASE" \
-  --base-url '{openai_url}' --tokenizer "${SERVER[1]}"
+  --base-url '{openai_url}' --tokenizer "$WINDOWS"

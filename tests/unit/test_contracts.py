@@ -589,6 +589,8 @@ def test_server_answers_keep_token_statistics() -> None:
     assert answer["answer"] == "[]" and answer["first"] == {"[]": -0.1, '["': -2.4}
     assert answer["mean_logprob"] == pytest.approx(-0.2) and answer["min_logprob"] == -0.3
     assert bodies[0]["temperature"] == 0.0 and bodies[0]["repetition_penalty"] == 1.0
+    # a model that can think answers at once, as in its training examples
+    assert bodies[0]["chat_template_kwargs"] == {"enable_thinking": False}
 
 
 # ============= Results =============

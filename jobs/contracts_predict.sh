@@ -27,10 +27,12 @@ fi
 
 log_hardware
 require_price
+# assigned first, so that an error stops the job
+WINDOWS="$(windows_tokenizer serve-vllm)"
 run_in_env serve-vllm python -m llmplatform.serve.launch --engine vllm --model "$MODEL" \
   --served-model-name "$RUN" --max-model-len 4096 --mem-fraction 0.85 \
   --log "logs/contracts_${RUN}_${SPLIT}.log" -- \
   python scripts/contracts.py predict --name "$RUN" --base-url '{openai_url}' \
-  --tokenizer "$MODEL" --split "$SPLIT" ${RELEASE[@]+"${RELEASE[@]}"}
+  --tokenizer "$WINDOWS" --split "$SPLIT" ${RELEASE[@]+"${RELEASE[@]}"}
 run_in_env core python scripts/contracts.py score --name "$RUN" --split "$SPLIT" \
   ${RELEASE[@]+"${RELEASE[@]}"}
