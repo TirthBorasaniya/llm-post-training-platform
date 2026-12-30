@@ -148,7 +148,7 @@ NUMBER = """
 import json, os, sys
 with open(os.environ["SHIM_LOG"], "a+") as log:
     log.seek(0)
-    before = len(log.readlines())
+    before = sum(json.loads(line)["kind"] == "sbatch" for line in log)
     if before >= int(os.environ.get("MOST_JOBS", 99)):
         sys.exit("sbatch: error: Job violates accounting/QOS policy (job submit limit)")
     log.write(json.dumps({"kind": "sbatch", "argv": sys.argv[1:]}) + "\\n")
@@ -251,3 +251,56 @@ def test_nothing_is_submitted_next_to_jobs_that_still_run(queue: Cluster) -> Non
     output = queue.run([SUBMIT], status=1, QUEUED="7\n8\n")
     assert "wait for these jobs" in output and output.strip().endswith("scancel: 7 8")
     assert not queue.submissions()
+
+
+# ============= Comparison of rewards =============
+
+SUBMIT_REWARDS = "scripts/submit_rewards.sh"
+FIRST_RUNS = [f"contracts_grpo_{name}" for name in ("original", "honest", "leaky")]
+SEEDS = [f"contracts_grpo_{name}_s43" for name in ("honest", "leaky")]
+PROMPTS = ("contracts_grpo.jsonl", "contracts_grpo_real.jsonl", "contracts_probe_real.jsonl")
+
+
+def test_the_runs_of_the_rewards_wait_for_their_prompts_and_seeds_come_last(
+    queue: Cluster,
+) -> None:
+    folder = queue.work / "data/contracts"
+    output = queue.run([SUBMIT_REWARDS])
+    jobs = queue.submissions()
+    assert [summary(item) for item in jobs] == [
+        ("contracts_data", "", ""),
+        *(("contracts_reward", f"--run {run}", "afterok:101") for run in FIRST_RUNS),
+        *(("contracts_reward", f"--run {run}", "afterok:102:103:104") for run in SEEDS),
+    ]
+    assert "6 jobs are submitted" in output
+    on_gpu = [item for item in jobs if summary(item)[0] == "contracts_reward"]
+    # some schedulers let a user have no more than eight jobs in the partition for long ones
+    assert len(on_gpu) == 5
+    for item in on_gpu:
+        assert {"--gres=gpu:h200:1", "--partition=long-p", "--mem=96G"} <= set(item)
+    try:
+        for name in PROMPTS:
+            (folder / name).write_text("{}\n")
+        queue.run([SUBMIT_REWARDS, "a100"])
+        jobs = queue.submissions()
+        assert summary(jobs[0]) == ("contracts_reward", f"--run {FIRST_RUNS[0]}", "")
+        assert summary(jobs[-1])[2] == "afterok:101:102:103" and len(jobs) == 5
+        assert all("--gres=gpu:a100:1" in item for item in jobs)
+        # a failed run and a seed that was canceled with it
+        write_results(queue, *(f"rewards/{run}" for run in (*FIRST_RUNS[:2], SEEDS[0])))
+        queue.run([SUBMIT_REWARDS])
+        assert [summary(item) for item in queue.submissions()] == [
+            ("contracts_reward", f"--run {FIRST_RUNS[2]}", ""),
+            ("contracts_reward", f"--run {SEEDS[1]}", "afterok:101"),
+        ]
+        write_results(queue, *(f"rewards/{run}" for run in (*FIRST_RUNS, *SEEDS)))
+        assert "every run has a report" in queue.run([SUBMIT_REWARDS])
+        assert not queue.submissions()
+    finally:
+        for name in PROMPTS:
+            (folder / name).unlink(missing_ok=True)
+
+
+def test_runs_of_the_rewards_are_not_submitted_twice(queue: Cluster) -> None:
+    output = queue.run([SUBMIT_REWARDS], status=1, QUEUED="7\n")
+    assert "wait for these jobs" in output and not queue.submissions()

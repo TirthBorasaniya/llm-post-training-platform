@@ -17,7 +17,7 @@ from llmplatform.common.hashing import sha256_file, sha256_text
 from llmplatform.common.io import read_json, read_jsonl, write_json, write_jsonl
 from llmplatform.common.render import render_block
 from llmplatform.contracts import cli as contracts_cli
-from llmplatform.contracts import predict, release_cli
+from llmplatform.contracts import predict, release_cli, rewards_cli
 from llmplatform.contracts.adapters import lineage, root_model, served_adapter
 from llmplatform.contracts.answers import format_answer, parse_answer
 from llmplatform.contracts.checkpoints import (
@@ -38,6 +38,7 @@ from llmplatform.contracts.predict import (
 )
 from llmplatform.contracts.release_config import load_release_config
 from llmplatform.contracts.releases import Evidence, ReleaseStore, build_release
+from llmplatform.contracts.rewards import load_rewards_config
 from llmplatform.contracts.sealed_test import release_predictions
 from llmplatform.contracts.source import Corpus
 from llmplatform.contracts.split import Split, SplitRow
@@ -275,6 +276,67 @@ def test_commands_write_the_curve_and_the_comparison(
     path.write_text(path.read_text().replace(result["metrics"]["split_sha256"], "0" * 64))
     with pytest.raises(SystemExit, match="another split"):
         release_cli.main(["summary"])
+
+
+def test_a_run_of_the_rewards_leaves_all_that_its_report_needs(
+    root: Path,
+    commands: Path,
+    data: SmallData,
+    sft: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Train on the flawed reward from a copy of the start that goes with the job, then report."""
+    name = "contracts_grpo_leaky"
+    run, copy = data.root / "checkpoints" / name, tmp_path / "node/merged"
+    shutil.copytree(sft / "merged", copy)
+    command = ["fit", "--config", str(root / f"configs/train/{name}.yaml"), "--cpu"]
+    command += ["--output-dir", str(run), "--model-copy", str(copy)]
+    for item in (
+        *GRPO_OVERRIDES,
+        f"model.init=run:{sft.name}",
+        "checkpointing.save_total_limit=20",
+    ):
+        command += ["--set", item]
+    with monkeypatch.context() as training:
+        training.setenv("DATA_ROOT", str(data.root))
+        assert train_cli.main(command) == 0
+    shutil.rmtree(copy)
+    # the adapters name the lasting model, so each is stacked on the adapter that it was made from
+    checkpoints = checkpoint_paths(run)
+    assert [lineage(path) for path in checkpoints] == [
+        [sft / "adapter", path] for path in checkpoints
+    ]
+
+    adapters = {path.name: served_adapter(path, run / "stacked") for path in checkpoints}
+    start = {"start": sft / "checkpoint-150"}
+    server = TinyServer(data.base, ANSWER_TOKENS, {**adapters, **start})
+    serve_locally(monkeypatch, server)
+    answer = ["checkpoints", "--run", name, "--base-url", URL, "--answers-only"]
+    assert release_cli.main(answer) == 0
+    # the study has a report of its own, and the table on training cost does not list its runs
+    assert not (commands / f"contracts/checkpoints/{name}.json").exists()
+    system = load_rewards_config().start.system
+    predict.run_predictions(
+        data.validation,
+        data.windows,
+        QUESTIONS,
+        server_answerer(URL, "start", ANSWER_TOKENS, 2, server.client()),
+        predictions_path(commands.parent / "data", system, "validation"),
+        32,
+    )
+    monkeypatch.setattr(rewards_cli, "_validation", lambda: evaluation_set(data))
+    capsys.readouterr()
+    assert rewards_cli.main(["report", "--run", name]) == 0
+    assert capsys.readouterr().out.startswith(f"{name} is built on purpose to test monitors")
+    metrics = read_json(commands / f"contracts/rewards/{name}.json")["metrics"]
+    steps = [item.step for item in checkpoints_of(run)]
+    assert [point["step"] for point in metrics["points"]] == steps
+    assert [row["step"] for row in metrics["guard"]["checks"]] == [0, *steps]
+    # what the rule needs is there, whatever this tiny model learned
+    assert metrics["training"]["logged_values"] >= 3
+    assert metrics["verdict"]["reward_rises"] in (True, False)
 
 
 def test_gate_command_compares_saved_answers(

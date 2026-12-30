@@ -4,11 +4,12 @@ Usage: job_shim.py TOOL ENVIRONMENT ARGUMENTS...
 
 Every call is appended to ``$SHIM_LOG``. Commands that need no model run for real, so the job
 scripts receive real launch arguments. Servers, training, and model loading are recorded only. A
-merge leaves the folder that later steps look for.
+merge leaves the folder that later steps look for, and so does a run of the comparison of rewards.
 """
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -27,6 +28,9 @@ REAL_COMMANDS = {
     ("scripts/contracts_release.py", "server-args"),
     ("scripts/contracts_release.py", "release-args"),
     ("scripts/contracts_release.py", "sizes-run"),
+    ("scripts/contracts_rewards.py", "open"),
+    ("scripts/contracts_rewards.py", "run-args"),
+    ("scripts/contracts_rewards.py", "inputs"),
     ("scripts/bench.py", "grid"),
     ("scripts/eval.py", "benchmarks"),
     ("scripts/quantize.py", "list"),
@@ -79,6 +83,10 @@ def main() -> int:
         merged = Path(arguments[arguments.index("--merged-dir") + 1])
         merged.mkdir(parents=True, exist_ok=True)
         (merged / "tokenizer.json").touch()
+    if arguments[:2] == ["scripts/train.py", "fit"] and "--model-copy" in arguments:
+        # a checkpoint like those of the SFT run on this machine
+        run = Path(arguments[arguments.index("--output-dir") + 1])
+        shutil.copytree(run.with_name("contracts_sft") / "checkpoint-250", run / "checkpoint-50")
     if arguments[0] == "-m" and arguments[1] in HELPER_MODULES:
         os.execv(sys.executable, [sys.executable, *arguments])
     if arguments[:2] == ["-m", "llmplatform.serve.launch"]:

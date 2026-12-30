@@ -275,6 +275,84 @@ def test_one_job_trains_answers_and_times_a_candidate(
         assert set(named) == {run}
 
 
+def steps_of(run: JobRun) -> list[str]:
+    """Return the commands of the training, answering, and report scripts in order."""
+    scripts = ("scripts/train.py", "scripts/contracts_release.py", "scripts/contracts_rewards.py")
+    return [argv[1] for argv in run.commands("python") if argv[0] in scripts]
+
+
+@pytest.mark.parametrize("name", ["contracts-reward", "contracts-reward-local"])
+def test_one_job_trains_answers_and_reports_a_run_of_the_rewards(
+    root: Path, job_runs: dict[str, JobRun], name: str
+) -> None:
+    run = job_runs[name]
+    assert run.status == 0, run.output[-2000:]
+    # the weights and prompts are compared with the other runs before the training, and there is no
+    # merged model whose answers could be mixed with those of the checkpoints
+    assert steps_of(run) == [
+        *("run-args", "inputs", "micro-batch", "fit"),
+        *("server-args", "checkpoints", "report"),
+    ]
+    ((environment, arguments),) = fits(run)
+    config = config_of(root, arguments)
+    assert environment == "grpo" and config.grpo is not None
+    assert (config.grpo.reward, config.seed, config.optim.max_steps) == ("containment", 42, 496)
+    assert config.grpo.probe.enforce is False and config.checkpointing.save_total_limit == 20
+    assert outputs(run) == ["contracts_grpo_leaky"]
+    trial = next(argv for argv in run.commands("python") if argv[1:2] == ["micro-batch"])
+    assert trial[2:] == arguments[1:]
+    (client,) = (argv for argv in run.commands("python") if argv[1:2] == ["checkpoints"])
+    assert "--answers-only" in client and "contracts_grpo_leaky" in client
+    (server,) = run.commands("server")
+    modules = server[server.index("--lora-modules") + 1 :]
+    assert [item.split("=")[0] for item in modules] == ["checkpoint-50"]
+
+
+def test_a_run_of_the_rewards_reads_its_models_from_the_node(job_runs: dict[str, JobRun]) -> None:
+    run = job_runs["contracts-reward"]
+    ((_, arguments),) = fits(run)
+    copy = arguments[arguments.index("--model-copy") + 1]
+    assert copy.startswith(f"{run.node}/llmplatform-") and copy.endswith("/contracts_sft/merged")
+    # this command runs for real and reads the copy
+    (inputs,) = (argv for argv in run.commands("python") if argv[1:2] == ["inputs"])
+    assert inputs[inputs.index("--model") + 1] == copy and run.left == []
+    homes = [
+        call["hf_home"] for call in run.calls if call["argv"][-2:] == ["fetch", "student_base"]
+    ]
+    # the whole base model on the node for the server, and small files of the shared one for windows
+    assert homes[0].startswith(f"{run.node}/llmplatform-")
+    assert homes[1].endswith("/roots/contracts-reward/hf")
+    (submitted,) = run.commands("sbatch")
+    assert "--mem=96G" in submitted
+    # a single machine has no node to copy to
+    ((_, arguments),) = fits(job_runs["contracts-reward-local"])
+    copy = arguments[arguments.index("--model-copy") + 1]
+    assert copy.endswith("/roots/contracts-reward-local/checkpoints/contracts_sft/merged")
+
+
+@pytest.mark.parametrize(
+    ("name", "message", "last"),
+    [
+        ("reward-no-answers", "answer with the checkpoints of contracts_sft first", "run-args"),
+        ("reward-training-fails", "", "fit"),
+    ],
+)
+def test_a_run_of_the_rewards_that_cannot_go_on_reports_nothing(
+    job_runs: dict[str, JobRun], name: str, message: str, last: str
+) -> None:
+    run = job_runs[name]
+    assert run.status != 0 and message in run.output and run.left == []
+    assert steps_of(run)[-1] == last
+
+
+def test_the_merge_is_measured_without_a_gpu(job_runs: dict[str, JobRun]) -> None:
+    run = job_runs["contracts-rounding"]
+    asked = [argv[1:] for argv in run.commands("python") if argv[1:2] == ["rounding"]]
+    assert asked == [["rounding", "--run", name] for name in ("contracts_sft", "contracts_grpo")]
+    (submitted,) = run.commands("sbatch")
+    assert not [option for option in submitted if option.startswith("--gres")]
+
+
 def test_a_seed_that_nobody_asked_for_ends_at_once(job_runs: dict[str, JobRun]) -> None:
     run = job_runs["contracts-size-no-seed"]
     assert "asks for no run with seed 44" in run.output and not fits(run)
@@ -371,6 +449,7 @@ def test_every_model_answers_the_windows_of_the_small_model(job_runs: dict[str, 
         ("contracts-predict-test", "predict"),
         ("contracts-check", "predict"),
         ("contracts-checkpoints", "checkpoints"),
+        ("contracts-reward", "checkpoints"),
         ("contracts-load", "load-test"),
         ("contracts-test", "test-answers"),
     ):

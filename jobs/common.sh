@@ -108,6 +108,18 @@ fetch_model() {
   die "cannot download $1"
 }
 
+# copy the merged model of a run to the disk of the node, where every step of the job then reads it.
+# Without use_node_disk the model stays where it is
+copy_merged() {
+  local from="$CKPT_ROOT/$1/merged" to="$MERGED_ROOT/$1/merged"
+  if [ "$from" = "$to" ] || [ -d "$to" ]; then
+    return 0
+  fi
+  log "copying $from to $to"
+  mkdir -p "$to"
+  cp "$from"/* "$to/"
+}
+
 # print the folder of the tokenizer that cuts the contracts into windows, for an environment. It is
 # that of the small base model for every model, so that all of them answer the same questions. The
 # whole model is on the shared disk since the data job, and only its small files are read

@@ -265,8 +265,12 @@ def cmd_server_args(args: argparse.Namespace) -> int:
 
 
 def cmd_checkpoints(args: argparse.Namespace) -> int:
-    """Answer the validation questions with every checkpoint of a run and score the answers."""
-    from llmplatform.contracts.checkpoints import score_checkpoints
+    """
+    Answer the validation questions with every checkpoint of a run and score the answers.
+
+    With ``--answers-only`` another command reports them, and no result is written.
+    """
+    from llmplatform.contracts.checkpoints import answer_checkpoints, score_checkpoints
     from llmplatform.contracts.predict import Answerer, server_answerer
 
     ckpt_root, data_root = _roots()
@@ -275,13 +279,18 @@ def cmd_checkpoints(args: argparse.Namespace) -> int:
     def answerer_of(name: str) -> Answerer:
         return server_answerer(args.base_url, name, limit, args.concurrency)
 
-    points = score_checkpoints(
+    inputs = (
         ckpt_root / args.run,
         _served_adapters(ckpt_root / args.run),
         _cut(_validation(), args.tokenizer),
         predictions_path(data_root, args.run, SPLIT).with_suffix(""),
         answerer_of,
     )
+    if args.answers_only:
+        for _, output, _ in answer_checkpoints(*inputs):
+            logger.info("answered", extra={"path": str(output)})
+        return 0
+    points = score_checkpoints(*inputs)
     path = _write(
         result_path(CHECKPOINTS, args.run),
         {"run": args.run, "points": points},
@@ -820,6 +829,7 @@ def main(argv: list[str] | None = None) -> int:
     checkpoints.add_argument("--base-url", required=True, help="server of the checkpoints")
     checkpoints.add_argument("--concurrency", type=int, default=64)
     checkpoints.add_argument("--tokenizer", default=None, help="tokenizer that cuts the windows")
+    checkpoints.add_argument("--answers-only", action="store_true", help="write no scores")
     checkpoints.set_defaults(func=cmd_checkpoints)
     for command in (options, checkpoints):
         command.add_argument("--run", required=True, help="directory under the checkpoint root")

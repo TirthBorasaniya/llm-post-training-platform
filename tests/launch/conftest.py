@@ -76,6 +76,16 @@ SHARED_WINDOWS = (
     *("--set", "data.file=contracts/contracts_sft_shared.jsonl", "--set", "data.format=answers"),
     *("--set", "lengths.max_length=4096", "--set", "checkpointing.save_steps=25"),
 )
+# what the data job, the SFT run, and its scored checkpoints leave for the comparison of rewards
+REWARD_START = (
+    *(
+        f"checkpoints/contracts_sft/merged/{name}"
+        for name in ("tokenizer.json", "model.safetensors")
+    ),
+    *(f"data/contracts/contracts_{name}_real.jsonl" for name in ("grpo", "probe")),
+    "data/contracts/predictions/validation/contracts_sft/checkpoint-1906.jsonl",
+)
+LEAKY_RUN = ("--run", "contracts_grpo_leaky")
 JOB_CASES = [
     *(JobCase(f"train-{s}", "train", 1, ("--stage", s)) for s in ("sft", "dpo", "orpo", "simpo")),
     JobCase("train-slurm", "train", 1, ("--stage", "sft"), backend="slurm"),
@@ -133,6 +143,11 @@ JOB_CASES = [
     JobCase("fetch-models", "fetch_models", 0, ("minicpm5_2b", "granite_4_2_8b"), backend="slurm"),
     JobCase("contracts-throughput", "contracts_throughput", 1, ("--run", "contracts_sft")),
     JobCase("contracts-sizes", "contracts_sizes", 0, backend="slurm"),
+    JobCase("contracts-reward", "contracts_reward", 1, LEAKY_RUN, "slurm", files=REWARD_START),
+    JobCase("contracts-reward-local", "contracts_reward", 1, LEAKY_RUN, files=REWARD_START),
+    JobCase(
+        "contracts-rounding", "contracts_rounding", 0, ("contracts_sft", "contracts_grpo"), "slurm"
+    ),
     JobCase("contracts-sft", "contracts_train", 1, ("--stage", "contracts_sft")),
     JobCase("contracts-sft-shared", "contracts_train", 1, SHARED_WINDOWS),
     JobCase(
@@ -209,6 +224,16 @@ FAILURE_CASES = [
         failing="fetch minicpm5_2b",
     ),
     JobCase("size-full-disk", "contracts_size", 1, ("--seed", "43"), "slurm", disk_gb=49),
+    JobCase("reward-no-answers", "contracts_reward", 1, LEAKY_RUN, "slurm", files=REWARD_START[:2]),
+    JobCase(
+        "reward-training-fails",
+        "contracts_reward",
+        1,
+        LEAKY_RUN,
+        "slurm",
+        failing="train.py fit",
+        files=REWARD_START,
+    ),
     JobCase(
         "size-training-fails",
         "contracts_size",

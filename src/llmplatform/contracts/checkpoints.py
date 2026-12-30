@@ -2,7 +2,7 @@
 
 import statistics
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from itertools import pairwise
 from pathlib import Path
@@ -131,15 +131,15 @@ def tie_answers(output: Path, adapter: Path) -> str:
     return checksum
 
 
-def score_checkpoints(
+def answer_checkpoints(
     run: Path,
     adapters: Mapping[str, Path],
     data: EvaluationSet,
     folder: Path,
     answerer_of: Callable[[str], Answerer],
-) -> list[dict[str, Any]]:
+) -> Iterator[tuple[Checkpoint, Path, str]]:
     """
-    Answer every question of a split with every checkpoint of a run, and score the answers.
+    Answer every question of a split with every checkpoint of a run, in step order.
 
     Parameters
     ----------
@@ -148,20 +148,18 @@ def score_checkpoints(
     adapters : mapping
         The adapter that is served for each checkpoint, by checkpoint name.
     data : EvaluationSet
-        The whole split. The scorer refuses a part of it.
+        The whole split.
     folder : Path
         Directory for one answer file per checkpoint. Answers that are already there are kept, so
         a stopped job continues.
     answerer_of : callable
         Returns the answerer for a checkpoint name.
 
-    Returns
-    -------
-    points : list of dict
-        Step, epoch, training cost, answer quality, and scores of every checkpoint.
+    Yields
+    ------
+    answered : tuple
+        The checkpoint, the file with its answers, and the checksum of the served adapter.
     """
-    costs = step_costs(run)
-    points = []
     for checkpoint in checkpoints_of(run):
         name = checkpoint.path.name
         output = folder / f"{name}.jsonl"
@@ -174,6 +172,31 @@ def score_checkpoints(
         if count:
             timing = {"new_answers": count, "seconds": time.monotonic() - started}
             write_json(output.with_suffix(TIMING_SUFFIX), timing)
+        yield checkpoint, output, checksum
+
+
+def score_checkpoints(
+    run: Path,
+    adapters: Mapping[str, Path],
+    data: EvaluationSet,
+    folder: Path,
+    answerer_of: Callable[[str], Answerer],
+) -> list[dict[str, Any]]:
+    """
+    Answer a split with every checkpoint of a run and score the answers.
+
+    The parameters are those of ``answer_checkpoints``. The scorer refuses a part of a split.
+
+    Returns
+    -------
+    points : list of dict
+        Step, epoch, training cost, answer quality, and scores of every checkpoint.
+    """
+    costs = step_costs(run)
+    points = []
+    for checkpoint, output, checksum in answer_checkpoints(
+        run, adapters, data, folder, answerer_of
+    ):
         predictions, quality = collect(data.contracts, read_jsonl(output))
         report = score(data.contracts, predictions, data.info, data.scoring)
         cost = costs[checkpoint.step]
