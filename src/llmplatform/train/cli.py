@@ -92,7 +92,7 @@ def cmd_merge(args: argparse.Namespace) -> int:
     ckpt_root, data_root = _roots()
     config = load_train_config(args.config, args.set)
     paths = resolve_stage_paths(config, load_models(), ckpt_root, data_root, args.output_dir)
-    destination = paths.output_dir / "merged"
+    destination = Path(args.merged_dir or paths.output_dir / "merged")
     if (destination / MERGED_MARKER).is_file():
         logger.info("merged checkpoint already exists", extra={"path": str(destination)})
         return 0
@@ -148,6 +148,7 @@ def main(argv: list[str] | None = None) -> int:
     merge.add_argument("--config", required=True)
     merge.add_argument("--set", action="append", default=[])
     merge.add_argument("--output-dir", default=None)
+    merge.add_argument("--merged-dir", default=None, help="by default merged/ in the output folder")
     merge.add_argument("--cpu", action="store_true")
     merge.set_defaults(func=cmd_merge)
     trial = sub.add_parser("micro-batch", help="find the largest GRPO micro-batch for this GPU")

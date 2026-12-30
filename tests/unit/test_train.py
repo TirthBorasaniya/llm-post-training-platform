@@ -286,6 +286,25 @@ def test_a_merge_that_stopped_halfway_is_done_again(
     assert cli.main(command) == 0 and len(calls) == 1
 
 
+def test_a_model_can_be_merged_outside_of_its_run(
+    root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from llmplatform.train import cli, merge
+
+    calls = []
+    monkeypatch.setattr(merge, "merge_adapter", lambda *args: calls.append(args))
+    run, node = tmp_path / "run", tmp_path / "node/merged"
+    command = ["merge", "--config", str(root / "configs/train/contracts_sft.yaml")]
+    command += ["--output-dir", str(run), "--merged-dir", str(node)]
+    command += ["--set", "model.init=granite_4_2_8b"]
+    assert cli.main(command) == 0
+    ((base, adapter, destination, revision, dtype),) = calls
+    assert (adapter, destination) == (run / "adapter", node)
+    # the name on the Hub and not a folder of this node, because the adapter keeps it
+    spec = load_models().models["granite_4_2_8b"]
+    assert (base, revision, dtype) == (spec.hub_id, spec.revision, "bfloat16")
+
+
 def test_accelerate_config_is_zero2(root: Path) -> None:
     data = yaml.safe_load((root / "configs" / "accelerate" / "zero2.yaml").read_text())
     assert data["distributed_type"] == "DEEPSPEED"
