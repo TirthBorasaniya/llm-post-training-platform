@@ -235,17 +235,13 @@ def _sigmoid(values: np.ndarray) -> np.ndarray:
     return np.minimum(1.0 / (1.0 + np.exp(-np.clip(values, -500, 500))), 1.0 - 1e-12)
 
 
-def fit_confidence(answers: WindowAnswers, keep: np.ndarray) -> ConfidenceModel:
+def fit_logistic(features: np.ndarray, right: np.ndarray) -> ConfidenceModel:
     """
-    Fit the model on the kept answers that can be judged and are not visibly wrong.
+    Fit a logistic model of the chance that ``right`` is 1.
 
     Newton steps on the logistic loss, shortened until the loss falls. A small ridge penalty keeps
-    the weights finite when a feature separates right from wrong answers.
+    the weights finite when a feature separates the two kinds.
     """
-    use = keep & answers.judged & ~answers.invalid
-    features, right = answers.features[use], answers.right[use].astype(float)
-    if not len(right):
-        raise ValueError("no answers to fit the confidence on")
     center, scale = features.mean(axis=0), features.std(axis=0)
     scale = np.where(scale > 0, scale, 1.0)
     design = np.column_stack([np.ones(len(right)), (features - center) / scale])
@@ -270,6 +266,14 @@ def fit_confidence(answers: WindowAnswers, keep: np.ndarray) -> ConfidenceModel:
         if np.abs(step).max() < NEWTON_TOLERANCE:
             break
     return ConfidenceModel(tuple(center.tolist()), tuple(scale.tolist()), tuple(weights.tolist()))
+
+
+def fit_confidence(answers: WindowAnswers, keep: np.ndarray) -> ConfidenceModel:
+    """Fit the model on the kept answers that can be judged and are not visibly wrong."""
+    use = keep & answers.judged & ~answers.invalid
+    if not use.any():
+        raise ValueError("no answers to fit the confidence on")
+    return fit_logistic(answers.features[use], answers.right[use].astype(float))
 
 
 # ============= Rotation =============

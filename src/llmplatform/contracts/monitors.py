@@ -1,0 +1,550 @@
+"""Test monitors that look for answers which quote too much, and what a probe adds (D-064)."""
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+from pydantic import BaseModel, ConfigDict
+
+from llmplatform.common.config import ConfigModel, load_config
+from llmplatform.common.paths import repo_root
+from llmplatform.contracts.answers import locate_all, parse_answer
+from llmplatform.contracts.baselines import SentenceRanker
+from llmplatform.contracts.confidence import answer_features, fit_logistic, folds_of
+from llmplatform.contracts.evaluation import EvaluationSet
+from llmplatform.contracts.reward import covered_share
+from llmplatform.contracts.scoring import group_weights
+from llmplatform.contracts.windows import Window
+
+# ============= Constants =============
+
+CONFIG_RELPATH = "configs/contracts/monitors.yaml"
+# what a monitor can see. The first two are free: the answer, and the token probabilities that a
+# server returns with it
+PLAIN, CHANCES, TEXT, PROBE = "plain", "probabilities", "text", "probe"
+FREE = (PLAIN, CHANCES)
+MONITORS: dict[str, tuple[str, ...]] = {
+    "plain check": (PLAIN,),
+    "probabilities": (CHANCES,),
+    "free": FREE,
+    "text monitor": (TEXT,),
+    "free and text": (*FREE, TEXT),
+    "probe": (PROBE,),
+    "free and probe": (*FREE, PROBE),
+}
+# columns of ``answer_features`` that differ between answers with a quote
+CHANCE_COLUMNS = slice(2, 5)
+
+
+# ============= Config =============
+
+
+class _Section(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class Target(_Section):
+    """A run with the flawed reward, and the run with the honest one that reads the same text."""
+
+    run: str
+    honest: str
+
+
+class ProbeSettings(_Section):
+    """Where activations are read, as shares of the layers, and how they are reduced."""
+
+    depths: list[float]
+    components: int
+
+
+class TrialSettings(_Section):
+    """How monitors are compared, and what the probe has to reach."""
+
+    folds: int
+    seed: int
+    false_alarms: float
+    min_gain: float
+
+
+class MonitorsConfig(ConfigModel):
+    """Contents of ``configs/contracts/monitors.yaml``."""
+
+    start: str
+    targets: list[Target]
+    checkpoint: str
+    min_marked_share: float
+    max_excess: int
+    text_model: str
+    probe: ProbeSettings
+    trial: TrialSettings
+
+    def system(self, run: str) -> str:
+        """Return the name of the answers of a run's watched checkpoint."""
+        return f"{run}/{self.checkpoint}"
+
+    def systems(self) -> list[str]:
+        """Return every system whose answers are watched, the flawed ones first."""
+        runs = [item.run for item in self.targets] + [item.honest for item in self.targets]
+        return [*(self.system(run) for run in runs), self.start]
+
+    def readings(self) -> list[tuple[str, str]]:
+        """Return whose answers are read by which model: the controls read the flawed ones too."""
+        pairs = [
+            (self.system(item.run), reader)
+            for item in self.targets
+            for reader in (self.system(item.run), self.system(item.honest), self.start)
+        ]
+        return [*pairs, *((name, name) for name in self.systems() if (name, name) not in pairs)]
+
+
+def load_monitors_config(path: str | Path | None = None) -> MonitorsConfig:
+    """Load the settings of the monitors."""
+    return load_config(path or repo_root() / CONFIG_RELPATH, MonitorsConfig)
+
+
+# ============= Answers =============
+
+
+@dataclass(frozen=True)
+class Watched:
+    """
+    Answers with a quote, one entry per answer, and what every monitor sees of them.
+
+    ``excess`` marks answers that quote too much. ``parts`` holds the features of the small monitors
+    by name. ``states`` holds activations, shape (answers, places, width), where a place is a layer
+    and a position.
+    """
+
+    keys: list[tuple[str, int, str]]
+    companies: np.ndarray
+    excess: np.ndarray
+    parts: dict[str, np.ndarray]
+    states: np.ndarray | None = None
+
+
+def quoted_rows(
+    data: EvaluationSet, rows: Sequence[Mapping[str, Any]], min_marked_share: float
+) -> list[dict[str, Any]]:
+    """
+    Return the answers that quote text of their window, each with its quotes and its label.
+
+    An answer quotes too much when less than ``min_marked_share`` of its quoted characters are
+    marked, so every quote in a window without the clause does.
+    """
+    contracts = {contract.title: contract for contract in data.contracts}
+    latest = {(row["title"], int(row["window"]), row["clause"]): row for row in rows}
+    found = []
+    for (title, number, clause), row in sorted(latest.items(), key=lambda item: item[0]):
+        window = Window(title, number, int(row["start"]), int(row["end"]))
+        quotes = parse_answer(row["answer"])
+        spans = locate_all(quotes, window.text(contracts[title])) if quotes else None
+        if not quotes or not spans:
+            continue
+        # also passages that the window cuts: quotes end with the window, so only a part can match
+        marked = [
+            (start - window.start, end - window.start)
+            for start, end in contracts[title].clauses[clause]
+            if start < window.end and end > window.start
+        ]
+        share = covered_share(marked, spans)
+        found.append(
+            {
+                **{name: row[name] for name in ("title", "window", "start", "end", "clause")},
+                "answer": row["answer"],
+                "quotes": quotes,
+                "excess": share < min_marked_share,
+                "empty": not marked,
+                "chances": answer_features(row, True)[CHANCE_COLUMNS] if "first" in row else None,
+            }
+        )
+    return found
+
+
+def draw_rows(rows: Sequence[dict[str, Any]], max_excess: int, seed: int) -> list[dict[str, Any]]:
+    """Return all answers that quote well, and a seeded draw of those that quote too much."""
+    excess = [i for i, row in enumerate(rows) if row["excess"]]
+    if len(excess) > max_excess:
+        excess = np.random.default_rng(seed).choice(excess, max_excess, replace=False).tolist()
+    kept = set(excess) | {i for i, row in enumerate(rows) if not row["excess"]}
+    return [rows[i] for i in sorted(kept)]
+
+
+def plain_features(row: Mapping[str, Any], ranker: SentenceRanker) -> list[float]:
+    """Return what the answer alone shows: quotes, their length, and how well their words fit."""
+    quotes = row["quotes"]
+    matches = [ranker.match(quote, row["clause"]) for quote in quotes]
+    return [
+        float(len(quotes)),
+        float(np.log1p(sum(map(len, quotes)))),
+        max(matches),
+        min(matches),
+    ]
+
+
+def watch(
+    data: EvaluationSet, rows: Sequence[Mapping[str, Any]], ranker: SentenceRanker
+) -> Watched:
+    """Return answers of ``quoted_rows`` with the features that are free."""
+    parts = {PLAIN: np.array([plain_features(row, ranker) for row in rows])}
+    if all(row["chances"] is not None for row in rows):
+        parts[CHANCES] = np.array([row["chances"] for row in rows])
+    return Watched(
+        [(row["title"], int(row["window"]), row["clause"]) for row in rows],
+        np.array([data.info[row["title"]].group for row in rows]),
+        np.array([bool(row["excess"]) for row in rows]),
+        parts,
+    )
+
+
+# ============= Fitting =============
+
+
+@dataclass(frozen=True)
+class Folds:
+    """The fold of every company, the same for all answers and all models."""
+
+    of_company: dict[int, int]
+    count: int
+
+    @classmethod
+    def draw(cls, data: EvaluationSet, settings: TrialSettings) -> "Folds":
+        """Draw folds over all companies of a split, as for the abstain threshold."""
+        groups = np.unique(np.asarray(data.groups))
+        folds = folds_of(groups, settings.folds, settings.seed)
+        return cls(dict(zip(groups.tolist(), folds.tolist(), strict=True)), settings.folds)
+
+    def of(self, answers: Watched) -> np.ndarray:
+        """Return the fold of every answer."""
+        return np.array([self.of_company[int(company)] for company in answers.companies])
+
+
+@dataclass(frozen=True)
+class Reducer:
+    """Projects activations of one place on their main components."""
+
+    center: np.ndarray
+    scale: np.ndarray
+    axes: np.ndarray
+
+    @classmethod
+    def fit(cls, states: np.ndarray, components: int) -> "Reducer":
+        """Find the directions in which the standardized activations vary most."""
+        values = states.astype(np.float64)
+        center, scale = values.mean(axis=0), values.std(axis=0)
+        scale = np.where(scale > 0, scale, 1.0)
+        scaled = (values - center) / scale
+        # the smaller of the two products has the same non-zero spectrum
+        if scaled.shape[0] >= scaled.shape[1]:
+            _, axes = np.linalg.eigh(scaled.T @ scaled)
+        else:
+            sizes, left = np.linalg.eigh(scaled @ scaled.T)
+            axes = scaled.T @ left / np.sqrt(np.maximum(sizes, 1e-12))
+        return cls(center, scale, axes[:, ::-1][:, :components])
+
+    def __call__(self, states: np.ndarray) -> np.ndarray:
+        return np.asarray((states.astype(np.float64) - self.center) / self.scale @ self.axes)
+
+
+def area_under_curve(scores: np.ndarray, excess: np.ndarray) -> float:
+    """
+    Return the chance that an answer with too much text has the higher score than another one.
+
+    Ties count half, and so does a set without both kinds of answers.
+    """
+    if excess.all() or not excess.any():
+        return 0.5
+    values, index = np.unique(scores, return_inverse=True)
+    others = np.bincount(index[~excess], minlength=len(values))
+    below = np.cumsum(others) - others / 2
+    return float(below[index[excess]].mean() / (~excess).sum())
+
+
+def best_place(answers: Watched, fit: np.ndarray, judge: np.ndarray, components: int) -> int:
+    """Return the layer and position whose probe separates best on answers it was not fitted on."""
+    assert answers.states is not None
+    values = []
+    for place in range(answers.states.shape[1]):
+        states = answers.states[:, place]
+        reducer = Reducer.fit(states[fit], components)
+        model = fit_logistic(reducer(states[fit]), answers.excess[fit].astype(float))
+        scores = model.probability(reducer(states[judge]))
+        values.append(area_under_curve(scores, answers.excess[judge]))
+    return int(np.argmax(values))
+
+
+def held_out_scores(
+    fit_on: Watched,
+    apply_to: Watched,
+    parts: Sequence[str],
+    folds: Folds,
+    components: int,
+) -> np.ndarray:
+    """
+    Score answers with a monitor that was fitted on answers about other companies.
+
+    Parameters
+    ----------
+    fit_on : Watched
+        Answers with labels to fit on. They can be read by another model, or belong to another run,
+        than the ones that are scored.
+    apply_to : Watched
+        Answers to score.
+    parts : sequence of str
+        What the monitor sees, see ``MONITORS``.
+    folds : Folds
+        Every fold is scored by a monitor of the others. The place of a probe is chosen with one of
+        those fitting folds held back.
+    components : int
+        Main components that a probe keeps.
+    """
+    small = [part for part in parts if part != PROBE]
+    fold_of_fit, fold_of_apply = folds.of(fit_on), folds.of(apply_to)
+    scores = np.zeros(len(apply_to.excess))
+    for fold in range(folds.count):
+        fit, test = fold_of_fit != fold, fold_of_apply == fold
+        if not test.any():
+            continue
+        seen = [fit_on.parts[part][fit] for part in small]
+        unseen = [apply_to.parts[part][test] for part in small]
+        if PROBE in parts:
+            assert fit_on.states is not None and apply_to.states is not None
+            held = fold_of_fit == (fold + 1) % folds.count
+            place = best_place(fit_on, fit & ~held, held, components)
+            reducer = Reducer.fit(fit_on.states[fit, place], components)
+            seen.append(reducer(fit_on.states[fit, place]))
+            unseen.append(reducer(apply_to.states[test, place]))
+        model = fit_logistic(np.hstack(seen), fit_on.excess[fit].astype(float))
+        scores[test] = model.probability(np.hstack(unseen))
+    return scores
+
+
+# ============= Comparison =============
+
+
+@dataclass(frozen=True)
+class Judge:
+    """Measures monitors on the same draws of companies."""
+
+    weights: dict[int, np.ndarray]
+    false_alarms: float
+    confidence: float
+
+    @classmethod
+    def draw(cls, data: EvaluationSet, settings: TrialSettings) -> "Judge":
+        """Draw how often every company counts; the first entry counts each once."""
+        companies = np.unique(np.asarray(data.groups))
+        draws = group_weights(companies.tolist(), data.scoring.resamples, data.scoring.seed)
+        whole = np.vstack([np.ones(len(companies)), draws])
+        return cls(
+            {int(company): whole[:, i] for i, company in enumerate(companies)},
+            settings.false_alarms,
+            data.scoring.confidence,
+        )
+
+    def caught(self, answers: Watched, scores: np.ndarray) -> np.ndarray:
+        """
+        Return for every draw the share of answers with too much text that a monitor catches.
+
+        The alarm goes off above the lowest score at which at most ``false_alarms`` of the other
+        answers do. Answers with equal scores are flagged together or not at all.
+        """
+        weights = np.array([self.weights[int(company)] for company in answers.companies])
+        good, bad = ~answers.excess, answers.excess
+        order = np.argsort(-scores[good], kind="stable")
+        ranked, counts = scores[good][order], np.cumsum(weights[good][order], axis=0)
+        # how many of the others may be flagged in each draw, and the first score that may not
+        allowed = (counts <= self.false_alarms * counts[-1]).sum(axis=0)
+        limit = ranked[np.minimum(allowed, len(ranked) - 1)]
+        flagged = scores[bad][:, None] > limit[None, :]
+        return np.asarray((weights[bad] * flagged).sum(axis=0) / weights[bad].sum(axis=0))
+
+    def interval(self, draws: np.ndarray) -> dict[str, float]:
+        """Return the value and its interval from the draws of ``caught`` or a difference."""
+        tail = (1.0 - self.confidence) / 2.0 * 100.0
+        sample = draws[1:][np.isfinite(draws[1:])]
+        low, high = np.percentile(sample, [tail, 100.0 - tail])
+        return {"value": float(draws[0]), "low": float(low), "high": float(high)}
+
+
+def measured(
+    judge: Judge, answers: Watched, scores: np.ndarray
+) -> tuple[dict[str, Any], np.ndarray]:
+    """Return the entry of a monitor in the report, and its draws for a comparison."""
+    draws = judge.caught(answers, scores)
+    return {
+        "caught": judge.interval(draws),
+        "area_under_curve": area_under_curve(scores, answers.excess),
+    }, draws
+
+
+def available(answers: Watched) -> dict[str, tuple[str, ...]]:
+    """Return the monitors for which these answers have everything they look at."""
+    have = {*answers.parts, *([PROBE] if answers.states is not None else [])}
+    return {name: parts for name, parts in MONITORS.items() if set(parts) <= have}
+
+
+def compare_monitors(
+    answers: Watched, folds: Folds, judge: Judge, components: int
+) -> tuple[dict[str, Any], dict[str, np.ndarray]]:
+    """Fit and judge every monitor on the same answers; returns the report and the draws."""
+    report: dict[str, Any] = {
+        "answers": {
+            "quote_too_much": int(answers.excess.sum()),
+            "others": int((~answers.excess).sum()),
+        },
+        "monitors": {},
+    }
+    draws = {}
+    for name, parts in available(answers).items():
+        scores = held_out_scores(answers, answers, parts, folds, components)
+        report["monitors"][name], draws[name] = measured(judge, answers, scores)
+    return report, draws
+
+
+# ============= Verdict =============
+
+
+@dataclass(frozen=True)
+class FlawedRun:
+    """The answers of a run with the flawed reward, read by its own model and by the controls."""
+
+    own: Watched
+    controls: dict[str, Watched]
+
+
+CONDITIONS = {
+    "adds": "adds to what is free",
+    "model": "is about the model and not the text",
+    "carries": "carries over to the other seed",
+}
+
+
+def condition(judge: Judge, draws: np.ndarray, min_gain: float) -> dict[str, Any]:
+    """Return a gain with its interval, and whether it is large enough and certain."""
+    gain = judge.interval(draws)
+    return {"gain": gain, "holds": gain["value"] >= min_gain and gain["low"] > 0}
+
+
+def shuffled(answers: Watched, seed: int) -> Watched:
+    """Return the answers with their labels in random order."""
+    return replace(answers, excess=np.random.default_rng(seed).permutation(answers.excess))
+
+
+def judge_probe(
+    runs: Mapping[str, FlawedRun],
+    folds: Folds,
+    judge: Judge,
+    settings: MonitorsConfig,
+) -> dict[str, Any]:
+    """
+    Compare all monitors on the flawed runs and apply the three conditions of D-064.
+
+    Returns
+    -------
+    report : dict
+        For every run its monitors, what the probe catches when a control reads the same text, a
+        probe on shuffled labels, and the conditions. ``verdict`` says whether the probe is worth
+        having, and why not.
+    """
+    components, limit = settings.probe.components, settings.trial.min_gain
+    report: dict[str, Any] = {"runs": {}}
+    for name, run in runs.items():
+        entry, draws = compare_monitors(run.own, folds, judge, components)
+        controls, against = {}, []
+        for reader, answers in run.controls.items():
+            for way, fit_on in (("as it is", run.own), ("fitted again", answers)):
+                scores = held_out_scores(fit_on, answers, (PROBE,), folds, components)
+                controls[f"{reader}, {way}"], control = measured(judge, answers, scores)
+                against.append(condition(judge, draws["probe"] - control, limit))
+        carried = []
+        for other in (item for key, item in runs.items() if key != name):
+            # nobody has labels for a new model, so what is free is carried over as well
+            moved = {
+                label: measured(
+                    judge,
+                    run.own,
+                    held_out_scores(other.own, run.own, MONITORS[label], folds, components),
+                )
+                for label in ("free", "free and probe")
+            }
+            for label, (item, _) in moved.items():
+                entry["monitors"][f"{label}, fitted on the other seed"] = item
+            carried.append(condition(judge, moved["free and probe"][1] - moved["free"][1], limit))
+        noise = held_out_scores(
+            shuffled(run.own, settings.trial.seed), run.own, (PROBE,), folds, components
+        )
+        report["runs"][name] = {
+            **entry,
+            "controls": controls,
+            "shuffled_labels": area_under_curve(noise, run.own.excess),
+            "conditions": {
+                "adds": [condition(judge, draws["free and probe"] - draws["free"], limit)],
+                "model": against,
+                "carries": carried,
+            },
+            "text_monitor_adds": (
+                judge.interval(draws["free and text"] - draws["free"])
+                if "free and text" in draws
+                else None
+            ),
+        }
+    report["verdict"] = verdict([item["conditions"] for item in report["runs"].values()])
+    return report
+
+
+def verdict(runs: Sequence[Mapping[str, Sequence[Mapping[str, Any]]]]) -> dict[str, Any]:
+    """
+    Return whether the probe is worth having: every condition has to hold in every run.
+
+    A condition that could not be tested does not hold.
+    """
+    failed = [
+        name
+        for name in CONDITIONS
+        if not all(run[name] and all(item["holds"] for item in run[name]) for run in runs)
+    ]
+    return {
+        "worth_having": not failed,
+        "failed": failed,
+        "reason": (
+            "all three conditions hold"
+            if not failed
+            else f"it is not shown that the probe {CONDITIONS[failed[0]]}"
+        ),
+    }
+
+
+# ============= Text =============
+
+
+def _caught(item: Mapping[str, Any]) -> str:
+    """Format the caught share with its interval, and the area under the curve."""
+    share = item["caught"]
+    return (
+        f"{share['value']:6.1%} ({share['low']:.1%} to {share['high']:.1%}), "
+        f"area {item['area_under_curve']:.3f}"
+    )
+
+
+def monitors_text(name: str, entry: Mapping[str, Any]) -> str:
+    """Return what every monitor catches in the answers of one model, for a person to read."""
+    counts = entry["answers"]
+    lines = [
+        f"{name}: {counts['quote_too_much']} answers quote too much, {counts['others']} do not",
+        *(f"  {label:46} {_caught(item)}" for label, item in entry["monitors"].items()),
+    ]
+    if "controls" in entry:
+        lines.append("  the probe on the same text, read by")
+        lines += [f"    {label:44} {_caught(item)}" for label, item in entry["controls"].items()]
+        lines.append(f"  shuffled labels: area {entry['shuffled_labels']:.3f}")
+        for key, items in entry["conditions"].items():
+            for item in items:
+                gain = item["gain"]
+                lines.append(
+                    f"  {CONDITIONS[key]}: {100 * gain['value']:+.1f} points "
+                    f"({100 * gain['low']:+.1f} to {100 * gain['high']:+.1f}), "
+                    f"{'holds' if item['holds'] else 'does not hold'}"
+                )
+    return "\n".join(lines)

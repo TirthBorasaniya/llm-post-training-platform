@@ -131,6 +131,7 @@ class SentenceRanker:
         self.clauses: list[str] = []
         self.weights = np.zeros((0, N_FEATURES), dtype=np.float32)
         self.thresholds = np.zeros(0)
+        self.seen = np.zeros(N_FEATURES, dtype=bool)
         self._hasher = FeatureHasher()
 
     def _prepare(self, contract: Contract) -> _Prepared:
@@ -179,7 +180,8 @@ class SentenceRanker:
         other = [word_weights(halves[1]), word_weights(halves[0])]
         best = [self._best(item, other[index % 2]) for index, item in enumerate(prepared)]
         self._choose_thresholds(contracts, prepared, best)
-        self.weights = word_weights(halves[0] + halves[1])
+        counts = halves[0] + halves[1]
+        self.weights, self.seen = word_weights(counts), counts.everywhere > 0
         return self
 
     def _choose_thresholds(
@@ -206,6 +208,19 @@ class SentenceRanker:
                 value = 2 * found / (quoted + marked) if quoted + marked else 0.0
                 if value > top:
                     top, self.thresholds[row] = value, float(best[i][1][row])
+
+    def match(self, text: str, clause: str) -> float:
+        """
+        Return how typical the words of a text are of a clause type.
+
+        Words that no training contract has, such as names, say nothing about a clause and are left
+        out. A text without a known word scores zero.
+        """
+        features = [feature for feature in self._hasher(text) if self.seen[feature]]
+        if not features:
+            return 0.0
+        weights = self.weights[self.clauses.index(clause), features]
+        return float(weights.sum() / np.sqrt(len(features)))
 
     def predict(self, contracts: Sequence[Contract], o_always_quote: bool = False) -> Predictions:
         """

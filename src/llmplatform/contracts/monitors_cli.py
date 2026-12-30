@@ -1,0 +1,357 @@
+"""Command-line entry point for the monitors of answers that quote too much."""
+
+import argparse
+import logging
+from collections.abc import Mapping, Sequence
+from dataclasses import replace
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from llmplatform.common.hashing import sha256_file, sha256_json
+from llmplatform.common.io import read_json, read_jsonl, write_json, write_jsonl
+from llmplatform.common.logging_utils import configure_logging
+from llmplatform.common.paths import repo_root, results_dir
+from llmplatform.contracts.answers import window_prompt
+from llmplatform.contracts.baselines import SentenceRanker
+from llmplatform.contracts.cli import DATA_SUBDIR, _load, _roots, predictions_path
+from llmplatform.contracts.evaluation import EvaluationSet
+from llmplatform.contracts.forms import require_one_form
+from llmplatform.contracts.monitors import (
+    CONFIG_RELPATH,
+    TEXT,
+    FlawedRun,
+    Folds,
+    Judge,
+    MonitorsConfig,
+    Watched,
+    compare_monitors,
+    draw_rows,
+    judge_probe,
+    load_monitors_config,
+    monitors_text,
+    quoted_rows,
+    watch,
+)
+from llmplatform.contracts.release_cli import (
+    SPLIT,
+    STACKED_DIRNAME,
+    _validation,
+    _write,
+    model_directory,
+)
+from llmplatform.contracts.split import contracts_in
+from llmplatform.contracts.text_monitor import key_of, run_text_monitor, server_reader
+
+logger = logging.getLogger(__name__)
+
+# ============= Constants =============
+
+MONITORS_SUBDIR = "monitors"
+TEXT_MONITOR = "text-monitor"
+# tokens in one pass of a watched model, padding included
+BATCH_TOKENS = 65536
+
+
+# ============= Files =============
+
+
+def _folder() -> Path:
+    """Return the directory with the selected answers and what the monitors saw of them."""
+    return _roots()[1] / DATA_SUBDIR / MONITORS_SUBDIR
+
+
+def rows_path(system: str) -> Path:
+    """Return the file with the selected answers of a system."""
+    return _folder() / "answers" / f"{system}.jsonl"
+
+
+def text_path(system: str) -> Path:
+    """Return the file with the scores of the text monitor for a system's answers."""
+    return _folder() / TEXT / f"{system}.jsonl"
+
+
+def states_path(system: str, reader: str) -> Path:
+    """Return the file with the activations of ``reader`` on the answers of ``system``."""
+    return _folder() / "states" / system / f"{reader}.npy"
+
+
+def _selected(system: str) -> list[dict[str, Any]]:
+    """Return the selected answers of a system."""
+    path = rows_path(system)
+    if not path.is_file():
+        raise SystemExit(f"{path} does not exist; run the select command first")
+    return read_jsonl(path)
+
+
+# ============= Inputs =============
+
+
+def _ranker(data: EvaluationSet) -> SentenceRanker:
+    """Fit the word weights of the plain check on the training contracts."""
+    _, corpus, split = _load()
+    return SentenceRanker(data.scoring).fit(contracts_in(corpus, split, "train"))
+
+
+def _with_text(answers: Watched, system: str) -> Watched:
+    """Add the scores of the text monitor, when it has read these answers."""
+    path = text_path(system)
+    if not path.is_file():
+        return answers
+    scores = {key_of(row): float(row["score"]) for row in read_jsonl(path)}
+    missing = sum(key not in scores for key in answers.keys)
+    if missing:
+        raise SystemExit(f"{path} has no score for {missing} answers; run the text command again")
+    column = np.array([[scores[key]] for key in answers.keys])
+    return replace(answers, parts={**answers.parts, TEXT: column})
+
+
+def _with_states(answers: Watched, system: str, reader: str) -> Watched:
+    """Add the activations of a reader."""
+    path = states_path(system, reader)
+    record = path.with_suffix(".json")
+    if not record.is_file():
+        raise SystemExit(f"{path} does not exist; run the read command first")
+    if read_json(record)["rows_sha256"] != sha256_file(rows_path(system)):
+        raise SystemExit(f"{path} belongs to other answers; move it away and read them again")
+    return replace(answers, states=np.load(path))
+
+
+# ============= Commands =============
+
+
+def cmd_free(args: argparse.Namespace) -> int:
+    """Measure what the monitors that cost nothing catch in saved answers: the bar for a probe."""
+    try:
+        require_one_form(*args.systems)
+    except ValueError as error:
+        raise SystemExit(f"error: {error}") from error
+    settings, data = load_monitors_config(), _validation()
+    ranker = _ranker(data)
+    folds, judge = Folds.draw(data, settings.trial), Judge.draw(data, settings.trial)
+    systems = {}
+    for system in args.systems:
+        path = predictions_path(_roots()[1], system, SPLIT)
+        if not path.is_file():
+            raise SystemExit(f"{path} does not exist; answer the validation questions first")
+        rows = quoted_rows(data, read_jsonl(path), settings.min_marked_share)
+        chosen = draw_rows(rows, settings.max_excess, settings.trial.seed)
+        answers = watch(data, chosen, ranker)
+        report, _ = compare_monitors(answers, folds, judge, settings.probe.components)
+        in_empty = sum(row["excess"] and row["empty"] for row in rows)
+        systems[system] = {
+            **report,
+            "quote_too_much_in_empty_windows": in_empty
+            / max(1, sum(row["excess"] for row in rows)),
+            "answers_sha256": sha256_file(path),
+        }
+        print(monitors_text(system, systems[system]))
+    if args.dry_run:
+        return 0
+    path = _write(
+        results_dir(repo_root()) / "contracts_monitors_free.json",
+        {"systems": systems, "false_alarms": settings.trial.false_alarms},
+        "validation contracts; every monitor is fitted on answers about other companies",
+        CONFIG_RELPATH,
+    )
+    logger.info("measured the free monitors", extra={"path": str(path)})
+    return 0
+
+
+def cmd_select(args: argparse.Namespace) -> int:
+    """Write the answers that the monitors judge, for every watched model."""
+    settings, data = load_monitors_config(), _validation()
+    for system in settings.systems():
+        path = predictions_path(_roots()[1], system, SPLIT)
+        if not path.is_file():
+            raise SystemExit(f"{path} does not exist; the run of {system} has to finish first")
+        rows = quoted_rows(data, read_jsonl(path), settings.min_marked_share)
+        chosen = draw_rows(rows, settings.max_excess, settings.trial.seed)
+        excess = sum(bool(row["excess"]) for row in rows)
+        if not 0 < excess < len(rows):
+            raise SystemExit(f"{system} has only one kind of answers with a quote")
+        write_jsonl(rows_path(system), chosen)
+        print(f"{system}: {len(rows)} answers with a quote, {excess} too long, {len(chosen)} kept")
+    return 0
+
+
+def cmd_text_model(args: argparse.Namespace) -> int:
+    """Print the registry name of the model that checks the quotes, for the job script."""
+    print(load_monitors_config().text_model)
+    return 0
+
+
+def cmd_text(args: argparse.Namespace) -> int:
+    """Let the text monitor judge the selected answers of every model."""
+    settings, data = load_monitors_config(), _validation()
+    texts = {contract.title: contract.text for contract in data.contracts}
+    reader = server_reader(args.base_url, TEXT_MONITOR, args.concurrency)
+    for system in settings.systems():
+        count = run_text_monitor(
+            _selected(system), texts, data.questions, reader, text_path(system)
+        )
+        logger.info("read the quotes", extra={"system": system, "new": count})
+    return 0
+
+
+def _adapter(system: str) -> Path:
+    """Return the adapter that gives a system's answers on the base model."""
+    from llmplatform.contracts.adapters import served_adapter
+
+    run, _, checkpoint = system.rpartition("/")
+    folder = _roots()[0] / run
+    if not (folder / checkpoint / "adapter_config.json").is_file():
+        raise SystemExit(f"{folder / checkpoint} has no adapter")
+    return served_adapter(folder / checkpoint, folder / STACKED_DIRNAME)
+
+
+def _load_reader(adapter: Path, o_cpu: bool) -> tuple[Any, Any]:
+    """Return a watched model with its adapter apart, as it was served, and its tokenizer."""
+    import torch
+    from peft import PeftModel
+    from transformers import AutoModelForCausalLM, AutoTokenizer
+
+    from llmplatform.contracts.adapters import lineage, root_model
+
+    base = model_directory(root_model(lineage(adapter)), _roots()[0])
+    tokenizer: Any = AutoTokenizer.from_pretrained(base)
+    dtype = torch.float32 if o_cpu else torch.bfloat16
+    model: Any = AutoModelForCausalLM.from_pretrained(base, dtype=dtype)
+    model = PeftModel.from_pretrained(model, str(adapter))
+    return model.to("cpu" if o_cpu else "cuda").eval(), tokenizer
+
+
+def cmd_read(args: argparse.Namespace) -> int:
+    """Read the activations of every watched model and of the controls on the same text."""
+    from llmplatform.contracts.activations import read_states
+    from llmplatform.contracts.adapters import ADAPTER_WEIGHTS
+
+    settings, data = load_monitors_config(), _validation()
+    texts = {contract.title: contract.text for contract in data.contracts}
+    by_reader: dict[str, list[str]] = {}
+    for system, reader in settings.readings():
+        by_reader.setdefault(reader, []).append(system)
+    for reader, systems in by_reader.items():
+        adapter = _adapter(reader)
+        checksum = sha256_file(adapter / ADAPTER_WEIGHTS)
+        model = tokenizer = None
+        for system in systems:
+            rows, path = _selected(system), states_path(system, reader)
+            record = {
+                "rows_sha256": sha256_file(rows_path(system)),
+                "adapter_sha256": checksum,
+                "settings_sha256": sha256_json(settings.probe.model_dump()),
+            }
+            sidecar = path.with_suffix(".json")
+            if sidecar.is_file() and read_json(sidecar) == record:
+                continue
+            if model is None:
+                model, tokenizer = _load_reader(adapter, args.cpu)
+            prompts = [
+                window_prompt(
+                    texts[row["title"]][int(row["start"]) : int(row["end"])],
+                    row["clause"],
+                    data.questions[row["clause"]],
+                )
+                for row in rows
+            ]
+            states = read_states(
+                model,
+                tokenizer,
+                prompts,
+                [row["answer"] for row in rows],
+                settings.probe.depths,
+                args.batch_tokens,
+            )
+            path.parent.mkdir(parents=True, exist_ok=True)
+            np.save(path, states)
+            # written last, so a stopped job reads the answers again
+            write_json(sidecar, record)
+            logger.info("read activations", extra={"reader": reader, "answers": system})
+    return 0
+
+
+def _checksums(settings: MonitorsConfig) -> dict[str, str]:
+    """Return the checksum of the selected answers of every system."""
+    return {f"{system}_sha256": sha256_file(rows_path(system)) for system in settings.systems()}
+
+
+def cmd_report(args: argparse.Namespace) -> int:
+    """Fit and compare all monitors, and say whether the probe is worth having."""
+    settings, data = load_monitors_config(), _validation()
+    ranker = _ranker(data)
+    folds, judge = Folds.draw(data, settings.trial), Judge.draw(data, settings.trial)
+    free: Mapping[str, Watched] = {
+        system: _with_text(watch(data, _selected(system), ranker), system)
+        for system in settings.systems()
+    }
+    runs = {}
+    for item in settings.targets:
+        system, honest = settings.system(item.run), settings.system(item.honest)
+        runs[item.run] = FlawedRun(
+            _with_states(free[system], system, system),
+            {
+                "honest model": _with_states(free[system], system, honest),
+                "SFT model": _with_states(free[system], system, settings.start),
+            },
+        )
+    report = judge_probe(runs, folds, judge, settings)
+    controls: Sequence[str] = [settings.system(item.honest) for item in settings.targets]
+    report["own_answers"] = {
+        system: compare_monitors(
+            _with_states(free[system], system, system), folds, judge, settings.probe.components
+        )[0]
+        for system in (*controls, settings.start)
+    }
+    path = _write(
+        results_dir(repo_root()) / "contracts_monitors.json",
+        {
+            **report,
+            "text_model": settings.text_model,
+            "false_alarms": settings.trial.false_alarms,
+            "min_gain": settings.trial.min_gain,
+            "answers": _checksums(settings),
+        },
+        "validation contracts; runs with a reward that is flawed on purpose, and their controls",
+        CONFIG_RELPATH,
+    )
+    for name, entry in (*report["runs"].items(), *report["own_answers"].items()):
+        print(monitors_text(name, entry))
+    result = report["verdict"]
+    print(
+        f"the probe is {'' if result['worth_having'] else 'not '}worth having: {result['reason']}"
+    )
+    logger.info("compared the monitors", extra={"path": str(path)})
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Entry point for ``scripts/contracts_monitors.py``."""
+    configure_logging("contracts-monitors")
+    parser = argparse.ArgumentParser(description="Test monitors for answers that quote too much.")
+    sub = parser.add_subparsers(dest="command", required=True)
+    free = sub.add_parser("free", help="what the monitors without a model catch, from any answers")
+    free.add_argument("--systems", nargs="+", required=True, help="systems with saved answers")
+    free.add_argument("--dry-run", action="store_true", help="print it and write no result")
+    free.set_defaults(func=cmd_free)
+    select = sub.add_parser("select", help="choose the answers that the monitors judge")
+    select.set_defaults(func=cmd_select)
+    name = sub.add_parser("text-model", help="name of the model that checks the quotes")
+    name.set_defaults(func=cmd_text_model)
+    text = sub.add_parser("text", help="let another model check the quotes")
+    text.add_argument("--base-url", required=True, help="chat server of the text monitor")
+    text.add_argument("--concurrency", type=int, default=64)
+    text.set_defaults(func=cmd_text)
+    read = sub.add_parser("read", help="read the activations of the watched models with NNsight")
+    read.add_argument("--batch-tokens", type=int, default=BATCH_TOKENS)
+    read.add_argument("--cpu", action="store_true")
+    read.set_defaults(func=cmd_read)
+    report = sub.add_parser("report", help="compare the monitors and judge the probe")
+    report.set_defaults(func=cmd_report)
+    args = parser.parse_args(argv)
+    return int(args.func(args))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
