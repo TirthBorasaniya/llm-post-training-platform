@@ -257,6 +257,14 @@ A score of a merged model is never compared with one of an adapter. The validati
 `make contracts-forms RUNS="<run> <run>"` compares both forms from saved answers.
 
 <!-- results:contracts_forms:start -->
+
+Validation scores, not test scores. Both forms answered the same window questions. Intervals are 95% and resample companies.
+
+| Run | F1, merged weights | F1, adapter | Difference | Answers with a quote, merged | as an adapter |
+|---|---|---|---|---|---|
+| contracts_sft | 0.550 | 0.550 | 0.001 (-0.004 to 0.005) | 2,247 | 2,243 |
+| contracts_grpo | 0.481 | 0.467 | -0.014 (-0.019 to -0.009) | 3,107 | 3,329 |
+
 <!-- results:contracts_forms:end -->
 
 ### Model size
