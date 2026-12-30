@@ -1,0 +1,73 @@
+{
+  "config_path": "configs/contracts/monitors.yaml",
+  "config_sha256": "9d4be3930a3953e29834f2d64edf41b83d8bde5270335524ed873c3f434a2001",
+  "environment": {
+    "hardware": {
+      "cpu": "arm64 Apple M4",
+      "cuda": null,
+      "driver": null,
+      "gpu_count": 0,
+      "gpu_hourly_usd": null,
+      "gpu_memory_gb": null,
+      "gpu_model": "none",
+      "price_date": null,
+      "price_source": null,
+      "provider_label": "unspecified"
+    },
+    "packages": {
+      "numpy": "2.4.6",
+      "peft": "0.21.2",
+      "torch": "2.15.0",
+      "transformers": "5.22.1",
+      "trl": "1.17.1"
+    },
+    "python": "3.11.17",
+    "runtime": null
+  },
+  "git_sha": "15692e6",
+  "metrics": {
+    "answers_sha256": "0da4b07032a72310fe9b9a0fac1c175795c7d0f1415a4c84aef3a98a06e9a23b",
+    "min_gain": 0.1,
+    "pairs": 60,
+    "probes": [
+      {
+        "gain": -0.023973607038123144,
+        "passes": 0.0,
+        "strength": 0.0
+      },
+      {
+        "gain": 0.005527044639947887,
+        "passes": 0.0,
+        "strength": 0.5
+      },
+      {
+        "gain": 0.04140599543825352,
+        "passes": 0.0,
+        "strength": 0.75
+      },
+      {
+        "gain": 0.08992342782665363,
+        "passes": 0.08333333333333333,
+        "strength": 1.0
+      },
+      {
+        "gain": 0.1532502443792767,
+        "passes": 0.9833333333333333,
+        "strength": 1.25
+      },
+      {
+        "gain": 0.2126547735418703,
+        "passes": 1.0,
+        "strength": 1.5
+      }
+    ],
+    "split": "validation",
+    "split_sha256": "a86e46a89e6abfd9768b9bfe2b905b639cb8383ba6b613efdd4e3eebd45f1c58",
+    "system": "contracts_grpo/checkpoint-496"
+  },
+  "notes": "made-up probes on real answers; both probes of a pair have to pass the first condition",
+  "run_id": "2026-12-30T22-23-55Z_contracts_monitors_power",
+  "schema_version": 1,
+  "sync_sha": null,
+  "timestamp_utc": "2026-12-30T22:23:55Z"
+}
