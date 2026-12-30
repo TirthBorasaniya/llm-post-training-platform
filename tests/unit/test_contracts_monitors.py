@@ -282,6 +282,10 @@ def test_the_probe_is_worth_having_only_when_all_three_conditions_hold(
     for entry in report["runs"].values():
         # two controls, each with the probe as it is and fitted again
         assert len(entry["controls"]) == len(entry["conditions"]["model"]) == 4
+        # and three free monitors, on the run itself and carried over from the other one
+        for name in ("adds", "carries"):
+            compared = [item["against"] for item in entry["conditions"][name]]
+            assert compared == ["plain check", "probabilities", "free"]
         assert abs(entry["shuffled_labels"] - 0.5) < 0.1
         assert entry["text_monitor_adds"]["low"] <= entry["text_monitor_adds"]["value"]
 
@@ -291,7 +295,7 @@ def test_a_gain_has_to_be_large_enough_and_certain() -> None:
 
     def holds(value: float, spread: float) -> bool:
         draws = np.concatenate([[value], value + np.linspace(-spread, spread, 1001)])
-        return bool(condition(judge, draws, 0.10)["holds"])
+        return bool(condition(judge, draws, 0.10, "free")["holds"])
 
     assert holds(0.15, 0.05)
     assert not holds(0.15, 0.20)  # large, and could be nothing

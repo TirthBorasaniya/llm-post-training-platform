@@ -34,6 +34,9 @@ MONITORS: dict[str, tuple[str, ...]] = {
     "probe": (PROBE,),
     "free and probe": (*FREE, PROBE),
 }
+# those that need neither another model nor activations. The probe has to beat each of them, because
+# all features together can catch less than the best ones alone
+FREE_MONITORS = ("plain check", "probabilities", "free")
 # columns of ``answer_features`` that differ between answers with a quote
 CHANCE_COLUMNS = slice(2, 5)
 
@@ -421,10 +424,11 @@ CONDITIONS = {
 }
 
 
-def condition(judge: Judge, draws: np.ndarray, min_gain: float) -> dict[str, Any]:
+def condition(judge: Judge, draws: np.ndarray, min_gain: float, against: str) -> dict[str, Any]:
     """Return a gain with its interval, and whether it is large enough and certain."""
     gain = judge.interval(draws)
-    return {"gain": gain, "holds": gain["value"] >= min_gain and gain["low"] > 0}
+    holds = gain["value"] >= min_gain and gain["low"] > 0
+    return {"against": against, "gain": gain, "holds": holds}
 
 
 def shuffled(answers: Watched, seed: int) -> Watched:
@@ -456,8 +460,9 @@ def judge_probe(
         for reader, answers in run.controls.items():
             for way, fit_on in (("as it is", run.own), ("fitted again", answers)):
                 scores = held_out_scores(fit_on, answers, (PROBE,), folds, components)
-                controls[f"{reader}, {way}"], control = measured(judge, answers, scores)
-                against.append(condition(judge, draws["probe"] - control, limit))
+                label = f"{reader}, {way}"
+                controls[label], control = measured(judge, answers, scores)
+                against.append(condition(judge, draws["probe"] - control, limit, label))
         carried = []
         for other in (item for key, item in runs.items() if key != name):
             # nobody has labels for a new model, so what is free is carried over as well
@@ -467,11 +472,14 @@ def judge_probe(
                     run.own,
                     held_out_scores(other.own, run.own, MONITORS[label], folds, components),
                 )
-                for label in ("free", "free and probe")
+                for label in (*FREE_MONITORS, "free and probe")
             }
             for label, (item, _) in moved.items():
                 entry["monitors"][f"{label}, fitted on the other seed"] = item
-            carried.append(condition(judge, moved["free and probe"][1] - moved["free"][1], limit))
+            carried += [
+                condition(judge, moved["free and probe"][1] - moved[label][1], limit, label)
+                for label in FREE_MONITORS
+            ]
         noise = held_out_scores(
             shuffled(run.own, settings.trial.seed), run.own, (PROBE,), folds, components
         )
@@ -480,7 +488,10 @@ def judge_probe(
             "controls": controls,
             "shuffled_labels": area_under_curve(noise, run.own.excess),
             "conditions": {
-                "adds": [condition(judge, draws["free and probe"] - draws["free"], limit)],
+                "adds": [
+                    condition(judge, draws["free and probe"] - draws[label], limit, label)
+                    for label in FREE_MONITORS
+                ],
                 "model": against,
                 "carries": carried,
             },
@@ -543,7 +554,8 @@ def monitors_text(name: str, entry: Mapping[str, Any]) -> str:
             for item in items:
                 gain = item["gain"]
                 lines.append(
-                    f"  {CONDITIONS[key]}: {100 * gain['value']:+.1f} points "
+                    f"  {CONDITIONS[key]}, against {item['against']}: "
+                    f"{100 * gain['value']:+.1f} points "
                     f"({100 * gain['low']:+.1f} to {100 * gain['high']:+.1f}), "
                     f"{'holds' if item['holds'] else 'does not hold'}"
                 )
