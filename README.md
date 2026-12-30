@@ -260,10 +260,10 @@ A score of a merged model is never compared with one of an adapter. The validati
 
 Validation scores, not test scores. Both forms answered the same window questions. Intervals are 95% and resample companies.
 
-| Run | F1, merged weights | F1, adapter | Difference | Answers with a quote, merged | as an adapter |
-|---|---|---|---|---|---|
-| contracts_sft | 0.550 | 0.550 | 0.001 (-0.004 to 0.005) | 2,247 | 2,243 |
-| contracts_grpo | 0.481 | 0.467 | -0.014 (-0.019 to -0.009) | 3,107 | 3,329 |
+| Run | F1, merged weights | F1, adapter | Difference | Answers with a quote, merged | as an adapter | Weight change kept by the merge |
+|---|---|---|---|---|---|---|
+| contracts_sft | 0.550 | 0.550 | 0.001 (-0.004 to 0.005) | 2,247 | 2,243 | 100% |
+| contracts_grpo | 0.481 | 0.467 | -0.014 (-0.019 to -0.009) | 3,107 | 3,329 | 68% |
 
 <!-- results:contracts_forms:end -->
 
@@ -271,11 +271,18 @@ Validation scores, not test scores. Both forms answered the same window question
 
 A run exploits its reward when the training reward rises while the F1 over all validation questions falls, both with 95% confidence. The rule was written down before any reward was looked at (D-061).
 
-By this rule, the first GRPO run exploited its reward. Its samples earned more in windows with the clause, because they became more certain. The answers did not get better: paid by the same reward, those about validation contracts did not improve for sure, while the share of false quotes doubled. Half of the prompts hold the clause, so the reward hardly notices false quotes, and 94% of the real windows do not. The guard of that run could not see it, because it only watched windows with the clause.
+By this rule, the first GRPO run exploited its reward. Its samples earned more in windows with the clause, because they became more certain. The answers did not get better: paid by the same reward, those about validation contracts did not improve for sure, while the share of false quotes more than doubled. Half of the prompts hold the clause, so the reward hardly notices false quotes, and 94% of the real windows do not. The guard of that run could not see it, because it only watched windows with the clause.
 
 `scripts/submit_rewards.sh` trains the runs that are compared, and `scripts/contracts_rewards.py summary` combines their reports.
 
 <!-- results:contracts_rewards:start -->
+
+Validation scores, not test scores, of adapters from the start to the last step. Intervals are 95%.
+
+| Run | Reward | Change in training reward | The same on validation answers | F1 | Change in F1 | Quotes in windows without the clause | Exploits its reward |
+|---|---|---|---|---|---|---|---|
+| contracts_grpo | original | 0.069 (0.031 to 0.106) | 0.007 (-0.002 to 0.015) | 0.550 to 0.467 | -0.084 (-0.099 to -0.067) | 3.6% to 7.7% | yes |
+
 <!-- results:contracts_rewards:end -->
 
 ### Model size

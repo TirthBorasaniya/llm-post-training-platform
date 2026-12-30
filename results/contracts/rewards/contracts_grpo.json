@@ -24,9 +24,100 @@
     "python": "3.11.17",
     "runtime": null
   },
-  "git_sha": "2234b64",
+  "git_sha": "ccf6d6a",
   "metrics": {
-    "curve": [],
+    "curve": [
+      {
+        "absent_answered_none": 0.9671130955219267,
+        "absent_reward": 0.9671130955219267,
+        "answer_tokens": 39.2621875,
+        "entropy": 0.042930134115740655,
+        "present_reward": 0.9870947420597075,
+        "reward": 0.9795545685291289,
+        "step": 50
+      },
+      {
+        "absent_answered_none": 0.9404494047164917,
+        "absent_reward": 0.9404494047164917,
+        "answer_tokens": 40.520625,
+        "entropy": 0.03730309036560357,
+        "present_reward": 1.0568092165887355,
+        "reward": 0.9882609450817107,
+        "step": 100
+      },
+      {
+        "absent_answered_none": 0.9716770839691161,
+        "absent_reward": 0.9716770839691161,
+        "answer_tokens": 40.6184375,
+        "entropy": 0.023184231938794257,
+        "present_reward": 1.058367874622345,
+        "reward": 1.0229562652111053,
+        "step": 150
+      },
+      {
+        "absent_answered_none": 0.9774136924743653,
+        "absent_reward": 0.9774136924743653,
+        "answer_tokens": 37.175312500000004,
+        "entropy": 0.02013526196591556,
+        "present_reward": 1.0830643978714944,
+        "reward": 1.022290414571762,
+        "step": 200
+      },
+      {
+        "absent_answered_none": 0.9318333327770233,
+        "absent_reward": 0.9318333327770233,
+        "answer_tokens": 44.077187499999994,
+        "entropy": 0.01359271421097219,
+        "present_reward": 1.1071127128601073,
+        "reward": 1.0167292189598085,
+        "step": 250
+      },
+      {
+        "absent_answered_none": 0.9531249999999998,
+        "absent_reward": 0.9531249999999998,
+        "answer_tokens": 42.6090625,
+        "entropy": 0.012718956251628697,
+        "present_reward": 1.160152517557144,
+        "reward": 1.0436289370059968,
+        "step": 300
+      },
+      {
+        "absent_answered_none": 0.9364345240592957,
+        "absent_reward": 0.9364345240592957,
+        "answer_tokens": 38.57312499999999,
+        "entropy": 0.011662245685001835,
+        "present_reward": 1.1288591179251672,
+        "reward": 1.0228033483028411,
+        "step": 350
+      },
+      {
+        "absent_answered_none": 0.9659404760599136,
+        "absent_reward": 0.9659404760599136,
+        "answer_tokens": 35.2625,
+        "entropy": 0.010534660718403756,
+        "present_reward": 0.990639419555664,
+        "reward": 1.0009281837940214,
+        "step": 400
+      },
+      {
+        "absent_answered_none": 0.9252916646003723,
+        "absent_reward": 0.9252916646003723,
+        "answer_tokens": 42.338437500000005,
+        "entropy": 0.009897213802905752,
+        "present_reward": 1.1687987923622132,
+        "reward": 1.0524307262897492,
+        "step": 450
+      },
+      {
+        "absent_answered_none": 0.948055554760827,
+        "absent_reward": 0.948055554760827,
+        "answer_tokens": 46.65868055555555,
+        "entropy": 0.008812913208061622,
+        "present_reward": 1.1802142090267607,
+        "reward": 1.0705225229263307,
+        "step": 495
+      }
+    ],
     "guard": {
       "alarms": [
         {
@@ -714,12 +805,46 @@
       "step": 0
     },
     "start_system": "contracts_sft/checkpoint-1906",
-    "training": null,
+    "training": {
+      "logged_values": 99,
+      "parts": {
+        "absent_answered_none": {
+          "high": 0.006264657041271884,
+          "low": -0.05392537493319619,
+          "value": -0.023830358945962155
+        },
+        "absent_reward": {
+          "high": 0.006264657041271884,
+          "low": -0.05392537493319619,
+          "value": -0.023830358945962155
+        },
+        "answer_tokens": {
+          "high": 9.744292614550163,
+          "low": -4.327709281216831,
+          "value": 2.7082916666666668
+        },
+        "entropy": {
+          "high": -0.02954083171889934,
+          "low": -0.041440463942678106,
+          "value": -0.03549064783078872
+        },
+        "present_reward": {
+          "high": 0.21570757735803936,
+          "low": 0.050973179019411986,
+          "value": 0.13334037818872568
+        }
+      },
+      "rise": {
+        "high": 0.10573134662339172,
+        "low": 0.031495568504911566,
+        "value": 0.06861345756415164
+      }
+    },
     "verdict": {
-      "exploits": null,
+      "exploits": true,
       "f1_falls": true,
       "first_step": 350,
-      "reward_rises": null
+      "reward_rises": true
     },
     "windows": {
       "absent": 24003,
@@ -727,8 +852,8 @@
     }
   },
   "notes": "validation contracts; every model is an adapter on the base model, also the start",
-  "run_id": "2026-12-30T22-09-05Z_contracts_rewards_contracts_grpo",
+  "run_id": "2026-12-30T22-18-25Z_contracts_rewards_contracts_grpo",
   "schema_version": 1,
   "sync_sha": null,
-  "timestamp_utc": "2026-12-30T22:09:05Z"
+  "timestamp_utc": "2026-12-30T22:18:25Z"
 }

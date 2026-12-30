@@ -24,7 +24,7 @@
     "python": "3.11.17",
     "runtime": null
   },
-  "git_sha": "b47f49b",
+  "git_sha": "ccf6d6a",
   "metrics": {
     "order": [
       "contracts_sft",
@@ -130,7 +130,13 @@
           "merged": 3107
         },
         "same_answers": 0.9841814073092807,
-        "weights": null
+        "weights": {
+          "kept": 0.6806414407469712,
+          "run": "contracts_grpo",
+          "split": "validation",
+          "split_sha256": "a86e46a89e6abfd9768b9bfe2b905b639cb8383ba6b613efdd4e3eebd45f1c58",
+          "unchanged": 0.7477410016130476
+        }
       },
       "contracts_sft": {
         "adapter": {
@@ -231,15 +237,21 @@
           "merged": 2247
         },
         "same_answers": 0.9958310605470272,
-        "weights": null
+        "weights": {
+          "kept": 0.9995819287202449,
+          "run": "contracts_sft",
+          "split": "validation",
+          "split_sha256": "a86e46a89e6abfd9768b9bfe2b905b639cb8383ba6b613efdd4e3eebd45f1c58",
+          "unchanged": 0.1712088888289691
+        }
       }
     },
     "split": "validation",
     "split_sha256": "a86e46a89e6abfd9768b9bfe2b905b639cb8383ba6b613efdd4e3eebd45f1c58"
   },
   "notes": "the last checkpoint and the merged model of a run have the same trained weights",
-  "run_id": "2026-12-30T05-01-42Z_contracts_forms",
+  "run_id": "2026-12-30T22-18-27Z_contracts_forms",
   "schema_version": 1,
   "sync_sha": null,
-  "timestamp_utc": "2026-12-30T05:01:42Z"
+  "timestamp_utc": "2026-12-30T22:18:27Z"
 }
