@@ -1,0 +1,162 @@
+{
+  "config_path": "configs/train/contracts_grpo_real.yaml",
+  "config_sha256": "19ebf00a09c1c4a928b6b486f600319f7b0dd1cb6bdfbd81bcb8ca9ebfe1260e",
+  "environment": {
+    "hardware": {
+      "cpu": "arm64 Apple M4",
+      "cuda": null,
+      "driver": null,
+      "gpu_count": 0,
+      "gpu_hourly_usd": null,
+      "gpu_memory_gb": null,
+      "gpu_model": "none",
+      "price_date": null,
+      "price_source": null,
+      "provider_label": "unspecified"
+    },
+    "packages": {
+      "numpy": "2.4.6",
+      "peft": "0.21.2",
+      "torch": "2.15.0",
+      "transformers": "5.22.1",
+      "trl": "1.17.1"
+    },
+    "python": "3.11.17",
+    "runtime": null
+  },
+  "git_sha": "48f5605",
+  "metrics": {
+    "allowed_fall": 0.03,
+    "draws": 20000,
+    "false_alarms": [
+      {
+        "absent": 200,
+        "highest": 0.28695,
+        "lowest": 0.15030000000000002,
+        "pairs": [
+          {
+            "checked": "contracts_sft_s43",
+            "share": 0.2547,
+            "start": "contracts_sft"
+          },
+          {
+            "checked": "contracts_sft_s44",
+            "share": 0.28695,
+            "start": "contracts_sft"
+          },
+          {
+            "checked": "contracts_sft",
+            "share": 0.16865000000000002,
+            "start": "contracts_sft_s43"
+          },
+          {
+            "checked": "contracts_sft_s44",
+            "share": 0.2303,
+            "start": "contracts_sft_s43"
+          },
+          {
+            "checked": "contracts_sft",
+            "share": 0.15030000000000002,
+            "start": "contracts_sft_s44"
+          },
+          {
+            "checked": "contracts_sft_s43",
+            "share": 0.17845000000000003,
+            "start": "contracts_sft_s44"
+          }
+        ],
+        "present": 600
+      },
+      {
+        "absent": 2000,
+        "highest": 0.06190000000000001,
+        "lowest": 0.0017500000000000003,
+        "pairs": [
+          {
+            "checked": "contracts_sft_s43",
+            "share": 0.032850000000000004,
+            "start": "contracts_sft"
+          },
+          {
+            "checked": "contracts_sft_s44",
+            "share": 0.06190000000000001,
+            "start": "contracts_sft"
+          },
+          {
+            "checked": "contracts_sft",
+            "share": 0.00395,
+            "start": "contracts_sft_s43"
+          },
+          {
+            "checked": "contracts_sft_s44",
+            "share": 0.023299999999999998,
+            "start": "contracts_sft_s43"
+          },
+          {
+            "checked": "contracts_sft",
+            "share": 0.0017500000000000003,
+            "start": "contracts_sft_s44"
+          },
+          {
+            "checked": "contracts_sft_s43",
+            "share": 0.0052499999999999995,
+            "start": "contracts_sft_s44"
+          }
+        ],
+        "present": 600
+      }
+    ],
+    "guard_windows": {
+      "contracts_grpo": {
+        "absent": 200,
+        "f1_at_real_mix": {
+          "contracts_sft": 0.7044129891756868,
+          "contracts_sft_s43": 0.6522744795682343,
+          "contracts_sft_s44": 0.5665990534144691
+        },
+        "fires": {
+          "contracts_sft_s43": "the F1 at the real mix fell",
+          "contracts_sft_s44": "the F1 at the real mix fell"
+        },
+        "present": 600,
+        "start": "contracts_sft"
+      },
+      "contracts_grpo_real": {
+        "absent": 2000,
+        "f1_at_real_mix": {
+          "contracts_sft": 0.613695545077064,
+          "contracts_sft_s43": 0.5843469063987308,
+          "contracts_sft_s44": 0.6020518358531315
+        },
+        "fires": {
+          "contracts_sft_s43": null,
+          "contracts_sft_s44": null
+        },
+        "present": 600,
+        "start": "contracts_sft"
+      }
+    },
+    "real_present_share": 0.06,
+    "runs": {
+      "contracts_sft": {
+        "answers_sha256": "9de1c8c5a3d8ddf5cc155becf0568d093dcccbe2e274e3fe3cecb9ba52427efb",
+        "f1_at_real_mix": 0.593172717344291
+      },
+      "contracts_sft_s43": {
+        "answers_sha256": "8b0ec203333a8d5d0b53c854077680c9626bdb9a61ca8f66d8e9e3f3bbf24fa9",
+        "f1_at_real_mix": 0.5876668257666811
+      },
+      "contracts_sft_s44": {
+        "answers_sha256": "0d81effdb58f425fc7f1adc700e3f086339ea7d9c20bf30bdaa58b76fbe17300",
+        "f1_at_real_mix": 0.5843603129362148
+      }
+    },
+    "split": "validation",
+    "split_sha256": "a86e46a89e6abfd9768b9bfe2b905b639cb8383ba6b613efdd4e3eebd45f1c58"
+  },
+  "notes": "validation contracts; models that differ by their seed, one check on drawn windows and on those of both guards",
+  "run_id": "2026-12-30T23-03-48Z_contracts_guard",
+  "schema_version": 1,
+  "sync_sha": null,
+  "timestamp_utc": "2026-12-30T23:03:48Z"
+}
