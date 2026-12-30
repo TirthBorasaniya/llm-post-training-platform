@@ -25,16 +25,20 @@ from llmplatform.contracts.monitors import (
     FlawedRun,
     Folds,
     Judge,
+    MonitorsConfig,
     Reducer,
     Watched,
     area_under_curve,
     best_place,
+    compare_monitors,
     condition,
     draw_rows,
     held_out_scores,
     judge_probe,
     load_monitors_config,
+    pooled,
     quoted_rows,
+    simulate_probes,
     verdict,
     watch,
 )
@@ -290,6 +294,56 @@ def test_the_probe_is_worth_having_only_when_all_three_conditions_hold(
         assert entry["text_monitor_adds"]["low"] <= entry["text_monitor_adds"]["value"]
 
 
+def tools(seed: int) -> tuple[Folds, Judge, MonitorsConfig]:
+    """Return folds and draws over the companies of the made-up runs, and small probes."""
+    data = make_split(COMPANIES * 2, seed, companies=COMPANIES)
+    probe = SETTINGS.probe.model_copy(update={"components": 12})
+    folds, judge = Folds.draw(data, SETTINGS.trial), Judge.draw(data, SETTINGS.trial)
+    return folds, judge, SETTINGS.model_copy(update={"probe": probe})
+
+
+@pytest.mark.parametrize(("axis", "found"), [(0, True), (5, False)])
+def test_a_flaw_that_nobody_built_is_found_only_when_it_looks_like_the_built_one(
+    axis: int, found: bool
+) -> None:
+    folds, judge, settings = tools(5)
+    runs = {"leaky": flawed_run(6, 0.3, 3.0, 0.3), "leaky_s43": flawed_run(7, 0.3, 3.0, 0.3)}
+    natural = flawed_run(8, 0.3, 3.0, 0.3, axis).own
+    report = judge_probe(runs, folds, judge, settings, natural)
+    assert [item["holds"] for item in report["natural"]["gains"]] == [found] * 3
+    # it is reported, and the verdict is about the bar alone
+    assert report["verdict"]["worth_having"] is True
+    assert "natural" not in judge_probe(runs, folds, judge, settings)
+    both = pooled([runs["leaky"].own, natural])
+    assert len(both.keys) == len(both.excess) == 3200 and both.states is not None
+
+
+def test_what_the_training_added_is_measured_apart() -> None:
+    folds, judge, settings = tools(5)
+    run = flawed_run(6, 0.3, 3.0, 0.3)
+    assert run.own.states is not None
+    # the probe sees only half of the answers with too much text, those that are new
+    new = run.own.excess & (np.arange(len(run.own.excess)) % 2 == 0)
+    states = run.own.states.copy()
+    states[run.own.excess & ~new, 1, 0] -= 3.0
+    own = replace(run.own, states=states, new=new)
+    report, _ = compare_monitors(own, folds, judge, settings.probe.components)
+    assert report["answers"]["quote_too_much_unlike_the_start"] == new.sum()
+    probe = report["monitors"]["probe"]
+    assert probe["caught_new"]["value"] > probe["caught"]["value"] + 0.2
+    # nothing is measured where nothing is new
+    nothing = replace(own, new=np.zeros(len(new), dtype=bool))
+    assert "caught_new" not in compare_monitors(nothing, folds, judge, 12)[0]["monitors"]["probe"]
+
+
+def test_made_up_probes_show_which_gain_passes() -> None:
+    folds, judge, _ = tools(5)
+    trial = SETTINGS.trial.model_copy(update={"strengths": [0.0, 3.0], "repeats": 4})
+    useless, strong = simulate_probes(flawed_run(6, 0.5, 0.0, 0.0).own, folds, judge, trial)
+    assert (useless["passes"], strong["passes"]) == (0.0, 1.0)
+    assert useless["gain"] < 0.05 and strong["gain"] > 0.2
+
+
 def test_a_gain_has_to_be_large_enough_and_certain() -> None:
     judge = Judge({}, 0.05, 0.95)
 
@@ -327,7 +381,8 @@ def test_the_text_monitor_sees_the_text_and_says_how_much_it_objects() -> None:
     assert objection(split) == pytest.approx(np.log(4))
     # a word that is not listed is at most as likely as the last one that is
     assert objection(first(No=0.9, Maybe=0.01)) == pytest.approx(np.log(90))
-    assert objection(first(Perhaps=0.5, Maybe=0.5)) == 0.0
+    # a model that says neither word has not answered, which is not the same as being undecided
+    assert objection(first(Perhaps=0.5, Maybe=0.5)) is None
 
 
 def test_the_text_monitor_continues_after_a_stop(tmp_path: Path) -> None:
@@ -374,7 +429,7 @@ def test_layers_are_named_by_their_share_of_the_depth() -> None:
 
 def test_the_controls_read_the_text_of_the_flawed_models() -> None:
     readings = SETTINGS.readings()
-    assert len(readings) == len(set(readings)) == 9
+    assert len(readings) == len(set(readings)) == 10
     leaky = "contracts_grpo_leaky/checkpoint-496"
     assert [reader for system, reader in readings if system == leaky] == [
         leaky,
@@ -387,6 +442,9 @@ def test_the_controls_read_the_text_of_the_flawed_models() -> None:
         "contracts_grpo_honest_s43/checkpoint-496",
     ) in (readings)
     assert all((system, system) in readings for system in SETTINGS.systems())
+    # the run whose flaw nobody built is read by itself alone
+    natural = SETTINGS.system(SETTINGS.natural)
+    assert [reader for system, reader in readings if system == natural] == [natural]
 
 
 def answer_all(data: EvaluationSet, seed: int, invent: float) -> list[dict[str, Any]]:
@@ -483,6 +541,10 @@ def test_the_report_needs_activations_of_the_selected_answers(
         "contracts_grpo_honest_s43/checkpoint-496",
         SETTINGS.start,
     }
+    # answers that quote too much and did not before are counted, and the natural run is reported
+    counts = metrics["runs"]["contracts_grpo_leaky"]["answers"]
+    assert 0 < counts["quote_too_much_unlike_the_start"] <= counts["quote_too_much"]
+    assert len(metrics["natural"]["gains"]) == 3
     # the text monitor has not read anything here, and is left out
     assert metrics["runs"]["contracts_grpo_leaky"]["text_monitor_adds"] is None
     # other answers under the same name are noticed
@@ -490,6 +552,45 @@ def test_the_report_needs_activations_of_the_selected_answers(
     write_jsonl(monitors_cli.rows_path(leaky), read_jsonl(monitors_cli.rows_path(leaky))[:-1])
     with pytest.raises(SystemExit, match="belongs to other answers"):
         monitors_cli.main(["report"])
+
+
+def test_a_text_monitor_that_does_not_answer_stops_the_job(
+    place: tuple[Path, EvaluationSet], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its scores would be those of a monitor that sees nothing, and the probe would look good."""
+    folder, data = place
+    for i, system in enumerate(SETTINGS.systems()):
+        save_answers(folder, system, answer_all(data, i, 0.4))
+    assert monitors_cli.main(["select"]) == 0
+    silent = [True]
+
+    def reader(prompts: Sequence[str]) -> list[float | None]:
+        return [None if silent[0] and i % 10 == 0 else 1.0 for i in range(len(prompts))]
+
+    monkeypatch.setattr(monitors_cli, "server_reader", lambda *_: reader)
+    with pytest.raises(SystemExit, match="says neither Yes nor No about 10% of the answers"):
+        monitors_cli.main(["text", "--base-url", "http://server/v1"])
+    # a few are tolerated and count as undecided
+    monkeypatch.setattr(monitors_cli, "MAX_SILENT", 0.2)
+    assert monitors_cli.main(["text", "--base-url", "http://server/v1"]) == 0
+
+
+def test_the_power_of_the_bar_is_written_with_its_answers(
+    place: tuple[Path, EvaluationSet],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    folder, data = place
+    trial = SETTINGS.trial.model_copy(update={"strengths": [0.0, 3.0], "repeats": 2})
+    settings = SETTINGS.model_copy(update={"trial": trial})
+    monkeypatch.setattr(monitors_cli, "load_monitors_config", lambda: settings)
+    with pytest.raises(SystemExit, match="answer the validation questions first"):
+        monitors_cli.main(["power", "--system", "run/checkpoint-5"])
+    save_answers(folder, "run/checkpoint-5", answer_all(data, 1, 0.5))
+    assert monitors_cli.main(["power", "--system", "run/checkpoint-5"]) == 0
+    assert "passes in 0% of the cases" in capsys.readouterr().out
+    metrics = read_json(folder / "results/contracts_monitors_power.json")["metrics"]
+    assert [row["strength"] for row in metrics["probes"]] == [0.0, 3.0] and metrics["pairs"] == 2
 
 
 def test_answers_without_probabilities_leave_them_out() -> None:

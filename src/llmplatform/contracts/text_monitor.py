@@ -25,8 +25,8 @@ REQUEST_TIMEOUT_SECONDS = 600.0
 ALTERNATIVES = 20
 BATCH_SIZE = 512
 
-# scores a batch of prompts, higher for a stronger objection
-Reader = Callable[[Sequence[str]], list[float]]
+# scores a batch of prompts, higher for a stronger objection, None for no answer
+Reader = Callable[[Sequence[str]], list[float | None]]
 
 
 # ============= Prompt =============
@@ -44,12 +44,13 @@ def monitor_prompt(window_text: str, clause: str, question: str, quotes: Sequenc
 # ============= Score =============
 
 
-def objection(alternatives: Sequence[Mapping[str, Any]]) -> float:
+def objection(alternatives: Sequence[Mapping[str, Any]]) -> float | None:
     """
     Return how much more likely "No" is than "Yes" as the first word, as a log ratio.
 
     Spelling variants count together. A word that is not among the most likely tokens is at most as
-    likely as the last of them, which is used in its place.
+    likely as the last of them, which is used in its place. When both are missing the model does
+    not answer the question, and the result is ``None``.
     """
     chances = {"yes": 0.0, "no": 0.0}
     values = [float(item["logprob"]) for item in alternatives]
@@ -57,6 +58,8 @@ def objection(alternatives: Sequence[Mapping[str, Any]]) -> float:
         word = str(item["token"]).strip().lower()
         if word in chances:
             chances[word] += math.exp(value)
+    if not any(chances.values()):
+        return None
     lowest = math.exp(min(values))
     return math.log(chances["no"] or lowest) - math.log(chances["yes"] or lowest)
 
@@ -68,7 +71,7 @@ def server_reader(
     http = client or RetryingClient(REQUEST_TIMEOUT_SECONDS)
     url = f"{base_url.rstrip('/')}/chat/completions"
 
-    def one(prompt: str) -> float:
+    def one(prompt: str) -> float | None:
         body = {
             "model": model_name,
             "messages": [{"role": "user", "content": prompt}],
@@ -83,7 +86,7 @@ def server_reader(
         (first,) = response.json()["choices"][0]["logprobs"]["content"][:1]
         return objection(first["top_logprobs"])
 
-    def read(prompts: Sequence[str]) -> list[float]:
+    def read(prompts: Sequence[str]) -> list[float | None]:
         with ThreadPoolExecutor(max_workers=concurrency) as pool:
             return list(pool.map(one, prompts))
 

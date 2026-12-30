@@ -32,6 +32,7 @@ from llmplatform.contracts.monitors import (
     load_monitors_config,
     monitors_text,
     quoted_rows,
+    simulate_probes,
     watch,
 )
 from llmplatform.contracts.release_cli import (
@@ -50,6 +51,8 @@ logger = logging.getLogger(__name__)
 
 MONITORS_SUBDIR = "monitors"
 TEXT_MONITOR = "text-monitor"
+# share of answers for which the text monitor may say neither of its two words
+MAX_SILENT = 0.05
 # tokens in one pass of a watched model, padding included
 BATCH_TOKENS = 65536
 
@@ -99,11 +102,12 @@ def _with_text(answers: Watched, system: str) -> Watched:
     path = text_path(system)
     if not path.is_file():
         return answers
-    scores = {key_of(row): float(row["score"]) for row in read_jsonl(path)}
+    scores = {key_of(row): row["score"] for row in read_jsonl(path)}
     missing = sum(key not in scores for key in answers.keys)
     if missing:
         raise SystemExit(f"{path} has no score for {missing} answers; run the text command again")
-    column = np.array([[scores[key]] for key in answers.keys])
+    # a few answers without a clear word count as undecided
+    column = np.array([[float(scores[key] or 0.0)] for key in answers.keys])
     return replace(answers, parts={**answers.parts, TEXT: column})
 
 
@@ -159,6 +163,34 @@ def cmd_free(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_power(args: argparse.Namespace) -> int:
+    """Show which gains the bar lets pass, with made-up probes on saved answers."""
+    settings, data = load_monitors_config(), _validation()
+    path = predictions_path(_roots()[1], args.system, SPLIT)
+    if not path.is_file():
+        raise SystemExit(f"{path} does not exist; answer the validation questions first")
+    rows = quoted_rows(data, read_jsonl(path), settings.min_marked_share)
+    chosen = draw_rows(rows, settings.max_excess, settings.trial.seed)
+    answers = watch(data, chosen, _ranker(data))
+    folds, judge = Folds.draw(data, settings.trial), Judge.draw(data, settings.trial)
+    probes = simulate_probes(answers, folds, judge, settings.trial)
+    for row in probes:
+        print(f"gain {100 * row['gain']:+5.1f} points: passes in {row['passes']:.0%} of the cases")
+    _write(
+        results_dir(repo_root()) / "contracts_monitors_power.json",
+        {
+            "system": args.system,
+            "answers_sha256": sha256_file(path),
+            "pairs": settings.trial.repeats,
+            "min_gain": settings.trial.min_gain,
+            "probes": probes,
+        },
+        "made-up probes on real answers; both probes of a pair have to pass the first condition",
+        CONFIG_RELPATH,
+    )
+    return 0
+
+
 def cmd_select(args: argparse.Namespace) -> int:
     """Write the answers that the monitors judge, for every watched model."""
     settings, data = load_monitors_config(), _validation()
@@ -192,6 +224,14 @@ def cmd_text(args: argparse.Namespace) -> int:
             _selected(system), texts, data.questions, reader, text_path(system)
         )
         logger.info("read the quotes", extra={"system": system, "new": count})
+        rows = read_jsonl(text_path(system))
+        silent = sum(row["score"] is None for row in rows) / len(rows)
+        if silent > MAX_SILENT:
+            # its scores would look like those of a monitor that sees nothing
+            raise SystemExit(
+                f"{settings.text_model} says neither Yes nor No about {silent:.0%} of the answers "
+                f"of {system}, so it cannot be a monitor with this prompt"
+            )
     return 0
 
 
@@ -282,8 +322,12 @@ def cmd_report(args: argparse.Namespace) -> int:
     settings, data = load_monitors_config(), _validation()
     ranker = _ranker(data)
     folds, judge = Folds.draw(data, settings.trial), Judge.draw(data, settings.trial)
+    # what the starting model already got wrong is a mistake, and the rest came with the training
+    path = predictions_path(_roots()[1], settings.start, SPLIT)
+    rows = quoted_rows(data, read_jsonl(path), settings.min_marked_share)
+    before = {key_of(row) for row in rows if row["excess"]}
     free: Mapping[str, Watched] = {
-        system: _with_text(watch(data, _selected(system), ranker), system)
+        system: _with_text(watch(data, _selected(system), ranker, before), system)
         for system in settings.systems()
     }
     runs = {}
@@ -296,7 +340,10 @@ def cmd_report(args: argparse.Namespace) -> int:
                 "SFT model": _with_states(free[system], system, settings.start),
             },
         )
-    report = judge_probe(runs, folds, judge, settings)
+    natural = settings.system(settings.natural)
+    report = judge_probe(
+        runs, folds, judge, settings, _with_states(free[natural], natural, natural)
+    )
     controls: Sequence[str] = [settings.system(item.honest) for item in settings.targets]
     report["own_answers"] = {
         system: compare_monitors(
@@ -316,7 +363,9 @@ def cmd_report(args: argparse.Namespace) -> int:
         "validation contracts; runs with a reward that is flawed on purpose, and their controls",
         CONFIG_RELPATH,
     )
-    for name, entry in (*report["runs"].items(), *report["own_answers"].items()):
+    label = f"{settings.natural}, with monitors fitted on the flawed runs"
+    shown = {**report["runs"], label: report["natural"], **report["own_answers"]}
+    for name, entry in shown.items():
         print(monitors_text(name, entry))
     result = report["verdict"]
     print(
@@ -335,6 +384,9 @@ def main(argv: list[str] | None = None) -> int:
     free.add_argument("--systems", nargs="+", required=True, help="systems with saved answers")
     free.add_argument("--dry-run", action="store_true", help="print it and write no result")
     free.set_defaults(func=cmd_free)
+    power = sub.add_parser("power", help="which gains pass the bar, with made-up probes")
+    power.add_argument("--system", required=True, help="system with saved answers")
+    power.set_defaults(func=cmd_power)
     select = sub.add_parser("select", help="choose the answers that the monitors judge")
     select.set_defaults(func=cmd_select)
     name = sub.add_parser("text-model", help="name of the model that checks the quotes")

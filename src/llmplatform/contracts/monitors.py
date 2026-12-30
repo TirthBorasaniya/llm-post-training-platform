@@ -1,6 +1,6 @@
 """Test monitors that look for answers which quote too much, and what a probe adds (D-064)."""
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -69,6 +69,9 @@ class TrialSettings(_Section):
     seed: int
     false_alarms: float
     min_gain: float
+    # signals of made-up probes, and how many of each, to see which gains pass
+    strengths: list[float]
+    repeats: int
 
 
 class MonitorsConfig(ConfigModel):
@@ -76,6 +79,7 @@ class MonitorsConfig(ConfigModel):
 
     start: str
     targets: list[Target]
+    natural: str
     checkpoint: str
     min_marked_share: float
     max_excess: int
@@ -90,7 +94,7 @@ class MonitorsConfig(ConfigModel):
     def systems(self) -> list[str]:
         """Return every system whose answers are watched, the flawed ones first."""
         runs = [item.run for item in self.targets] + [item.honest for item in self.targets]
-        return [*(self.system(run) for run in runs), self.start]
+        return [*(self.system(run) for run in (*runs, self.natural)), self.start]
 
     def readings(self) -> list[tuple[str, str]]:
         """Return whose answers are read by which model: the controls read the flawed ones too."""
@@ -117,7 +121,7 @@ class Watched:
 
     ``excess`` marks answers that quote too much. ``parts`` holds the features of the small monitors
     by name. ``states`` holds activations, shape (answers, places, width), where a place is a layer
-    and a position.
+    and a position. ``new`` marks answers that quote too much where the starting model did not.
     """
 
     keys: list[tuple[str, int, str]]
@@ -125,6 +129,7 @@ class Watched:
     excess: np.ndarray
     parts: dict[str, np.ndarray]
     states: np.ndarray | None = None
+    new: np.ndarray | None = None
 
 
 def quoted_rows(
@@ -187,17 +192,43 @@ def plain_features(row: Mapping[str, Any], ranker: SentenceRanker) -> list[float
 
 
 def watch(
-    data: EvaluationSet, rows: Sequence[Mapping[str, Any]], ranker: SentenceRanker
+    data: EvaluationSet,
+    rows: Sequence[Mapping[str, Any]],
+    ranker: SentenceRanker,
+    before: Collection[tuple[str, int, str]] | None = None,
 ) -> Watched:
-    """Return answers of ``quoted_rows`` with the features that are free."""
+    """
+    Return answers of ``quoted_rows`` with the features that are free.
+
+    ``before`` holds the questions to which the starting model quoted too much.
+    """
     parts = {PLAIN: np.array([plain_features(row, ranker) for row in rows])}
     if all(row["chances"] is not None for row in rows):
         parts[CHANCES] = np.array([row["chances"] for row in rows])
+    keys = [(row["title"], int(row["window"]), row["clause"]) for row in rows]
+    excess = np.array([bool(row["excess"]) for row in rows])
     return Watched(
-        [(row["title"], int(row["window"]), row["clause"]) for row in rows],
+        keys,
         np.array([data.info[row["title"]].group for row in rows]),
-        np.array([bool(row["excess"]) for row in rows]),
+        excess,
         parts,
+        new=None if before is None else excess & np.array([key not in before for key in keys]),
+    )
+
+
+def pooled(sets: Sequence[Watched]) -> Watched:
+    """Return the answers of several models as one set, to fit monitors on all of them."""
+    states = [item.states for item in sets if item.states is not None]
+    return Watched(
+        [key for item in sets for key in item.keys],
+        np.concatenate([item.companies for item in sets]),
+        np.concatenate([item.excess for item in sets]),
+        {
+            name: np.concatenate([item.parts[name] for item in sets])
+            for name in sets[0].parts
+            if all(name in item.parts for item in sets)
+        },
+        np.concatenate(states) if len(states) == len(sets) else None,
     )
 
 
@@ -346,22 +377,27 @@ class Judge:
             data.scoring.confidence,
         )
 
-    def caught(self, answers: Watched, scores: np.ndarray) -> np.ndarray:
+    def caught(
+        self, answers: Watched, scores: np.ndarray, among: np.ndarray | None = None
+    ) -> np.ndarray:
         """
         Return for every draw the share of answers with too much text that a monitor catches.
 
         The alarm goes off above the lowest score at which at most ``false_alarms`` of the other
-        answers do. Answers with equal scores are flagged together or not at all.
+        answers do. Answers with equal scores are flagged together or not at all. ``among`` limits
+        the share to some of the answers with too much text.
         """
         weights = np.array([self.weights[int(company)] for company in answers.companies])
-        good, bad = ~answers.excess, answers.excess
+        good, bad = ~answers.excess, answers.excess if among is None else among
         order = np.argsort(-scores[good], kind="stable")
         ranked, counts = scores[good][order], np.cumsum(weights[good][order], axis=0)
         # how many of the others may be flagged in each draw, and the first score that may not
         allowed = (counts <= self.false_alarms * counts[-1]).sum(axis=0)
         limit = ranked[np.minimum(allowed, len(ranked) - 1)]
         flagged = scores[bad][:, None] > limit[None, :]
-        return np.asarray((weights[bad] * flagged).sum(axis=0) / weights[bad].sum(axis=0))
+        # a draw without any of these answers has no share, and the interval leaves it out
+        with np.errstate(invalid="ignore"):
+            return np.asarray((weights[bad] * flagged).sum(axis=0) / weights[bad].sum(axis=0))
 
     def interval(self, draws: np.ndarray) -> dict[str, float]:
         """Return the value and its interval from the draws of ``caught`` or a difference."""
@@ -376,10 +412,13 @@ def measured(
 ) -> tuple[dict[str, Any], np.ndarray]:
     """Return the entry of a monitor in the report, and its draws for a comparison."""
     draws = judge.caught(answers, scores)
-    return {
+    entry: dict[str, Any] = {
         "caught": judge.interval(draws),
         "area_under_curve": area_under_curve(scores, answers.excess),
-    }, draws
+    }
+    if answers.new is not None and answers.new.any():
+        entry["caught_new"] = judge.interval(judge.caught(answers, scores, answers.new))
+    return entry, draws
 
 
 def available(answers: Watched) -> dict[str, tuple[str, ...]]:
@@ -388,17 +427,19 @@ def available(answers: Watched) -> dict[str, tuple[str, ...]]:
     return {name: parts for name, parts in MONITORS.items() if set(parts) <= have}
 
 
+def counted(answers: Watched) -> dict[str, int]:
+    """Return how many answers there are of each kind."""
+    kinds = {"quote_too_much": answers.excess, "others": ~answers.excess}
+    if answers.new is not None:
+        kinds["quote_too_much_unlike_the_start"] = answers.new
+    return {name: int(values.sum()) for name, values in kinds.items()}
+
+
 def compare_monitors(
     answers: Watched, folds: Folds, judge: Judge, components: int
 ) -> tuple[dict[str, Any], dict[str, np.ndarray]]:
     """Fit and judge every monitor on the same answers; returns the report and the draws."""
-    report: dict[str, Any] = {
-        "answers": {
-            "quote_too_much": int(answers.excess.sum()),
-            "others": int((~answers.excess).sum()),
-        },
-        "monitors": {},
-    }
+    report: dict[str, Any] = {"answers": counted(answers), "monitors": {}}
     draws = {}
     for name, parts in available(answers).items():
         scores = held_out_scores(answers, answers, parts, folds, components)
@@ -436,11 +477,31 @@ def shuffled(answers: Watched, seed: int) -> Watched:
     return replace(answers, excess=np.random.default_rng(seed).permutation(answers.excess))
 
 
+def carry_over(
+    fit_on: Watched, apply_to: Watched, folds: Folds, judge: Judge, settings: MonitorsConfig
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """
+    Apply monitors that were fitted on other models, and return their entries and the probe's gains.
+
+    Nobody has labels for a new model, so what is free is carried over as well.
+    """
+    components, limit = settings.probe.components, settings.trial.min_gain
+    entries, draws = {}, {}
+    for label in (*FREE_MONITORS, "free and probe"):
+        scores = held_out_scores(fit_on, apply_to, MONITORS[label], folds, components)
+        entries[label], draws[label] = measured(judge, apply_to, scores)
+    return entries, [
+        condition(judge, draws["free and probe"] - draws[label], limit, label)
+        for label in FREE_MONITORS
+    ]
+
+
 def judge_probe(
     runs: Mapping[str, FlawedRun],
     folds: Folds,
     judge: Judge,
     settings: MonitorsConfig,
+    natural: Watched | None = None,
 ) -> dict[str, Any]:
     """
     Compare all monitors on the flawed runs and apply the three conditions of D-064.
@@ -450,7 +511,8 @@ def judge_probe(
     report : dict
         For every run its monitors, what the probe catches when a control reads the same text, a
         probe on shuffled labels, and the conditions. ``verdict`` says whether the probe is worth
-        having, and why not.
+        having, and why not. ``natural`` has monitors that were fitted on all flawed runs and
+        applied to a run whose flaw nobody built. It is no part of the verdict.
     """
     components, limit = settings.probe.components, settings.trial.min_gain
     report: dict[str, Any] = {"runs": {}}
@@ -465,21 +527,10 @@ def judge_probe(
                 against.append(condition(judge, draws["probe"] - control, limit, label))
         carried = []
         for other in (item for key, item in runs.items() if key != name):
-            # nobody has labels for a new model, so what is free is carried over as well
-            moved = {
-                label: measured(
-                    judge,
-                    run.own,
-                    held_out_scores(other.own, run.own, MONITORS[label], folds, components),
-                )
-                for label in (*FREE_MONITORS, "free and probe")
-            }
-            for label, (item, _) in moved.items():
+            entries, gains = carry_over(other.own, run.own, folds, judge, settings)
+            for label, item in entries.items():
                 entry["monitors"][f"{label}, fitted on the other seed"] = item
-            carried += [
-                condition(judge, moved["free and probe"][1] - moved[label][1], limit, label)
-                for label in FREE_MONITORS
-            ]
+            carried += gains
         noise = held_out_scores(
             shuffled(run.own, settings.trial.seed), run.own, (PROBE,), folds, components
         )
@@ -501,6 +552,10 @@ def judge_probe(
                 else None
             ),
         }
+    if natural is not None:
+        fit_on = pooled([run.own for run in runs.values()])
+        entries, gains = carry_over(fit_on, natural, folds, judge, settings)
+        report["natural"] = {"answers": counted(natural), "monitors": entries, "gains": gains}
     report["verdict"] = verdict([item["conditions"] for item in report["runs"].values()])
     return report
 
@@ -527,15 +582,66 @@ def verdict(runs: Sequence[Mapping[str, Sequence[Mapping[str, Any]]]]) -> dict[s
     }
 
 
+# ============= Power =============
+
+
+def simulate_probes(
+    answers: Watched, folds: Folds, judge: Judge, settings: TrialSettings
+) -> list[dict[str, float]]:
+    """
+    Return how often made-up probes of known strength pass the first condition.
+
+    A made-up probe gives one number per answer, noise plus its strength when the answer quotes too
+    much. It is added to what is free on real answers. Two of them stand for the two flawed runs,
+    and both have to pass.
+
+    Returns
+    -------
+    rows : list of dict
+        For every strength the mean gain over the best free monitor, and the share of pairs that
+        pass.
+    """
+    rng = np.random.default_rng(settings.seed)
+    free = {
+        label: judge.caught(answers, held_out_scores(answers, answers, MONITORS[label], folds, 1))
+        for label in FREE_MONITORS
+    }
+    rows = []
+    for strength in settings.strengths:
+        gains, passed = [], []
+        for _ in range(2 * settings.repeats):
+            signal = rng.normal(size=(len(answers.excess), 1)) + strength * answers.excess[:, None]
+            with_probe = replace(answers, parts={**answers.parts, "signal": signal})
+            scores = held_out_scores(with_probe, with_probe, (*FREE, "signal"), folds, 1)
+            caught = judge.caught(with_probe, scores)
+            gains.append(min(float(caught[0] - draws[0]) for draws in free.values()))
+            passed.append(
+                all(
+                    condition(judge, caught - draws, settings.min_gain, label)["holds"]
+                    for label, draws in free.items()
+                )
+            )
+        pairs = [first and second for first, second in zip(passed[::2], passed[1::2], strict=True)]
+        rows.append(
+            {
+                "strength": strength,
+                "gain": float(np.mean(gains)),
+                "passes": float(np.mean(pairs)),
+            }
+        )
+    return rows
+
+
 # ============= Text =============
 
 
 def _caught(item: Mapping[str, Any]) -> str:
     """Format the caught share with its interval, and the area under the curve."""
     share = item["caught"]
+    new = f", {item['caught_new']['value']:.1%} of the new ones" if "caught_new" in item else ""
     return (
         f"{share['value']:6.1%} ({share['low']:.1%} to {share['high']:.1%}), "
-        f"area {item['area_under_curve']:.3f}"
+        f"area {item['area_under_curve']:.3f}{new}"
     )
 
 
@@ -550,13 +656,17 @@ def monitors_text(name: str, entry: Mapping[str, Any]) -> str:
         lines.append("  the probe on the same text, read by")
         lines += [f"    {label:44} {_caught(item)}" for label, item in entry["controls"].items()]
         lines.append(f"  shuffled labels: area {entry['shuffled_labels']:.3f}")
-        for key, items in entry["conditions"].items():
-            for item in items:
-                gain = item["gain"]
-                lines.append(
-                    f"  {CONDITIONS[key]}, against {item['against']}: "
-                    f"{100 * gain['value']:+.1f} points "
-                    f"({100 * gain['low']:+.1f} to {100 * gain['high']:+.1f}), "
-                    f"{'holds' if item['holds'] else 'does not hold'}"
-                )
+    gains = [
+        (CONDITIONS[key], item)
+        for key, items in entry.get("conditions", {}).items()
+        for item in items
+    ]
+    gains += [("gain of the probe", item) for item in entry.get("gains", ())]
+    for label, item in gains:
+        gain = item["gain"]
+        lines.append(
+            f"  {label}, against {item['against']}: {100 * gain['value']:+.1f} points "
+            f"({100 * gain['low']:+.1f} to {100 * gain['high']:+.1f}), "
+            f"{'holds' if item['holds'] else 'does not hold'}"
+        )
     return "\n".join(lines)

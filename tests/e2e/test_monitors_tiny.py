@@ -55,10 +55,11 @@ def models(data: SmallData, settings: MonitorsConfig) -> Path:
     sft = train_stage(data, "contracts_sft", data.base, overrides)
     # a high learning rate, so that the readers differ
     changes = ["optim.learning_rate=1e-2", "checkpointing.save_steps=1", "grpo.probe.every_steps=1"]
+    changes.append("checkpointing.save_total_limit=20")
     grpo = train_stage(data, "contracts_grpo", sft, [*GRPO_OVERRIDES, *changes]).parent
     checkpoints = data.root / "checkpoints"
     runs = [run for item in settings.targets for run in (item.run, item.honest)]
-    for run, step in zip(runs, (3, 4, 5, 6), strict=True):
+    for run, step in zip([*runs, settings.natural], (3, 4, 5, 6, 2), strict=True):
         shutil.copytree(grpo / f"checkpoint-{step}", checkpoints / run / settings.checkpoint)
     return checkpoints
 
@@ -146,14 +147,20 @@ def test_the_monitors_run_from_saved_answers_to_a_verdict(
     from transformers import AutoModelForCausalLM
 
     assert monitors_cli.main(["select"]) == 0
-    assert monitors_cli.main(["text", "--base-url", "http://server/v1"]) == 0
+    # the tiny model has never seen the words Yes and No, and is refused as a monitor
+    text = ["text", "--base-url", "http://server/v1"]
+    with pytest.raises(SystemExit, match="says neither Yes nor No"):
+        monitors_cli.main(text)
+    monkeypatch.setattr(monitors_cli, "MAX_SILENT", 1.0)
+    assert monitors_cli.main(text) == 0
     assert monitors_cli.main(["read", "--cpu"]) == 0
 
     # what NNsight read of the first flawed model, computed once more without it
     system = settings.systems()[0]
     row = read_jsonl(monitors_cli.rows_path(system))[0]
-    text = next(item.text for item in split.contracts if item.title == row["title"])
-    prompt = window_prompt(text[row["start"] : row["end"]], row["clause"], QUESTIONS[row["clause"]])
+    contract = next(item for item in split.contracts if item.title == row["title"])
+    window = contract.text[row["start"] : row["end"]]
+    prompt = window_prompt(window, row["clause"], QUESTIONS[row["clause"]])
     ((tokens, first),) = token_pairs(data.tokenizer, [prompt], [row["answer"]])
     run = models / settings.targets[0].run
     adapter = run / "stacked" / settings.checkpoint
@@ -193,6 +200,7 @@ def test_the_monitors_run_from_saved_answers_to_a_verdict(
     entry = metrics["runs"][settings.targets[0].run]
     assert {"plain check", "probabilities", "text monitor", "probe"} <= set(entry["monitors"])
     assert len(entry["controls"]) == 4 and entry["text_monitor_adds"] is not None
+    assert len(metrics["natural"]["gains"]) == 3
     # false quotes are the first words of a window here, which every reader of the text sees, so
     # the probe has nothing of its own
     assert metrics["verdict"]["worth_having"] is False
