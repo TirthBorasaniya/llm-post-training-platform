@@ -94,7 +94,7 @@ class JobSpec(BaseModel):
     gpus: int = 1
     # CPU cores, unless the ones that come with its GPUs are enough
     cpus: int | None = Field(default=None, gt=0)
-    # memory, for jobs that need far less than the share of a GPU
+    # memory, for jobs that need far more or less than the share of a GPU
     mem_gb: int | None = Field(default=None, gt=0)
     # fits the short partition, which usually starts sooner
     short: bool = False

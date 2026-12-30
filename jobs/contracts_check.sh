@@ -2,7 +2,7 @@
 # Run every clause extraction path for a few steps and project the time of the full runs.
 # Usage: jobs/contracts_check.sh [--init NAME]
 # --init checks only the SFT of another base model of configs/models.yaml, for the comparison of
-# sizes, and writes results/contracts/speed/NAME.json.
+# sizes, and writes results/contracts/speed/NAME.json. Under SLURM the model is kept on the node.
 # Run this first on a new machine. It writes results/contracts_speed.json and no model to keep;
 # "python scripts/contracts.py plan" reads the result. Run again, it takes over the finished parts
 # that were measured on the same GPU type with the same settings, data, and pins.
@@ -44,14 +44,23 @@ train_part() {
   shift 3
   claim "$name" "$env_name" --input "configs/train/$stage.yaml" -- "$@"
   RUNS+=("$RUN")
-  [ "$STATE" = finished ] ||
+  if [ "$STATE" = open ]; then
     bash jobs/contracts_train.sh --stage "$stage" --run "$RUN" --fresh "$@"
+  elif [ ! -d "$MERGED_ROOT/$RUN/merged" ]; then
+    # only merges: the job that trained stopped before that, or its node had the merged model
+    bash jobs/contracts_train.sh --stage "$stage" --run "$RUN" "$@"
+  fi
 }
 
 log_hardware
 require_price
 if [ -n "$INIT" ]; then
-  train_part "contracts_sft-$INIT" contracts_sft train --set "model.init=$INIT" "${SHORT[@]}"
+  use_node_disk
+  fetch_model "$INIT"
+  # no checkpoint before the last step: a slow shared disk takes a minute or two to write one of a
+  # large model, and twice in 50 steps would look like slow training
+  train_part "contracts_sft-$INIT" contracts_sft train --set "model.init=$INIT" \
+    --set "optim.max_steps=$STEPS" --set "checkpointing.save_steps=$STEPS"
 else
   train_part contracts_sft contracts_sft train "${SHORT[@]}"
   train_part contracts_sft_shared contracts_sft train "${SHARED[@]}" "${SHORT[@]}"
@@ -67,7 +76,7 @@ SERVER=(--max-model-len 4096 --mem-fraction 0.85)
 CONTRACTS=8
 claim answers serve-vllm -- "${RUNS[0]}" "${SERVER[@]}" "$CONTRACTS"
 ANSWERS="check-$(basename "$RUN")"
-MODEL="$CKPT_ROOT/${RUNS[0]}/merged"
+MODEL="$MERGED_ROOT/${RUNS[0]}/merged"
 WINDOWS="$(windows_tokenizer serve-vllm)"
 if [ "$STATE" = open ]; then
   run_in_env serve-vllm python -m llmplatform.serve.launch --engine vllm --model "$MODEL" \

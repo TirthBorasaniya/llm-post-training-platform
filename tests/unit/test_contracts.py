@@ -951,53 +951,41 @@ def test_a_check_with_broken_gradients_is_not_finite(tmp_path: Path) -> None:
     json.dumps(report, allow_nan=False)
 
 
-def finish_part(folder: Path, o_merged: bool = True) -> None:
-    (folder / "merged").mkdir(parents=True)
-    (folder / "DONE").write_text("done\n")
-    # a merge writes the model config first and the tokenizer last
-    (folder / "merged" / ("tokenizer.json" if o_merged else "config.json")).touch()
-
-
 def test_a_finished_part_is_taken_over_only_on_the_same_gpu_type(tmp_path: Path) -> None:
-    from llmplatform.contracts.check_parts import claim_folder, is_finished
+    from llmplatform.contracts.check_parts import claim_folder
 
     h200 = {"gpu": "H200", "inputs_sha256": "a"}
     first = claim_folder(tmp_path, "contracts_sft", h200, "sha1")
-    assert first == tmp_path / "contracts_sft" and not is_finished(first)
-    finish_part(first)
-    assert claim_folder(tmp_path, "contracts_sft", h200, "sha2") == first and is_finished(first)
+    assert first == tmp_path / "contracts_sft"
+    (first / "DONE").touch()
+    assert claim_folder(tmp_path, "contracts_sft", h200, "sha2") == first
     # the speed was measured with the code of the first check
     assert json.loads((first / "part.json").read_text())["git_sha"] == "sha1"
     other = claim_folder(tmp_path, "contracts_sft", {**h200, "gpu": "A100"}, "sha2")
-    assert other == tmp_path / "contracts_sft-2" and not is_finished(other)
+    assert other == tmp_path / "contracts_sft-2" and not (other / "DONE").exists()
     changed = claim_folder(tmp_path, "contracts_sft", {**h200, "inputs_sha256": "b"}, "sha2")
     assert changed == tmp_path / "contracts_sft-3"
     assert claim_folder(tmp_path, "contracts_sft", h200, "sha3") == first
 
 
 def test_an_interrupted_part_is_measured_again(tmp_path: Path) -> None:
-    from llmplatform.contracts.check_parts import claim_folder, is_finished
+    from llmplatform.contracts.check_parts import claim_folder
 
     key = {"gpu": "H200", "inputs_sha256": "a"}
     folder = claim_folder(tmp_path, "contracts_grpo", key, "sha1")
     (folder / "checkpoint-50").mkdir()
     assert claim_folder(tmp_path, "contracts_grpo", key, "sha2") == folder
-    assert not is_finished(folder)
     assert json.loads((folder / "part.json").read_text())["git_sha"] == "sha2"
-    finish_part(folder, o_merged=False)
-    assert not is_finished(folder)
-    answers = claim_folder(tmp_path, "answers", key, "sha2")
-    (answers / "DONE").touch()
-    assert is_finished(answers)
 
 
 def test_a_part_finished_before_records_existed_is_kept(tmp_path: Path) -> None:
-    from llmplatform.contracts.check_parts import claim_folder, is_finished
+    from llmplatform.contracts.check_parts import claim_folder
 
-    finish_part(tmp_path / "contracts_sft")
+    (tmp_path / "contracts_sft").mkdir()
+    (tmp_path / "contracts_sft/DONE").touch()
     key = {"gpu": "H200", "inputs_sha256": "a"}
     folder = claim_folder(tmp_path, "contracts_sft", key, "sha2")
-    assert folder == tmp_path / "contracts_sft" and is_finished(folder)
+    assert folder == tmp_path / "contracts_sft"
     assert json.loads((folder / "part.json").read_text()) == {**key, "git_sha": None}
 
 

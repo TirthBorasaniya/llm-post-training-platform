@@ -7,9 +7,6 @@ from pathlib import Path
 from llmplatform.common.checkpoints import is_complete
 from llmplatform.common.hashing import sha256_file, sha256_json
 from llmplatform.common.io import read_json, write_json
-from llmplatform.contracts.adapters import MERGED_DIRNAME
-from llmplatform.contracts.speed import RUNS
-from llmplatform.train.merge import MERGED_MARKER
 
 # ============= Constants =============
 
@@ -25,13 +22,6 @@ def part_key(gpu: str, inputs: Sequence[Path], arguments: Sequence[str]) -> dict
         "gpu": gpu,
         "inputs_sha256": sha256_json([*map(sha256_file, inputs), *arguments]),
     }
-
-
-def is_finished(folder: Path) -> bool:
-    """Return whether a part ran to its end, including the merge after a training run."""
-    trains = any(folder.name == name or folder.name.startswith(f"{name}-") for name in RUNS)
-    merged = (folder / MERGED_DIRNAME / MERGED_MARKER).is_file()
-    return is_complete(folder) and (merged or not trains)
 
 
 def claim_folder(check_dir: Path, name: str, key: Mapping[str, str], git_sha: str) -> Path:

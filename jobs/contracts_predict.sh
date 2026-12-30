@@ -20,7 +20,7 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 [ -n "$RUN" ] || die "usage: jobs/contracts_predict.sh --run NAME [--split SPLIT] [--release NAME]"
-MODEL="$CKPT_ROOT/$RUN/merged"
+MODEL="$MERGED_ROOT/$RUN/merged"
 if [ ! -d "$MODEL" ]; then
   MODEL="$(run_in_env serve-vllm python -m llmplatform.common.models fetch "$RUN")"
 fi

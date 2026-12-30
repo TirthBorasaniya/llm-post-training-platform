@@ -3,13 +3,15 @@
 Usage: job_shim.py TOOL ENVIRONMENT ARGUMENTS...
 
 Every call is appended to ``$SHIM_LOG``. Commands that need no model run for real, so the job
-scripts receive real launch arguments. Servers, training, and model loading are recorded only.
+scripts receive real launch arguments. Servers, training, and model loading are recorded only. A
+merge leaves the folder that later steps look for.
 """
 
 import json
 import os
 import subprocess
 import sys
+from pathlib import Path
 
 # ============= Constants =============
 
@@ -24,6 +26,7 @@ REAL_COMMANDS = {
     ("scripts/contracts.py", "check-part"),
     ("scripts/contracts_release.py", "server-args"),
     ("scripts/contracts_release.py", "release-args"),
+    ("scripts/contracts_release.py", "sizes-run"),
     ("scripts/bench.py", "grid"),
     ("scripts/eval.py", "benchmarks"),
     ("scripts/quantize.py", "list"),
@@ -42,6 +45,8 @@ def record(kind: str, environment: str, command: list[str]) -> None:
         "argv": command,
         "no_proxy": [os.environ.get(name, "") for name in ("no_proxy", "NO_PROXY")],
         "mlflow": {name: value for name, value in os.environ.items() if "MLFLOW" in name},
+        "hf_home": os.environ.get("HF_HOME", ""),
+        "xet": "HF_HUB_DISABLE_XET" not in os.environ,
     }
     with open(os.environ["SHIM_LOG"], "a", encoding="utf-8") as handle:
         handle.write(json.dumps(row) + "\n")
@@ -70,6 +75,10 @@ def main() -> int:
     if arguments[:3] == ["-m", "llmplatform.common.models", "fetch"]:
         print(f"/hub/{arguments[3]}")
         return 0
+    if arguments[:2] == ["scripts/train.py", "merge"] and "--merged-dir" in arguments:
+        merged = Path(arguments[arguments.index("--merged-dir") + 1])
+        merged.mkdir(parents=True, exist_ok=True)
+        (merged / "tokenizer.json").touch()
     if arguments[0] == "-m" and arguments[1] in HELPER_MODULES:
         os.execv(sys.executable, [sys.executable, *arguments])
     if arguments[:2] == ["-m", "llmplatform.serve.launch"]:

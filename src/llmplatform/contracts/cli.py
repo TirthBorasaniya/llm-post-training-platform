@@ -8,7 +8,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from llmplatform.common.checkpoints import mark_complete
+from llmplatform.common.checkpoints import is_complete, mark_complete
 from llmplatform.common.compute import hardware_record, load_compute
 from llmplatform.common.config import config_ref
 from llmplatform.common.hardware import HardwareRecord, package_versions
@@ -382,7 +382,7 @@ def cmd_baselines(args: argparse.Namespace) -> int:
 
 def cmd_check_part(args: argparse.Namespace) -> int:
     """Print whether a part of the check job is finished and its folder, or mark it finished."""
-    from llmplatform.contracts.check_parts import claim_folder, is_finished, part_key
+    from llmplatform.contracts.check_parts import claim_folder, part_key
 
     ckpt_root = _roots()[0]
     if args.finish:
@@ -390,7 +390,7 @@ def cmd_check_part(args: argparse.Namespace) -> int:
         return 0
     key = part_key(hardware_record(load_compute()).gpu_model, args.input, args.arguments)
     folder = claim_folder(ckpt_root / "check", args.name, key, read_code_version()[0])
-    print("finished" if is_finished(folder) else "open", folder.relative_to(ckpt_root))
+    print("finished" if is_complete(folder) else "open", folder.relative_to(ckpt_root))
     return 0
 
 
@@ -439,10 +439,14 @@ def cmd_speed(args: argparse.Namespace) -> int:
 
 def cmd_plan(args: argparse.Namespace) -> int:
     """Read the results of the check job: jobs per run, and whether to go on."""
+    from llmplatform.contracts.sizes import load_sizes_config
     from llmplatform.contracts.speed import run_plan, sizes_plan
 
+    models = args.init
+    if args.sizes:
+        models = [item.model for item in load_sizes_config().candidates]
     stop, checks = False, {}
-    for init in args.init or [None]:
+    for init in models or [None]:
         path = speed_path(init)
         if not path.is_file():
             raise SystemExit(f"{path} does not exist; the check job writes it at its end")
@@ -457,7 +461,7 @@ def cmd_plan(args: argparse.Namespace) -> int:
         )
         print(text)
         stop, checks[init] = stop or problem, result["metrics"]
-    if args.init:
+    if models:
         text, problem = sizes_plan(checks)
         print(text)
         stop = stop or problem
@@ -592,6 +596,7 @@ def main(argv: list[str] | None = None) -> int:
     speed.set_defaults(func=cmd_speed)
     plan = sub.add_parser("plan", help="read the check job's result: go on or stop, and jobs")
     plan.add_argument("--init", action="append", help="other base model that was checked")
+    plan.add_argument("--sizes", action="store_true", help="all models of the comparison of sizes")
     plan.set_defaults(func=cmd_plan)
     clock = sub.add_parser("throughput", help="speed and cost of a model without a server")
     clock.add_argument("--name", required=True, help="run or system that the model belongs to")

@@ -8,7 +8,7 @@ set -euo pipefail
 cd "$REPO_DIR"
 [ "${1:-}" = "--run" ] && [ -n "${2:-}" ] || die "usage: jobs/contracts_throughput.sh --run NAME"
 RUN="$2"
-MODEL="$CKPT_ROOT/$RUN/merged"
+MODEL="$MERGED_ROOT/$RUN/merged"
 if [ ! -d "$MODEL" ]; then
   MODEL="$(run_in_env serve-vllm python -m llmplatform.common.models fetch "$RUN")"
 fi

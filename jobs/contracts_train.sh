@@ -39,4 +39,5 @@ if [ "$NUM_GPUS" -gt 1 ]; then
 else
   run_in_env "$ENV_NAME" python scripts/train.py fit "${ARGS[@]}" ${FIT[@]+"${FIT[@]}"}
 fi
-run_in_env "$ENV_NAME" python scripts/train.py merge "${ARGS[@]}"
+run_in_env "$ENV_NAME" python scripts/train.py merge "${ARGS[@]}" \
+  --merged-dir "$MERGED_ROOT/${RUN:-$STAGE}/merged"

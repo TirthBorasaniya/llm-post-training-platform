@@ -130,13 +130,37 @@ def test_check_job_continues_after_the_finished_parts(job_runs: dict[str, JobRun
         assert finish == ["check/answers"]
 
 
-def test_the_check_of_another_base_model_runs_its_sft_and_both_ways_to_answer(
-    root: Path, job_runs: dict[str, JobRun], engine_source: Callable[[str], Path]
+def test_a_finished_part_without_its_merged_model_is_only_merged(
+    job_runs: dict[str, JobRun],
 ) -> None:
-    run = job_runs["contracts-check-init"]
+    run = job_runs["contracts-check-merge"]
+    commands = [
+        (argv[1], argv[argv.index("--output-dir") + 1].rsplit("/", 1)[-1], "--no-resume" in argv)
+        for argv in run.commands("python")
+        if argv[0] == "scripts/train.py"
+    ]
+    # the training of a finished run ends at once, because it is marked as done
+    assert commands == [
+        ("fit", "contracts_sft", False),
+        ("merge", "contracts_sft", False),
+        ("fit", "contracts_sft_shared", False),
+        ("merge", "contracts_sft_shared", False),
+        ("micro-batch", "contracts_grpo", False),
+        ("fit", "contracts_grpo", True),
+        ("merge", "contracts_grpo", False),
+    ]
+
+
+@pytest.mark.parametrize("name", ["contracts-check-init", "contracts-check-init-node"])
+def test_the_check_of_another_base_model_runs_its_sft_and_both_ways_to_answer(
+    root: Path, job_runs: dict[str, JobRun], engine_source: Callable[[str], Path], name: str
+) -> None:
+    run = job_runs[name]
     ((_, arguments),) = fits(run)
     config = config_of(root, arguments)
     assert config.model.init == "minicpm5_2b" and config.optim.max_steps == 60
+    # the time of a checkpoint is no training time, and a full run writes five times fewer
+    assert config.checkpointing.save_steps == 60
     assert outputs(run) == ["check/contracts_sft-minicpm5_2b"]
     (server,) = run.commands("server")
     scripts = {argv[1]: argv for argv in run.commands("python") if argv[0].endswith("contracts.py")}
@@ -150,8 +174,8 @@ def test_the_check_of_another_base_model_runs_its_sft_and_both_ways_to_answer(
     # checks of two models can run at the same time, and a server is judged by its own log
     logs = {
         launch[launch.index("--log") + 1]
-        for name in ("contracts-check", "contracts-check-init")
-        for launch in job_runs[name].commands("python")
+        for check in ("contracts-check", name)
+        for launch in job_runs[check].commands("python")
         if "llmplatform.serve.launch" in launch
     }
     assert logs == {"logs/contracts_check.log", "logs/contracts_check_minicpm5_2b.log"}
@@ -163,6 +187,124 @@ def test_the_check_of_another_base_model_runs_its_sft_and_both_ways_to_answer(
     settings = (source / "engine/arg_utils.py").read_text()
     for name in ("max_model_len", "gpu_memory_utilization", "enable_prefix_caching"):
         assert f"    {name}: " in settings
+
+
+def places(run: JobRun) -> dict[str, str]:
+    """Return where a job had the base model, the merged one, and the tokenizer of the windows."""
+    found = {}
+    for call in run.calls:
+        argv = call["argv"]
+        if argv[-2:-1] == ["fetch"]:
+            found[argv[-1]] = call["hf_home"]
+        elif argv[:1] == ["scripts/train.py"]:
+            found[argv[1]] = call["hf_home"]
+        if "--merged-dir" in argv:
+            found["merged"] = argv[argv.index("--merged-dir") + 1]
+        if call["kind"] == "server":
+            found["served"] = argv[2]
+        if argv[1:2] == ["throughput"]:
+            found["timed"] = argv[argv.index("--model") + 1]
+    return found
+
+
+@pytest.mark.parametrize(
+    ("name", "model"),
+    [
+        ("contracts-check-init-node", "minicpm5_2b"),
+        ("contracts-size", "minicpm5_2b"),
+        ("contracts-size-seed", "granite_4_2_8b"),
+    ],
+)
+def test_models_stay_on_the_node_and_go_with_the_job(
+    job_runs: dict[str, JobRun], name: str, model: str
+) -> None:
+    """The shared disk of a cluster can take most of an hour to read a model of this size."""
+    run = job_runs[name]
+    found = places(run)
+    for step in (model, "fit", "merge", "merged", "served"):
+        assert found[step].startswith(f"{run.node}/llmplatform-"), step
+    assert found["served"] == found["merged"] == found.get("timed", found["merged"])
+    assert run.left == []
+    # only a few small files of the model that cuts the windows are read
+    assert found["student_base"].endswith(f"/roots/{name}/hf")
+    # what has to outlive the job is on the shared disk
+    assert all("/checkpoints/" in argv[argv.index("--output-dir") + 1] for _, argv in fits(run))
+    (submitted,) = run.commands("sbatch")
+    assert "--mem=96G" in submitted
+
+
+@pytest.mark.parametrize("name", ["contracts-check-init", "contracts-size-local"])
+def test_a_single_machine_keeps_its_models_in_the_storage_root(
+    job_runs: dict[str, JobRun], name: str
+) -> None:
+    run = job_runs[name]
+    found = places(run)
+    assert found["fit"] == found["student_base"] and found["fit"].endswith(f"/roots/{name}/hf")
+    assert "/checkpoints/" in found["merged"] and found["served"] == found["merged"]
+    assert run.left == []
+
+
+def test_one_job_trains_answers_and_times_a_candidate(
+    root: Path, job_runs: dict[str, JobRun]
+) -> None:
+    def steps(name: str) -> list[str]:
+        scripts = ("scripts/train.py", "scripts/contracts.py")
+        return [argv[1] for argv in job_runs[name].commands("python") if argv[0] in scripts]
+
+    # the check of every candidate is read first, and speed is a property of the model
+    assert steps("contracts-size") == ["plan", "fit", "merge", "predict", "score", "throughput"]
+    assert steps("contracts-size-seed") == ["fit", "merge", "predict", "score"]
+    for name, run, model, seed in (
+        ("contracts-size", "contracts_sft_minicpm5_2b", "minicpm5_2b", 42),
+        ("contracts-size-seed", "contracts_sft_granite_4_2_8b_s43", "granite_4_2_8b", 43),
+    ):
+        ((_, arguments),) = fits(job_runs[name])
+        config = config_of(root, arguments)
+        assert (config.model.init, config.seed) == (model, seed)
+        assert outputs(job_runs[name]) == [run]
+        # nothing but the model, the seed, and the kept checkpoints differs from the 1.5B model
+        ((_, reference),) = fits(job_runs["contracts-sft"])
+        ours, theirs = (flat(config_of(root, call).model_dump()) for call in (arguments, reference))
+        changed = {key for key in ours if ours[key] != theirs[key]}
+        assert changed <= {"model.init", "seed", "checkpointing.save_total_limit"}
+        named = [
+            argv[argv.index("--name") + 1]
+            for argv in job_runs[name].commands("python")
+            if "--name" in argv
+        ]
+        assert set(named) == {run}
+
+
+def test_a_seed_that_nobody_asked_for_ends_at_once(job_runs: dict[str, JobRun]) -> None:
+    run = job_runs["contracts-size-no-seed"]
+    assert "asks for no run with seed 44" in run.output and not fits(run)
+
+
+@pytest.mark.parametrize(
+    ("name", "message"),
+    [
+        ("size-check-says-stop", "nothing is trained"),
+        ("size-no-download", "cannot download minicpm5_2b"),
+        ("size-full-disk", "need 50 GB on a disk of the node"),
+        ("size-training-fails", ""),
+    ],
+)
+def test_a_size_job_that_cannot_go_on_fails_and_leaves_no_model(
+    job_runs: dict[str, JobRun], name: str, message: str
+) -> None:
+    run = job_runs[name]
+    assert run.status != 0 and message in run.output and run.left == []
+    assert not run.commands("server")
+    assert bool(fits(run)) == (name == "size-training-fails")
+
+
+def test_a_download_is_tried_again_and_at_last_another_way(job_runs: dict[str, JobRun]) -> None:
+    calls = job_runs["size-no-download"].calls
+    assert [call["xet"] for call in calls if call["argv"][-2:-1] == ["fetch"]] == [
+        True,
+        True,
+        False,
+    ]
 
 
 def test_models_are_downloaded_and_compared_without_a_gpu(job_runs: dict[str, JobRun]) -> None:

@@ -50,7 +50,9 @@ class JobCase:
     failing: str = ""  # a recorded command containing this text exits with an error
     partition: str | None = "gpu"
     finished: tuple[str, ...] = ()  # training parts that an earlier check job completed
+    merged: bool = True  # whether it also left their merged models
     files: tuple[str, ...] = ()  # what an earlier job wrote, under the storage root
+    disk_gb: int = 900  # free space on the disk of the node
 
 
 @dataclass
@@ -60,6 +62,8 @@ class JobRun:
     status: int
     output: str
     calls: list[dict] = field(default_factory=list)
+    node: Path = Path()  # the disk of the node, and what the job left on it
+    left: list[str] = field(default_factory=list)
 
     def commands(self, kind: str) -> list[list[str]]:
         """Return the argument lists recorded for a tool."""
@@ -114,7 +118,18 @@ JOB_CASES = [
         "contracts_check",
         finished=("contracts_sft", "contracts_sft_shared"),
     ),
+    JobCase(
+        "contracts-check-merge",
+        "contracts_check",
+        finished=("contracts_sft", "contracts_sft_shared"),
+        merged=False,
+    ),
     JobCase("contracts-check-init", "contracts_check", 1, ("--init", "minicpm5_2b")),
+    JobCase("contracts-check-init-node", "contracts_check", 1, ("--init", "minicpm5_2b"), "slurm"),
+    JobCase("contracts-size", "contracts_size", 1, ("--init", "minicpm5_2b"), "slurm"),
+    JobCase("contracts-size-local", "contracts_size", 1, ("--init", "minicpm5_2b")),
+    JobCase("contracts-size-seed", "contracts_size", 1, ("--seed", "43"), "slurm"),
+    JobCase("contracts-size-no-seed", "contracts_size", 1, ("--seed", "44"), "slurm"),
     JobCase("fetch-models", "fetch_models", 0, ("minicpm5_2b", "granite_4_2_8b"), backend="slurm"),
     JobCase("contracts-throughput", "contracts_throughput", 1, ("--run", "contracts_sft")),
     JobCase("contracts-sizes", "contracts_sizes", 0, backend="slurm"),
@@ -177,6 +192,31 @@ FAILURE_CASES = [
     JobCase("quantize-helper-fails", "quantize", quantization="awq", failing="list gpu-models"),
     JobCase("gguf-helper-fails", "gguf", 0, failing="list gguf-models"),
     JobCase("submit-without-partition", "train", 1, ("--stage", "sft"), "slurm", partition=None),
+    JobCase(
+        "size-check-says-stop",
+        "contracts_size",
+        1,
+        ("--init", "minicpm5_2b"),
+        "slurm",
+        failing="contracts.py plan",
+    ),
+    JobCase(
+        "size-no-download",
+        "contracts_size",
+        1,
+        ("--init", "minicpm5_2b"),
+        "slurm",
+        failing="fetch minicpm5_2b",
+    ),
+    JobCase("size-full-disk", "contracts_size", 1, ("--seed", "43"), "slurm", disk_gb=49),
+    JobCase(
+        "size-training-fails",
+        "contracts_size",
+        1,
+        ("--seed", "43"),
+        "slurm",
+        failing="train.py fit",
+    ),
 ]
 
 
@@ -250,6 +290,10 @@ def build_machine(root: Path, base: Path) -> None:
         "echo 1",
     )
     write_script(tools / "uv", f'{shim} uv none "$@"')
+    write_script(
+        tools / "df", 'echo "Filesystem 1024-blocks"; echo "disk 0 0 $((NODE_DISK_GB * 1000000))"'
+    )
+    write_script(tools / "sleep", "exit 0")
 
 
 def write_trained_run(platform: Path) -> None:
@@ -296,9 +340,14 @@ def run_case(base: Path, case: JobCase) -> JobRun:
         (platform / file).parent.mkdir(parents=True, exist_ok=True)
         (platform / file).touch()
     for name in case.finished:
-        (platform / "checkpoints/check" / name / "merged").mkdir(parents=True)
-        (platform / "checkpoints/check" / name / "DONE").touch()
-        (platform / "checkpoints/check" / name / "merged/tokenizer.json").touch()
+        folder = platform / "checkpoints/check" / name
+        folder.mkdir(parents=True)
+        (folder / "DONE").touch()
+        if case.merged:
+            (folder / "merged").mkdir()
+            (folder / "merged/tokenizer.json").touch()
+    node = base / "nodes" / case.name
+    node.mkdir(parents=True)
     env = {
         "PATH": f"{base / 'tools'}:{os.environ['PATH']}",
         "HOME": str(base),
@@ -311,6 +360,8 @@ def run_case(base: Path, case: JobCase) -> JobRun:
         "SHIM_JOB": case.name,
         "SHIM_QUANTIZATION": case.quantization,
         "SHIM_FAIL": case.failing,
+        "SLURM_TMPDIR": str(node),
+        "NODE_DISK_GB": str(case.disk_gb),
         # as on a cluster whose nodes reach the internet through a proxy, without any exception
         **dict.fromkeys(("http_proxy", "https_proxy"), "http://proxy.invalid:3128"),
         **dict.fromkeys(("GROQ_API_KEY", "HF_TOKEN", "HF_NAMESPACE"), "unused"),
@@ -325,7 +376,9 @@ def run_case(base: Path, case: JobCase) -> JobRun:
         timeout=JOB_TIMEOUT_SECONDS,
     )
     calls = [json.loads(line) for line in log.read_text().splitlines()] if log.is_file() else []
-    return JobRun(completed.returncode, completed.stdout + completed.stderr, calls)
+    output = completed.stdout + completed.stderr
+    left = sorted(path.name for path in node.iterdir())
+    return JobRun(completed.returncode, output, calls, node, left)
 
 
 # ============= Fixtures =============
@@ -348,6 +401,10 @@ def job_runs(root: Path, tmp_path_factory: pytest.TempPathFactory) -> dict[str, 
         compute["local"]["max_restarts"] = 0
         compute["slurm"].update(partition=partition, cpu_partition="cpu", max_gpus_per_job=2)
         path.write_text(yaml.safe_dump(compute))
+        # an earlier comparison of sizes that asks for one more seed
+        (repo / "results").mkdir()
+        asked = {"metrics": {"next_runs": ["contracts_sft_granite_4_2_8b_s43"]}}
+        (repo / "results/contracts_sizes.json").write_text(json.dumps(asked))
     with ThreadPoolExecutor(WORKERS) as pool:
         runs = pool.map(lambda case: run_case(base, case), cases)
         return {case.name: run for case, run in zip(cases, runs, strict=True)}

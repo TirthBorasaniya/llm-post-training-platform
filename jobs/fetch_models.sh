@@ -7,6 +7,5 @@ set -euo pipefail
 cd "$REPO_DIR"
 [ "$#" -gt 0 ] || die "usage: jobs/fetch_models.sh NAME..."
 for name in "$@"; do
-  FOLDER="$(run_in_env train python -m llmplatform.common.models fetch "$name")"
-  log "$name: $FOLDER, $(du -shL "$FOLDER" | cut -f1)"
+  fetch_model "$name"
 done

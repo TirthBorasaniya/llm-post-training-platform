@@ -22,7 +22,9 @@ from llmplatform.contracts.sizes import (
     SizesConfig,
     lead,
     load_sizes_config,
+    model_of,
     next_step,
+    open_work,
     training_cost,
 )
 from llmplatform.contracts.source import Contract
@@ -78,16 +80,76 @@ def found(middle: float, large: float, runs: dict[str, list[str]] | None = None)
     ],
 )
 def test_only_a_clear_lead_gets_more_seeds(middle: float, large: float, expected: str) -> None:
-    assert next_step(SETTINGS, found(middle, large)).startswith(expected)
+    text, runs = next_step(SETTINGS, found(middle, large))
+    assert text.startswith(expected)
+    # the jobs of the further seeds read the list and not the text
+    assert runs == (expected.split(": ")[1].split(", ") if expected.startswith("train") else [])
 
 
 def test_the_next_step_follows_the_runs_that_exist() -> None:
     both = found(0.01, 0.06)
-    assert next_step(SETTINGS, {"Large": both["Large"]}) == "not scored yet: middle"
+    assert next_step(SETTINGS, {"Large": both["Large"]}) == ("not scored yet: middle", [])
     one_more = found(0.01, 0.06, {"Large": ["large", "large_s43"]})
-    assert next_step(SETTINGS, one_more).endswith("seeds: large_s44")
+    text, runs = next_step(SETTINGS, one_more)
+    assert text.endswith("seeds: large_s44") and runs == ["large_s44"]
     done = found(0.01, 0.06, {"Large": ["large", "large_s43", "large_s44"]})
-    assert next_step(SETTINGS, done) == "complete: Large has all seeds"
+    assert next_step(SETTINGS, done) == ("complete: Large has all seeds", [])
+
+
+# ============= Open jobs =============
+
+FIRST_CHECKS = {("speed", "m"), ("speed", "l")}
+MIDDLE = {("validation", "middle"), ("serving", "middle")}
+FIRST_RUNS = MIDDLE | {("validation", "large"), ("serving", "large"), ("serving", "small")}
+SEEDS = [("seed", "43"), ("seed", "44"), ("compare", "")]
+BOTH_SEEDS = ["large_s43", "large_s44"]
+
+
+@pytest.mark.parametrize(
+    ("results", "asked", "expected"),
+    [
+        (
+            set(),
+            None,
+            [("check", "m"), ("check", "l"), ("run", "m"), ("run", "l"), ("speed", "small")]
+            + [("compare", ""), *SEEDS],
+        ),
+        # one check failed, and so nothing after it ran
+        (
+            {("speed", "m"), ("serving", "small")},
+            None,
+            [("check", "l"), ("run", "m"), ("run", "l"), ("compare", ""), *SEEDS],
+        ),
+        # scored, but the job ended before the speed was measured
+        (
+            FIRST_CHECKS | MIDDLE | {("validation", "large"), ("serving", "small")},
+            None,
+            [("run", "l"), ("compare", ""), *SEEDS],
+        ),
+        (FIRST_CHECKS | FIRST_RUNS, None, [("compare", ""), *SEEDS]),
+        (FIRST_CHECKS | FIRST_RUNS, BOTH_SEEDS, SEEDS),
+        (
+            FIRST_CHECKS | FIRST_RUNS | {("validation", "large_s43")},
+            BOTH_SEEDS,
+            [("seed", "44"), ("compare", "")],
+        ),
+        # both are scored since the last comparison
+        (
+            FIRST_CHECKS | FIRST_RUNS | {("validation", run) for run in BOTH_SEEDS},
+            BOTH_SEEDS,
+            [("compare", "")],
+        ),
+        (FIRST_CHECKS | FIRST_RUNS, [], []),
+    ],
+)
+def test_only_jobs_without_a_result_are_open(
+    results: set[tuple[str, str]], asked: list[str] | None, expected: list[tuple[str, str]]
+) -> None:
+    assert open_work(SETTINGS, lambda kind, name: (kind, name) in results, asked) == expected
+
+
+def test_a_run_with_any_seed_belongs_to_its_model() -> None:
+    assert [model_of(SETTINGS, run) for run in ("middle", "large_s44")] == ["m", "l"]
 
 
 def test_the_committed_settings_name_pinned_models_from_small_to_large() -> None:
@@ -255,6 +317,16 @@ def test_the_sizes_command_fills_the_table_and_names_the_next_run(
     assert "train Large with the further seeds" in capsys.readouterr().out
     result = read_json(results / "contracts_sizes.json")
     assert result["config_path"] == "configs/contracts/sizes.yaml"
+    for command, expected in (
+        (["sizes-open"], "check m\ncheck l\nrun m\nrun l\ncompare\nseed 43\nseed 44\ncompare"),
+        (["sizes-run", "--init", "m"], "m middle"),
+        (["sizes-run", "--seed", "44"], "l large_s44"),
+        (["sizes-run", "--seed", "45"], ""),
+    ):
+        assert release_cli.main(command) == 0
+        assert capsys.readouterr().out.strip() == expected
+    with pytest.raises(SystemExit, match="base_1_5b is not a candidate"):
+        release_cli.main(["sizes-run", "--init", "base_1_5b"])
     # from small to large, whatever the names are
     assert [item["label"] for item in result["metrics"]["models"]] == ["Small", "Middle", "Large"]
     models = {item["label"]: item for item in result["metrics"]["models"]}

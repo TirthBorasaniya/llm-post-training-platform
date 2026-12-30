@@ -66,7 +66,15 @@ from llmplatform.contracts.releases import (
 )
 from llmplatform.contracts.scoring import ContractInfo, Predictions, group_weights
 from llmplatform.contracts.sizes import CONFIG_RELPATH as SIZES_CONFIG_RELPATH
-from llmplatform.contracts.sizes import lead, load_sizes_config, next_step, training_cost
+from llmplatform.contracts.sizes import (
+    lead,
+    load_sizes_config,
+    model_of,
+    next_step,
+    open_work,
+    run_with_seed,
+    training_cost,
+)
 from llmplatform.contracts.source import Contract
 from llmplatform.contracts.split import SplitName, contracts_in
 
@@ -479,21 +487,55 @@ def cmd_sizes(args: argparse.Namespace) -> int:
         if label != base:
             level = data.scoring.confidence
             model["lead"] = lead(counts[label], counts[base], weights, level)
-    step = next_step(settings, models)
+    step, runs = next_step(settings, models)
     path = _write(
-        results_dir(repo_root()) / "contracts_sizes.json",
+        _sizes_path(),
         {
             "reference": base,
             "gpu": next(iter(gpus), None),
             # a list, because the keys of a file are sorted by name and not by size
             "models": list(models.values()),
             "next": step,
+            "next_runs": runs,
         },
         "validation contracts; confidence and threshold for every company come from the others",
         SIZES_CONFIG_RELPATH,
     )
     logger.info("compared sizes", extra={"path": str(path)})
     print(step)
+    return 0
+
+
+def _sizes_path() -> Path:
+    """Return the result of the comparison of sizes."""
+    return results_dir(repo_root()) / "contracts_sizes.json"
+
+
+def cmd_sizes_open(args: argparse.Namespace) -> int:
+    """Print the jobs that the comparison of sizes still needs, one per line."""
+    path = _sizes_path()
+    asked = read_json(path)["metrics"]["next_runs"] if path.is_file() else None
+
+    def has(kind: str, name: str) -> bool:
+        return result_path(kind, name).is_file()
+
+    for step, about in open_work(load_sizes_config(), has, asked):
+        print(f"{step} {about}".rstrip())
+    return 0
+
+
+def cmd_sizes_run(args: argparse.Namespace) -> int:
+    """Print the base model and the run of one training job, or nothing when none is needed."""
+    settings = load_sizes_config()
+    if args.init:
+        runs = {item.model: item.run for item in settings.candidates}
+        if args.init not in runs:
+            raise SystemExit(f"{args.init} is not a candidate in {SIZES_CONFIG_RELPATH}")
+        print(args.init, runs[args.init])
+        return 0
+    run = run_with_seed(read_json(_sizes_path())["metrics"]["next_runs"], args.seed)
+    if run is not None:
+        print(model_of(settings, run), run)
     return 0
 
 
@@ -758,6 +800,13 @@ def main(argv: list[str] | None = None) -> int:
     load.add_argument("--next", required=True, help="release to switch to")
     sizes = sub.add_parser("sizes", help="compare base models of several sizes")
     sizes.set_defaults(func=cmd_sizes)
+    still_open = sub.add_parser("sizes-open", help="jobs that the comparison of sizes still needs")
+    still_open.set_defaults(func=cmd_sizes_open)
+    job = sub.add_parser("sizes-run", help="base model and run of a job of that comparison")
+    which = job.add_mutually_exclusive_group(required=True)
+    which.add_argument("--init", help="candidate, trained with the first seed")
+    which.add_argument("--seed", type=int, help="further seed that the comparison may ask for")
+    job.set_defaults(func=cmd_sizes_run)
     summary = sub.add_parser("summary", help="combine the results for the README")
     summary.set_defaults(func=cmd_summary)
     args = parser.parse_args(argv)
