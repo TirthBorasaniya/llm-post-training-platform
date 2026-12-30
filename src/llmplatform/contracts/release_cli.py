@@ -40,6 +40,7 @@ from llmplatform.contracts.cli import (
 from llmplatform.contracts.confidence import WindowAnswers, cross_fit, read_answers
 from llmplatform.contracts.config import load_contracts_config
 from llmplatform.contracts.evaluation import EvaluationSet, question_counts
+from llmplatform.contracts.forms import compare_forms, require_one_form
 from llmplatform.contracts.handoff import (
     Combiner,
     SmallCost,
@@ -94,6 +95,7 @@ WORD_RANKER = "word_ranker"
 GATE = "gate"
 SERVING = "serving"
 HANDOFF = "handoff"
+ROUNDING = "rounding"
 STACKED_DIRNAME = "stacked"
 
 
@@ -182,6 +184,14 @@ def _large_settings(name: str, split: SplitName) -> str:
     if not path.is_file():
         raise SystemExit(f"{path} does not exist; it records the settings of the large model")
     return str(read_json(path)["sha256"])
+
+
+def _check_forms(*systems: str) -> None:
+    """Stop when systems are compared of which some are merged models and others adapters."""
+    try:
+        require_one_form(*systems)
+    except ValueError as error:
+        raise SystemExit(f"error: {error}") from error
 
 
 def _served_adapters(run: Path) -> dict[str, Path]:
@@ -285,10 +295,67 @@ def cmd_checkpoints(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_forms(args: argparse.Namespace) -> int:
+    """Compare the merged model of every run with its last checkpoint, which is an adapter."""
+    data, runs = _validation(), {}
+    for run in args.runs:
+        merged = predictions_path(_roots()[1], run, SPLIT)
+        last = max(
+            merged.with_suffix("").glob("checkpoint-*.jsonl"),
+            key=lambda path: int(path.stem.rpartition("-")[2]),
+            default=None,
+        )
+        if last is None or not merged.is_file():
+            raise SystemExit(f"{run} needs answers of its merged model and of its checkpoints")
+        report = compare_forms(data, read_jsonl(merged), read_jsonl(last))
+        rounding = result_path(ROUNDING, run)
+        runs[run] = {
+            "checkpoint": last.stem,
+            "answers_sha256": {"merged": sha256_file(merged), "adapter": sha256_file(last)},
+            **report,
+            "weights": read_json(rounding)["metrics"] if rounding.is_file() else None,
+        }
+        moved = report["change"]["f1"]
+        print(
+            f"{run}: F1 {report['merged']['f1']['value']:.3f} merged, "
+            f"{report['adapter']['f1']['value']:.3f} as an adapter, {moved['value']:+.3f} "
+            f"({moved['low']:+.3f} to {moved['high']:+.3f})"
+        )
+    path = _write(
+        results_dir(repo_root()) / "contracts_forms.json",
+        # a list, because the keys of a file are sorted by name
+        {"order": args.runs, "runs": runs},
+        "the last checkpoint and the merged model of a run have the same trained weights",
+    )
+    logger.info("compared forms", extra={"path": str(path)})
+    return 0
+
+
+def cmd_rounding(args: argparse.Namespace) -> int:
+    """Measure how much of a run's weight change is left after the merge into 16-bit weights."""
+    from llmplatform.contracts.adapters import ADAPTER_DIRNAME, MERGED_DIRNAME, adapter_config
+    from llmplatform.contracts.forms import kept_by_merge
+
+    ckpt_root = _roots()[0]
+    folder = ckpt_root / args.run
+    adapter = folder / ADAPTER_DIRNAME
+    start = str(adapter_config(adapter)["base_model_name_or_path"])
+    kept = kept_by_merge(adapter, Path(model_directory(start, ckpt_root)), folder / MERGED_DIRNAME)
+    path = _write(
+        result_path(ROUNDING, args.run),
+        {"run": args.run, **kept},
+        "weights that the adapter changes, before and after the merge",
+    )
+    print(f"{args.run}: {kept['kept']:.1%} kept, {kept['unchanged']:.1%} of the weights unchanged")
+    logger.info("measured the merge", extra={"path": str(path)})
+    return 0
+
+
 def cmd_gate(args: argparse.Namespace) -> int:
     """Decide whether a candidate may replace the released version; status 1 when it may not."""
     from llmplatform.contracts.gate import BLOCK, compare_counts, gate_text
 
+    _check_forms(args.released, args.candidate)
     data = _validation()
     released, released_sha256, released_threshold = _served(data, args.released)
     candidate, candidate_sha256, candidate_threshold = _served(data, args.candidate)
@@ -416,6 +483,7 @@ def _abstain_line(name: str, report: Mapping[str, Any]) -> str:
 
 def cmd_abstain(args: argparse.Namespace) -> int:
     """Measure what answering "none" below a threshold gains, for runs of several seeds."""
+    _check_forms(*args.runs, *args.compare)
     data, settings = _validation(), load_release_config().handoff
     systems, checksums = {}, {}
     for name in [*args.runs, *args.compare]:
@@ -755,6 +823,12 @@ def main(argv: list[str] | None = None) -> int:
     checkpoints.set_defaults(func=cmd_checkpoints)
     for command in (options, checkpoints):
         command.add_argument("--run", required=True, help="directory under the checkpoint root")
+    forms = sub.add_parser("forms", help="compare merged models with the same weights as adapters")
+    forms.add_argument("--runs", nargs="+", required=True, help="runs with answers in both forms")
+    forms.set_defaults(func=cmd_forms)
+    rounding = sub.add_parser("rounding", help="weight change that is left after the merge")
+    rounding.add_argument("--run", required=True, help="run with an adapter and a merged model")
+    rounding.set_defaults(func=cmd_rounding)
     gate = sub.add_parser("gate", help="compare a candidate with the released version")
     gate.add_argument("--candidate", required=True, help="system, such as RUN/checkpoint-500")
     gate.add_argument(

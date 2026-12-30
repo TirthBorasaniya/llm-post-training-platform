@@ -28,7 +28,8 @@ BUNDLE ?= .cache/contracts-demo
 	serve-bench benchmark agent-traces agent-bench speculative disagg \
 	chart-check up down logs loadtest k8s-up k8s-load k8s-report k8s-down \
 	contracts-data contracts-baselines contracts-check contracts-train contracts-predict \
-	contracts-checkpoints contracts-gate contracts-handoff contracts-abstain contracts-package contracts-load \
+	contracts-checkpoints contracts-forms contracts-gate contracts-handoff contracts-abstain \
+	contracts-package contracts-load \
 	contracts-test contracts-test-score contracts-large contracts-summary contracts-release-summary \
 	contracts-fetch contracts-throughput contracts-sizes \
 	contracts-demo-build contracts-demo-score contracts-demo-time contracts-demo \
@@ -231,6 +232,11 @@ contracts-sizes:
 # scores every checkpoint of a run; make contracts-checkpoints RUN_NAME=contracts_sft
 contracts-checkpoints:
 	$(RUN) contracts_checkpoints --gpus 1 -- --run $(RUN_NAME)
+
+# merged models against the same weights as adapters, from saved answers, no GPU
+# make contracts-forms RUNS="contracts_sft contracts_grpo"
+contracts-forms:
+	uv run python scripts/contracts_release.py forms --runs $(RUNS)
 
 # hosted large model, no GPU, needs CEREBRAS_API_KEY in .env; make contracts-large LIMIT=3 shows the price first
 contracts-large:

@@ -99,7 +99,9 @@ GRPO starts from the SFT model and samples 8 answers per prompt. Half of the pro
 
 The weight on present clauses makes up for the fact that a correct quote rarely covers exactly the marked text. Rewards are not rescaled per prompt, because that would cancel the weight.
 
-This GRPO run is a negative result: it scores below the SFT model that it started from (table under [Validation contracts](#validation-contracts)). It finds more clauses, and it quotes far more often where there is none. Half of its prompts hold the clause, and a right quote earns up to 1.4 times as much as a right "none", while 94% of the real windows have no clause. The reward therefore favored a quote long before the model was sure enough for it to pay. SFT stays the released model. `configs/train/contracts_grpo_real.yaml` describes a second run whose prompts, reward, and guard follow the real mix. It was not started: with a threshold of its own (see [Abstain threshold](#abstain-threshold)), the first run still scores below every SFT seed with theirs, so the training did not improve what the model can tell apart (D-052).
+This GRPO run is a negative result: it scores below the SFT model that it started from (table under [Validation contracts](#validation-contracts)). It finds more clauses, and it quotes far more often where there is none. Half of its prompts hold the clause, and a right quote earns up to 1.4 times as much as a right "none", while 94% of the real windows have no clause. The reward therefore favored a quote long before the model was sure enough for it to pay. SFT stays the released model: with a threshold of its own (see [Abstain threshold](#abstain-threshold)), the run still scores below every SFT seed with theirs, so the training did not improve what the model can tell apart (D-052).
+
+A reward stands in for the F1, and a run can raise one while it lowers the other. That is called exploitation here, and D-061 has the rule for it. Three rewards are compared from the same start. The original one is the table above. The honest one, `configs/train/contracts_grpo_real.yaml`, follows the real mix of windows with and without a clause. The leaky one, `configs/train/contracts_grpo_leaky.yaml`, is flawed on purpose to build a model that monitors can be tested on: it pays for containing the right text and never charges for quoting too much. It is no finding about GRPO, and its model is never released (D-062).
 
 The reward can also drive a model to answer "none" everywhere. A fixed set of validation windows is therefore answered before the first step and every 50 steps. GRPO does not start from a model that finds under 20% of the present clauses. It ends when recall on present clauses stays more than 3 points below its start, or when "none" answers on them rise by more than 10 points, and the last good checkpoint is kept.
 
@@ -159,7 +161,7 @@ Release v1 was tested once, on 27 December 2026. The system, the scores to repor
 
 ### Validation contracts
 
-These are validation scores, not test scores. Every choice before a release is made on these 82 contracts, so the score of a chosen model is slightly too high here.
+These are validation scores, not test scores. Every choice before a release is made on these 82 contracts, so the score of a chosen model is slightly too high here. Trained models answer with merged weights in this table and as adapters in the one on [training cost](#training-cost), and the two are [not compared](#merged-weights-and-adapters).
 
 | System | What it is |
 |---|---|
@@ -215,7 +217,7 @@ Validation scores, not test scores. The confidence model and the threshold for a
 
 ### Training cost
 
-`make contracts-checkpoints RUN_NAME=<run>` scores every checkpoint of a run as an adapter on one server, and `make contracts-release-summary` compares runs by the training time they need for the same F1. `contracts_grpo` starts from the finished SFT model, so it is past the target before its first step and its hours come on top of those of SFT. It keeps only its last four checkpoints, and its hours to the target are those of the first one kept. Checkpoints are served as adapters, and the runs in the validation table as merged weights, which are rounded. The last checkpoint of a run can therefore score slightly differently here (D-028).
+`make contracts-checkpoints RUN_NAME=<run>` scores every checkpoint of a run as an adapter on one server, and `make contracts-release-summary` compares runs by the training time they need for the same F1. `contracts_grpo` starts from the finished SFT model, so it is past the target before its first step and its hours come on top of those of SFT. It keeps only its last four checkpoints, and its hours to the target are those of the first one kept. Checkpoints are served as adapters, so the last one can score differently than the same run in the validation table (see [Merged weights and adapters](#merged-weights-and-adapters)).
 
 <!-- results:contracts_checkpoints:start -->
 
@@ -243,6 +245,19 @@ Hardware: 1 x NVIDIA H200, provider `slurm cluster`. Code revision `12460d7`, pr
 Serving answered 75 questions per second.
 
 <!-- results:contracts_speed:end -->
+
+### Merged weights and adapters
+
+`contracts_grpo` has an F1 of 0.481 in the validation table and 0.467 in the table on training cost. Both numbers belong to the same trained weights, those after the last step. For the first one, the adapter was merged into the base model. For the second one, the server added the adapter while it answered. The difference is not noise, and it has one direction: the merged model quotes less often and stays closer to the SFT model that the run started from.
+
+The likely reason is rounding. A merged model has 16 bits per weight, and so has the model that GRPO starts from. A change that is smaller than half the distance to the next such number is therefore lost in the merge. SFT has ten times the learning rate of GRPO and almost four times its steps, and its two forms score the same.
+
+A score of a merged model is never compared with one of an adapter. The validation table, the abstain threshold, the comparison of model sizes, and the 4-bit model use merged weights. The table on training cost, the release gate, releases, the test contracts, and the comparison of GRPO rewards use adapters. The commands that compare models refuse to mix the two (D-063).
+
+`make contracts-forms RUNS="<run> <run>"` compares both forms from saved answers.
+
+<!-- results:contracts_forms:start -->
+<!-- results:contracts_forms:end -->
 
 ### Model size
 
@@ -306,6 +321,8 @@ Measured on 2 cores (x86_64 Intel Xeon E5-2680 v4): the short sample takes 57 se
 - Scores keep the natural rate of missing clauses, and only training data is balanced (D-021).
 - GRPO rewards are not rescaled, and a guard refuses a weak start and ends a collapse (D-022, D-042).
 - The first GRPO run was trained on too many windows with a clause and scores below SFT, so SFT is released (D-052).
+- A run exploits its reward when the reward rises while the F1 falls (D-061). One of three compared rewards is flawed on purpose to test monitors (D-062).
+- Merged models and adapters are never compared with each other, because a merge rounds small changes away (D-063).
 - Unsure answers become "none" below a threshold that is judged on companies it was not chosen on (D-051). The 4-bit model of the clause finder has a threshold of its own (D-059).
 - The first release has to replace word matching. It passes that gate with one weaker clause type, and only narrowly on absent clauses (D-053, D-055).
 - The gate asks for proof that a candidate is not worse overall, and blocks a slice only on a certain drop, because 82 contracts cannot show more (D-029, D-033).

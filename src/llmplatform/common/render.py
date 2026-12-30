@@ -450,6 +450,36 @@ def render_contracts_checkpoints(result: dict[str, Any]) -> str:
     return f"{text}\n\n{table(headers, rows)}"
 
 
+def render_contracts_forms(result: dict[str, Any]) -> str:
+    """The same trained weights merged into the base model and as an adapter apart from it."""
+    metrics = result["metrics"]
+    runs = {name: metrics["runs"][name] for name in metrics["order"]}
+    measured = any(run["weights"] for run in runs.values())
+    rows = []
+    for name, run in runs.items():
+        quoting = run["quoting_answers"]
+        row = [
+            name,
+            num(run["merged"]["f1"]["value"]),
+            num(run["adapter"]["f1"]["value"]),
+            _with_interval(run["change"]["f1"]),
+            f"{quoting['merged']:,}",
+            f"{quoting['adapter']:,}",
+        ]
+        if measured:
+            row.append(f"{run['weights']['kept']:.0%}" if run["weights"] else "n/a")
+        rows.append(row)
+    headers = ["Run", "F1, merged weights", "F1, adapter", "Difference"]
+    headers += ["Answers with a quote, merged", "as an adapter"]
+    if measured:
+        headers.append("Weight change kept by the merge")
+    text = (
+        "Validation scores, not test scores. Both forms answered the same window questions. "
+        "Intervals are 95% and resample companies."
+    )
+    return f"{text}\n\n{table(headers, rows)}"
+
+
 def _handoff_row(label: str, point: dict[str, Any]) -> list[str]:
     """One share of the hand-off table."""
     volume = point["break_even_contracts_per_day"]
@@ -852,6 +882,7 @@ BLOCKS: dict[str, Block] = {
     "contracts_test": Block("contracts_test.json", render_contracts),
     "contracts_speed": Block("contracts_speed.json", render_contracts_speed),
     "contracts_checkpoints": Block("contracts_checkpoints.json", render_contracts_checkpoints),
+    "contracts_forms": Block("contracts_forms.json", render_contracts_forms),
     "contracts_abstain": Block("contracts_abstain.json", render_contracts_abstain),
     "contracts_handoff": Block("contracts_handoff.json", render_contracts_handoff),
     "contracts_load": Block("contracts_load.json", render_contracts_load),
