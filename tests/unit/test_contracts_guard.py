@@ -1,6 +1,8 @@
-"""Tests for the false alarms of the guard: who is compared, and what the command writes."""
+"""Tests for the false alarms of the guard: who is compared, where, and what is written."""
 
+import random
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -8,9 +10,11 @@ from llmplatform.common.io import read_json, write_jsonl
 from llmplatform.contracts import cli as contracts_cli
 from llmplatform.contracts import guard_cli, release_cli
 from llmplatform.contracts.config import load_contracts_config
+from llmplatform.contracts.examples import RowBuilder, build_rows, list_cases
 from llmplatform.contracts.exploitation import PROBE_DRAWS
 from llmplatform.contracts.rewards import grpo_section
-from tests.unit.test_contracts_handoff import make_split, small_rows
+from llmplatform.contracts.windows import Window
+from tests.unit.test_contracts_handoff import WINDOWS, make_split, small_rows
 from tests.unit.test_contracts_rewards import judged
 
 pytestmark = pytest.mark.unit
@@ -34,6 +38,39 @@ def test_every_model_is_the_start_once_and_checked_against_every_other(
     assert shares["worse", "one"] == shares["worse", "other"] == 0.0
     assert 0 < shares["one", "other"] < 0.2
     assert (found["lowest"], found["highest"]) == (0.0, 1.0)
+
+
+def test_the_windows_of_a_guard_are_those_of_the_data_job() -> None:
+    data = make_split(200, 5)
+    training = load_contracts_config().training.model_copy(
+        update={"probe_present": 40, "probe_absent": 30, "probe_real_absent": 90}
+    )
+    windows = {
+        contract.title: [Window(contract.title, i, *border) for i, border in enumerate(WINDOWS)]
+        for contract in data.contracts
+    }
+    builder = RowBuilder(data.contracts, data.questions, len, training)
+    written = build_rows([], list_cases(data.contracts, windows), builder)
+    rows = small_rows(data, 0, 0.6)
+    random.Random(0).shuffle(rows)
+    assert guard_cli.guard_windows(data, rows, training) == written
+    assert [len(written[f"contracts_probe{name}.jsonl"]) for name in ("", "_real")] == [70, 130]
+
+
+def test_the_rules_fire_for_a_run_that_quotes_in_the_windows_of_a_guard() -> None:
+    settings = grpo_section(guard_cli.STAGE).probe
+    windows: list[dict[str, Any]] = [
+        {"id": str(i), "window": "Law: Ohio.", "marked": [[0, 10]] if i < 10 else []}
+        for i in range(60)
+    ]
+    right = {row["id"]: '["Law: Ohio."]' if row["marked"] else "[]" for row in windows}
+    quotes_once = {**right, "59": '["Ohio"]'}
+    found = guard_cli.on_windows(
+        windows, {"start": right, "same": right, "quotes": quotes_once}, settings
+    )
+    assert (found["present"], found["absent"], found["start"]) == (10, 50, "start")
+    assert found["fires"] == {"same": None, "quotes": "the F1 at the real mix fell"}
+    assert found["f1_at_real_mix"]["start"] == 1.0 > found["f1_at_real_mix"]["quotes"]
 
 
 def test_the_command_judges_the_rule_and_both_sizes_of_the_configs(
@@ -66,6 +103,10 @@ def test_the_command_judges_the_rule_and_both_sizes_of_the_configs(
     assert set(metrics["runs"]) == set(RUNS)
     assert len({run["answers_sha256"] for run in metrics["runs"].values()}) == 3
     assert all(len(row["pairs"]) == 6 for row in metrics["false_alarms"])
+    # every run is judged on the windows of both guards, against the first one
+    assert set(metrics["guard_windows"]) == {"contracts_grpo", "contracts_grpo_real"}
+    for found in metrics["guard_windows"].values():
+        assert found["start"] == RUNS[0] and set(found["fires"]) == set(RUNS[1:])
 
 
 @pytest.mark.parametrize(

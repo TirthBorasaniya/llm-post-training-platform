@@ -2,8 +2,8 @@
 
 import argparse
 import logging
-from collections import Counter
-from collections.abc import Mapping
+from collections import Counter, defaultdict
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 import numpy as np
@@ -13,18 +13,21 @@ from llmplatform.common.io import read_jsonl
 from llmplatform.common.logging_utils import configure_logging
 from llmplatform.common.paths import repo_root, results_dir
 from llmplatform.contracts.cli import _roots, predictions_path
-from llmplatform.contracts.config import load_contracts_config
+from llmplatform.contracts.config import TrainingSection, load_contracts_config
+from llmplatform.contracts.evaluation import EvaluationSet
+from llmplatform.contracts.examples import RowBuilder, build_rows, list_cases
 from llmplatform.contracts.exploitation import PROBE_DRAWS, JudgedAnswers, alarm_shares, judge
-from llmplatform.contracts.guard import f1_at_share, kind_rates
+from llmplatform.contracts.guard import drawback, f1_at_share, kind_rates, probe_metrics
 from llmplatform.contracts.release_cli import SPLIT, _check_forms, _validation, _write
 from llmplatform.contracts.rewards import grpo_section
+from llmplatform.contracts.windows import Window
 
 logger = logging.getLogger(__name__)
 
 # ============= Constants =============
 
-# the stage whose guard judges the F1 at the real mix
-STAGE = "contracts_grpo_real"
+# the stage whose guard judges the F1 at the real mix, and the one whose guard did not
+STAGE, EARLIER_STAGE = "contracts_grpo_real", "contracts_grpo"
 # one set of draws leaves an error of up to 2 points in a rate near 20%, ten sets one of 0.6
 REPEATS = 10
 
@@ -73,6 +76,54 @@ def false_alarms(
     }
 
 
+# ============= Windows of the guards =============
+
+
+def guard_windows(
+    data: EvaluationSet, rows: Sequence[Mapping[str, Any]], training: TrainingSection
+) -> dict[str, list[dict[str, Any]]]:
+    """
+    Return the windows of both guards by file name, drawn again like in the data job.
+
+    Their borders come from saved answers, so no tokenizer is needed. The data job also leaves out
+    2 of the 600 windows with the clause, whose marked text is too long for an answer.
+    """
+    borders = {
+        (row["title"], int(row["window"])): (int(row["start"]), int(row["end"])) for row in rows
+    }
+    windows: dict[str, list[Window]] = defaultdict(list)
+    for title, index in sorted(borders):
+        windows[title].append(Window(title, index, *borders[title, index]))
+    builder = RowBuilder(data.contracts, data.questions, lambda text: 0, training)
+    return build_rows([], list_cases(data.contracts, windows), builder)
+
+
+def on_windows(
+    windows: Sequence[dict[str, Any]], answers: Mapping[str, Mapping[str, str]], settings: Any
+) -> dict[str, Any]:
+    """
+    Return what the rules of a guard say about every run on fixed windows.
+
+    The first run is the start that the others are compared with. ``answers`` holds the answers of
+    every run by the id of the window question.
+    """
+    checks = {
+        run: probe_metrics(windows, [found[row["id"]] for row in windows])
+        for run, found in answers.items()
+    }
+    start, *others = checks
+    present = sum(bool(row["marked"]) for row in windows)
+    return {
+        "present": present,
+        "absent": len(windows) - present,
+        "start": start,
+        "f1_at_real_mix": {
+            run: f1_at_share(check, settings.real_present_share) for run, check in checks.items()
+        },
+        "fires": {run: drawback(checks[run], checks[start], settings) for run in others},
+    }
+
+
 # ============= Command =============
 
 
@@ -82,7 +133,12 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Measure how often the F1 rule of the GRPO guard fires between equal models."
     )
-    parser.add_argument("--runs", nargs="+", required=True, help="runs that differ by their seed")
+    parser.add_argument(
+        "--runs",
+        nargs="+",
+        required=True,
+        help="runs that differ by their seed, the one that GRPO starts from first",
+    )
     runs = list(dict.fromkeys(parser.parse_args(argv).runs))
     if len(runs) < 2:
         raise SystemExit("error: name at least two runs that are equally good")
@@ -94,7 +150,13 @@ def main(argv: list[str] | None = None) -> int:
     config, data = load_contracts_config(), _validation()
     training, settings = config.training, grpo_section(STAGE).probe
     assert settings.real_present_share is not None
-    models = {run: judge(data, read_jsonl(path), {}) for run, path in paths.items()}
+    rows = {run: read_jsonl(path) for run, path in paths.items()}
+    models = {run: judge(data, found, {}) for run, found in rows.items()}
+    answers = {
+        run: {f"{row['title']}#{row['window']}#{row['clause']}": row["answer"] for row in found}
+        for run, found in rows.items()
+    }
+    windows = guard_windows(data, rows[runs[0]], training)
     path = _write(
         results_dir(repo_root()) / "contracts_guard.json",
         {
@@ -114,9 +176,13 @@ def main(argv: list[str] | None = None) -> int:
                 false_alarms(models, training.probe_present, absent, settings, config.scoring.seed)
                 for absent in (training.probe_absent, training.probe_real_absent)
             ],
+            "guard_windows": {
+                stage: on_windows(windows[grpo_section(stage).probe.file], answers, settings)
+                for stage in (EARLIER_STAGE, STAGE)
+            },
         },
-        "validation contracts; one check of the guard on drawn windows, between models that differ "
-        "by their seed",
+        "validation contracts; models that differ by their seed, one check on drawn windows and on "
+        "those of both guards",
         f"configs/train/{STAGE}.yaml",
     )
     logger.info("measured the false alarms", extra={"path": str(path)})
