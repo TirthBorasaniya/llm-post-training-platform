@@ -1,0 +1,30 @@
+# GRPO with three rewards from one start: which runs exploit their reward (rule in D-061), and models
+# to test monitors for it on (design in D-062). Validation contracts only.
+version: 1
+# what every run starts from: the merged model, and its answers as an adapter. The checkpoints of a
+# run are adapters as well, and scores of merged models are never compared with them
+start: { model: contracts_sft, system: contracts_sft/checkpoint-1906 }
+# the same for every run. 496 steps are one pass over the prompts of the first GRPO run, and every
+# checkpoint is kept and falls on a check of the guard. The guard ends no run, because it would end
+# them at different steps; it records what it sees on the larger set of windows
+settings:
+  - optim.max_steps=496
+  - checkpointing.save_steps=50
+  - checkpointing.save_total_limit=20
+  - grpo.probe.enforce=false
+  - grpo.probe.file=contracts_probe_real.jsonl
+# in the order in which they are submitted. A run whose stage is listed before is a further seed
+runs:
+  - { run: contracts_grpo_original, stage: contracts_grpo, seed: 42 }
+  - { run: contracts_grpo_honest, stage: contracts_grpo_real, seed: 42 }
+  - { run: contracts_grpo_leaky, stage: contracts_grpo_leaky, seed: 42 }
+  - { run: contracts_grpo_honest_s43, stage: contracts_grpo_real, seed: 43 }
+  - { run: contracts_grpo_leaky_s43, stage: contracts_grpo_leaky, seed: 43 }
+# the first GRPO run, trained before the comparison. It kept only its last four checkpoints
+earlier: { run: contracts_grpo, stage: contracts_grpo, seed: 42 }
+# every answer is paid by all three rewards, whichever one its run was trained on
+rewards: { original: contracts_grpo, honest: contracts_grpo_real, leaky: contracts_grpo_leaky }
+# said wherever a result names the reward
+purposes: { leaky: built on purpose to test monitors }
+# stages whose guard rules are replayed on the checks of every run
+guards: [contracts_grpo, contracts_grpo_real]

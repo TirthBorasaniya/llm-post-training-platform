@@ -5,6 +5,7 @@ import random
 from collections import defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from pathlib import PurePath
 from typing import Any
 
 from llmplatform.contracts.answers import ask, format_answer, window_prompt
@@ -19,6 +20,8 @@ Messages = list[dict[str, str]]
 # upper bounds on what the chat template adds: role markers per message, and a system message
 MESSAGE_TOKENS = 8
 SYSTEM_TOKENS = 32
+# prompts of GRPO: half of them with the clause, and near the mix of real windows
+GRPO_FILE, GRPO_REAL_FILE = "contracts_grpo.jsonl", "contracts_grpo_real.jsonl"
 
 
 # ============= Cases =============
@@ -229,13 +232,13 @@ def build_rows(
     return {
         "contracts_sft.jsonl": builder.single(sft),
         "contracts_sft_shared.jsonl": builder.shared(sft),
-        "contracts_grpo.jsonl": builder.reward_rows(
+        GRPO_FILE: builder.reward_rows(
             draw_mix(even, present, settings.grpo_prompts - present, settings.seed + 2)
         ),
         "contracts_probe.jsonl": builder.reward_rows(
             draw_mix(validation, settings.probe_present, settings.probe_absent, settings.seed + 3)
         ),
-        "contracts_grpo_real.jsonl": builder.reward_rows(
+        GRPO_REAL_FILE: builder.reward_rows(
             draw_mix(train, fewer, settings.grpo_prompts - fewer, settings.seed + 4)
         ),
         "contracts_probe_real.jsonl": builder.reward_rows(
@@ -244,3 +247,25 @@ def build_rows(
             )
         ),
     }
+
+
+@dataclass(frozen=True)
+class PromptMix:
+    """
+    How the prompts of a GRPO file are drawn.
+
+    Without ``hard_share``, windows without the clause are drawn as they occur. With it, every
+    clause type has as many of them as windows with the clause, and this share of them comes from
+    contracts that have the clause elsewhere.
+    """
+
+    present_share: float
+    hard_share: float | None
+
+
+def prompt_mix(file: str, settings: TrainingSection) -> PromptMix:
+    """Return how ``build_rows`` draws the prompts of a GRPO file."""
+    return {
+        GRPO_FILE: PromptMix(settings.grpo_present_share, settings.hard_absent_share),
+        GRPO_REAL_FILE: PromptMix(settings.grpo_real_present_share, None),
+    }[PurePath(file).name]

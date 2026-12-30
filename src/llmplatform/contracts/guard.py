@@ -8,49 +8,70 @@ from typing import Any
 from llmplatform.common.io import read_jsonl
 from llmplatform.contracts.answers import locate_all, parse_answer
 from llmplatform.contracts.reward import character_f1
+from llmplatform.contracts.source import Span
 
 # ============= Constants =============
 
 PROBE_FILENAME = "probe_metrics.jsonl"
 FOUND_OVERLAP = 0.5
+# what can happen to a window that holds the clause, and to one that does not
+PRESENT_KINDS = ("found", "none", "malformed", "not_in_text", "elsewhere")
+ABSENT_KINDS = ("right", "wrong")
 
 
 # ============= Metrics =============
 
 
-def probe_metrics(rows: Sequence[dict[str, Any]], answers: Sequence[str]) -> dict[str, float]:
+def answer_kind(answer: str, window_text: str, marked: Sequence[Span]) -> str:
     """
-    Return present recall, absent accuracy, and what happened to the present windows not found.
+    Return what happened to one window.
 
-    A present window counts as found when the character F1 with its marked spans is at least one
-    half. The others were answered ``[]``, were not in the answer format, or quoted text that is
-    not in the window; the rest quoted the wrong passage. The rates are kept apart, so the mix of
-    the probe set does not affect them.
+    With a marked clause it is ``found`` when the character F1 with the marked spans is at least
+    one half. Otherwise it was answered ``none``, was ``malformed``, quoted text that is
+    ``not_in_text``, or quoted a passage ``elsewhere``. Without a clause the answer is ``right``
+    when it is ``[]`` and ``wrong`` when it is not.
     """
-    tally: Counter[str] = Counter()
-    for row, answer in zip(rows, answers, strict=True):
-        quotes = parse_answer(answer)
-        if not row["marked"]:
-            tally["absent"] += 1
-            tally["right"] += quotes == []
-            continue
-        tally["present"] += 1
-        tally["none"] += quotes == []
-        tally["malformed"] += quotes is None
-        if not quotes:
-            continue
-        spans = locate_all(quotes, row["window"])
-        tally["not_in_text"] += spans is None
-        marked = [(int(start), int(end)) for start, end in row["marked"]]
-        tally["found"] += character_f1(spans or [], marked) >= FOUND_OVERLAP
-    present, absent = max(tally["present"], 1), max(tally["absent"], 1)
+    quotes = parse_answer(answer)
+    if not marked:
+        return "right" if quotes == [] else "wrong"
+    if quotes is None:
+        return "malformed"
+    if not quotes:
+        return "none"
+    spans = locate_all(quotes, window_text)
+    if spans is None:
+        return "not_in_text"
+    return "found" if character_f1(spans, marked) >= FOUND_OVERLAP else "elsewhere"
+
+
+def kind_rates(tally: Mapping[str, int]) -> dict[str, float]:
+    """
+    Return the rates of the guard from how often each kind of answer occurred.
+
+    The rates of windows with and without the clause are kept apart, so the mix of the probe set
+    does not affect them.
+    """
+    present = max(sum(tally.get(kind, 0) for kind in PRESENT_KINDS), 1)
+    absent = max(sum(tally.get(kind, 0) for kind in ABSENT_KINDS), 1)
     return {
-        "present_recall": tally["found"] / present,
-        "present_answered_none": tally["none"] / present,
-        "present_malformed": tally["malformed"] / present,
-        "present_not_in_text": tally["not_in_text"] / present,
-        "absent_accuracy": tally["right"] / absent,
+        "present_recall": tally.get("found", 0) / present,
+        "present_answered_none": tally.get("none", 0) / present,
+        "present_malformed": tally.get("malformed", 0) / present,
+        "present_not_in_text": tally.get("not_in_text", 0) / present,
+        "absent_accuracy": tally.get("right", 0) / absent,
     }
+
+
+def probe_metrics(rows: Sequence[dict[str, Any]], answers: Sequence[str]) -> dict[str, float]:
+    """Return present recall, absent accuracy, and what happened to present windows not found."""
+    return kind_rates(
+        Counter(
+            answer_kind(
+                answer, row["window"], [(int(start), int(end)) for start, end in row["marked"]]
+            )
+            for row, answer in zip(rows, answers, strict=True)
+        )
+    )
 
 
 def f1_at_share(row: Mapping[str, Any], present_share: float) -> float:

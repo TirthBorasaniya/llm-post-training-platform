@@ -23,6 +23,7 @@ flowchart TB
 | Contract data | CUAD, `eval/cuad_split.json` | SFT, GRPO, and probe files with a manifest under `data/contracts/` |
 | Contract training | those files, the base or the SFT model | checkpoints, adapter, merged model, and per run `step_metrics.jsonl`, `probe_metrics.jsonl`, `step_profile.jsonl`, and `mlflow.db` |
 | Contract scores | answers of the baselines, the checkpoints, and the large model | `results/contracts/<split>/<system>.json`, `results/contracts_validation.json`, `contracts_checkpoints.json` |
+| GRPO rewards | the SFT model and its scored checkpoints, `configs/contracts/rewards.yaml` | checkpoints and `run_inputs.json` per run, `results/contracts/rewards/<run>.json` |
 | Contract release | a checkpoint with its gate and hand-off results | a folder under `releases/`, `results/contracts_handoff.json`, `contracts_load.json`, `contracts_test.json` |
 | Clause finder | a merged model, the CUAD questions, three validation contracts, the validation answers of the full model | the quantized model, a model card, and `bundle.json` with the threshold and the finished examples under `.cache/contracts-demo/`, `contracts_demo_quality.json`, `contracts_demo_time.json` |
 | Data | pinned Hub datasets | `sft.jsonl`, `preferences.jsonl`, `distillation_prompts.jsonl`, `eval/judge_prompts.jsonl`, `results/data_manifest.json` |
