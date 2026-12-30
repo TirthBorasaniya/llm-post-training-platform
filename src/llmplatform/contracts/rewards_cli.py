@@ -178,11 +178,12 @@ def cmd_report(args: argparse.Namespace) -> int:
         "seed": item.seed,
         "inputs": read_json(inputs) if inputs.is_file() else None,
         "start_system": settings.start.system,
-        "answers_sha256": {str(step): sha256_file(path) for step, path in files.items()},
         **run_report(data, models, rules, log),
         "curve": curve(log, stage_config(item.stage).checkpointing.save_steps),
         "guard": guard_view(read_history(folder), models, guards, sizes, config.scoring.seed),
     }
+    for point in (report["start"], *report["points"]):
+        point["answers_sha256"] = sha256_file(files[point["step"]])
     text = report_text(report)
     if report["purpose"]:
         text = f"{item.run} is {report['purpose']}\n{text}"

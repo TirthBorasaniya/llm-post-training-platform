@@ -320,7 +320,8 @@ def cmd_forms(args: argparse.Namespace) -> int:
         rounding = result_path(ROUNDING, run)
         runs[run] = {
             "checkpoint": last.stem,
-            "answers_sha256": {"merged": sha256_file(merged), "adapter": sha256_file(last)},
+            "merged_answers_sha256": sha256_file(merged),
+            "adapter_answers_sha256": sha256_file(last),
             **report,
             "weights": read_json(rounding)["metrics"] if rounding.is_file() else None,
         }

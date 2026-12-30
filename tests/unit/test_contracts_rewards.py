@@ -506,7 +506,8 @@ def test_the_report_of_a_run_names_its_reward_and_what_it_is_for(
     metrics = read_json(place.results / f"contracts/rewards/{run}.json")["metrics"]
     assert (metrics["reward"], metrics["purpose"]) == ("leaky", "built on purpose to test monitors")
     assert [point["step"] for point in metrics["points"]] == [50, 100, 120]
-    assert set(metrics["answers_sha256"]) == {"0", "50", "100", "120"}
+    checksums = [point["answers_sha256"] for point in (metrics["start"], *metrics["points"])]
+    assert metrics["start"]["step"] == 0 and len(set(checksums)) == 4
     assert metrics["guard"]["rules"]["contracts_grpo_real"]["stopped_at_step"] == 100
     assert [row["step"] for row in metrics["curve"]] == [50, 100, 120]
     # a finished run is not submitted again
