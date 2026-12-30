@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# Submit the jobs that compare base models of several sizes, each after the jobs that it needs.
-# Usage: scripts/submit_sizes.sh check|full [GPU_TYPE]
-# check downloads the candidates of configs/contracts/sizes.yaml and runs every path for a few steps.
-# full reads the results of these checks first and submits nothing when they say "stop". It trains,
-# answers, and times every candidate, and then compares all models. Speeds can be compared on one
-# GPU type only, which is h200 unless another one is named. Needs SLURM.
+# Submit the jobs that the comparison of base models still needs, each after those it builds on.
+# Usage: scripts/submit_sizes.sh [GPU_TYPE]
+# A check of every candidate in configs/contracts/sizes.yaml comes first. One job per candidate then
+# trains, answers, and times it, and stops at once when a check says "stop". After the comparison,
+# one job per further seed trains the run that the comparison asks for, or ends at once without one.
+# What has a result is left out, so the same command goes on after a failure. Speeds can be compared
+# on one GPU type only, which is h200 unless another one is named. Needs SLURM.
 set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -12,73 +13,61 @@ cd "$REPO_DIR"
 # shellcheck source=jobs/lib.sh
 . "$REPO_DIR/jobs/lib.sh"
 
-PART="${1:-}"
-GPU=(--gpu-type "${2:-h200}")
-case "$PART" in
-  check | full) ;;
-  *) die "usage: scripts/submit_sizes.sh check|full [GPU_TYPE]" ;;
-esac
+GPU=(--gpu-type "${1:-h200}")
 [ "$(compute_query backend)" = slurm ] ||
   die "without SLURM, run the jobs in section 7 of docs/runbook.md one after the other"
 
-platform_python() {
-  PYTHONPATH="$REPO_DIR/src" "$(bootstrap_python)" "$@"
-}
+# two jobs that train the same run would write into the same folder
+NAMES=contracts_check,contracts_size,contracts_sizes,contracts_throughput
+QUEUED="$(squeue --user "$(id -un)" --name "$NAMES" --noheader --format %i | tr '\n' ' ')"
+[ -z "$QUEUED" ] ||
+  die "wait for these jobs of the comparison, or cancel them with scancel: $QUEUED"
 
-# submit a job, show its number, and print it alone; of a chain, that of the last job
-submit() {
-  local lines
-  lines="$(scripts/run_job.sh "$@")" || return 1
-  echo "$lines" >&2
-  echo "${lines##* }"
-}
-
-# print how many chained jobs a full run needs, the last column of the plan
-jobs_needed() {
-  platform_python scripts/contracts.py plan --init "$1" |
-    awk '$1 == "contracts_sft" {print $NF}'
-}
-
-SETTINGS="$(platform_python -c '
-from llmplatform.contracts.sizes import load_sizes_config
-settings = load_sizes_config()
-for item in (settings.reference, *settings.candidates):
-    print(item.model, item.run)')"
-MODELS=()
-RUNS=()
-while read -r model run; do
-  MODELS+=("$model")
-  RUNS+=("$run")
-done <<< "$SETTINGS"
-# the reference comes first and is trained already
-REFERENCE="${RUNS[0]}"
-CANDIDATES=("${MODELS[@]:1}")
-
-if [ "$PART" = check ]; then
-  fetched="$(submit fetch_models -- "${CANDIDATES[@]}")"
-  for model in "${CANDIDATES[@]}"; do
-    submit contracts_check "${GPU[@]}" --dependency "$fetched" -- --init "$model" > /dev/null
-  done
+WORK="$(PYTHONPATH="$REPO_DIR/src" "$(bootstrap_python)" scripts/contracts_release.py sizes-open)"
+if [ -z "$WORK" ]; then
+  echo "the comparison is complete, see results/contracts_sizes.json"
   exit
 fi
 
-CHECKED=()
-for model in "${CANDIDATES[@]}"; do
-  CHECKED+=(--init "$model")
-done
-platform_python scripts/contracts.py plan "${CHECKED[@]}" || die "nothing was submitted"
+SUBMITTED=0
+# submit a job after others, given as 1:2 or as nothing, and set JOB to its number
+# usage: submit JOBS NAME [options] [-- arguments]
+submit() {
+  local after="$1" name="$2" line
+  shift 2
+  # a scheduler can limit how many jobs of a user wait
+  line="$(scripts/run_job.sh "$name" ${after:+--dependency "$after"} "$@" < /dev/null)" ||
+    die "$name was refused. $SUBMITTED jobs are submitted; when they are done, run this again"
+  echo "$line"
+  JOB="${line##* }"
+  SUBMITTED=$((SUBMITTED + 1))
+}
 
-TIMED=()
-for index in "${!CANDIDATES[@]}"; do
-  model="${CANDIDATES[$index]}"
-  run="${RUNS[$((index + 1))]}"
-  chain="$(jobs_needed "$model")"
-  trained="$(submit contracts_train "${GPU[@]}" --chain "$chain" -- --stage contracts_sft \
-    --run "$run" --set "model.init=$model" --set checkpointing.save_total_limit=2)"
-  answered="$(submit contracts_predict "${GPU[@]}" --dependency "$trained" -- --run "$run")"
-  timed="$(submit contracts_throughput "${GPU[@]}" --dependency "$answered" -- --run "$run")"
-  TIMED+=("$timed")
-done
-timed="$(submit contracts_throughput "${GPU[@]}" -- --run "$REFERENCE")"
-TIMED+=("$timed")
-submit contracts_sizes --dependency "$(IFS=:; echo "${TIMED[*]}")" > /dev/null
+CHECKS="" # what the full runs wait for
+PARTS="" # what the next comparison waits for
+COMPARED="" # what the further seeds wait for
+while read -r step about; do
+  case "$step" in
+    check)
+      submit "" contracts_check "${GPU[@]}" -- --init "$about"
+      CHECKS="${CHECKS:+$CHECKS:}$JOB"
+      ;;
+    run)
+      submit "$CHECKS" contracts_size "${GPU[@]}" -- --init "$about"
+      PARTS="${PARTS:+$PARTS:}$JOB"
+      ;;
+    speed)
+      submit "" contracts_throughput "${GPU[@]}" -- --run "$about"
+      PARTS="${PARTS:+$PARTS:}$JOB"
+      ;;
+    compare)
+      submit "$PARTS" contracts_sizes
+      COMPARED="$JOB" PARTS=""
+      ;;
+    seed)
+      submit "$COMPARED" contracts_size "${GPU[@]}" -- --seed "$about"
+      PARTS="${PARTS:+$PARTS:}$JOB"
+      ;;
+  esac
+done <<< "$WORK"
+echo "$SUBMITTED jobs are submitted. When none is left, the same command submits what is missing."

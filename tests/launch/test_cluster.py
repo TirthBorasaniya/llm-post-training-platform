@@ -2,8 +2,10 @@
 
 import json
 import os
+import shutil
 import subprocess
 import sys
+from collections import Counter
 from collections.abc import Iterator, Sequence
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -42,6 +44,7 @@ class Cluster:
             "fi\n"
             'exec run-now "$@"',
         )
+        write_script(base / "tools/squeue", 'printf "%s" "$QUEUED"')
         local = {
             "backend": "slurm",
             "work_root": f"{base}/scratch/$USER/llmplatform",
@@ -51,7 +54,12 @@ class Cluster:
         (self.repo / "configs/compute.local.yaml").write_text(yaml.safe_dump(local))
 
     def run(
-        self, command: Sequence[str], h200: int | None = 0, a100: int = 0, status: int = 0
+        self,
+        command: Sequence[str],
+        h200: int | None = 0,
+        a100: int = 0,
+        status: int = 0,
+        **variables: str,
     ) -> str:
         """Run a command on the login node; the GPU types start in that many minutes."""
 
@@ -71,12 +79,14 @@ class Cluster:
             "SHIM_QUANTIZATION": "fp8",
             "H200_START": start(h200),
             "A100_START": start(a100),
+            "QUEUED": "",
+            **variables,
         }
         done = subprocess.run(
             command, cwd=self.repo, env=env, capture_output=True, text=True, timeout=300
         )
         assert done.returncode == status, (done.stdout + done.stderr)[-3000:]
-        return done.stdout
+        return done.stdout + (done.stderr if status else "")
 
     def submissions(self) -> list[list[str]]:
         rows = [json.loads(line) for line in self.log.read_text().splitlines()]
@@ -132,12 +142,17 @@ def test_storage_and_caches_stay_out_of_the_home_directory(cluster: Cluster) -> 
 # ============= Comparison of sizes =============
 
 SMALL, LARGE = "minicpm5_2b", "granite_4_2_8b"
+SMALL_RUN, LARGE_RUN = f"contracts_sft_{SMALL}", f"contracts_sft_{LARGE}"
+SUBMIT = "scripts/submit_sizes.sh"
 NUMBER = """
 import json, os, sys
 with open(os.environ["SHIM_LOG"], "a+") as log:
-    log.write(json.dumps({"kind": "sbatch", "argv": sys.argv[1:]}) + "\\n")
     log.seek(0)
-    print(100 + len(log.readlines()))
+    before = len(log.readlines())
+    if before >= int(os.environ.get("MOST_JOBS", 99)):
+        sys.exit("sbatch: error: Job violates accounting/QOS policy (job submit limit)")
+    log.write(json.dumps({"kind": "sbatch", "argv": sys.argv[1:]}) + "\\n")
+    print(101 + before)
 """
 
 
@@ -150,66 +165,89 @@ def queue(cluster: Cluster) -> Iterator[Cluster]:
     write_script(cluster.sbatch, f'exec "{sys.executable}" "{script}" "$@"')
     yield cluster
     cluster.sbatch.write_text(before)
+    shutil.rmtree(cluster.repo / "results", ignore_errors=True)
 
 
-def write_checks(cluster: Cluster, hours: dict[str, float]) -> None:
-    """Write what the check job measured, with the projected hours of every model."""
-    folder = cluster.repo / "results/contracts/speed"
-    folder.mkdir(parents=True, exist_ok=True)
-    for name, value in hours.items():
-        run = {"projected_hours": value, "tokens_per_second": 1.0, "peak_memory_gib_per_gpu": 9.0}
-        run |= {"finite": True, "first_loss": 2.0, "last_loss": 1.0}
-        report = {
-            "git_sha": "abc",
-            "timestamp_utc": "now",
-            "environment": {"hardware": {"gpu_model": "H200", "gpu_memory_gb": 141.0}},
-            "metrics": {"training": {"contracts_sft": run}, "answers_malformed": 0.0},
-        }
-        (folder / f"{name}.json").write_text(json.dumps(report))
+def write_results(cluster: Cluster, *names: str, asked: list[str] | None = None) -> None:
+    """Write results by kind and name, and a comparison when it asked for runs or for none."""
+    for name in names:
+        path = cluster.repo / "results/contracts" / f"{name}.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("{}")
+    if asked is not None:
+        path = cluster.repo / "results/contracts_sizes.json"
+        path.write_text(json.dumps({"metrics": {"next_runs": asked}}))
 
 
 def summary(options: Sequence[str]) -> tuple[str, str, str]:
-    """Return the job of a submission, the model or run that it is about, and what it waits for."""
+    """Return the job of a submission, what it is about, and what it waits for."""
     waits = [item.split("=", 1)[1] for item in options if item.startswith("--dependency=")]
     job = options[options.index("slurm/run_job.sbatch") + 1 :]
-    about = [job[i + 1] for i, item in enumerate(job) if item in ("--init", "--run")]
-    return job[0], " ".join(about), " ".join(waits)
+    return job[0], " ".join(job[1:]), " ".join(waits)
 
 
-def test_the_check_of_other_sizes_waits_for_the_downloads(queue: Cluster) -> None:
-    queue.run(["scripts/submit_sizes.sh", "check"])
-    fetch, *checks = queue.submissions()
-    assert fetch[-3:] == ["fetch_models", SMALL, LARGE]
-    assert [summary(item) for item in checks] == [
-        ("contracts_check", SMALL, "afterok:101"),
-        ("contracts_check", LARGE, "afterok:101"),
-    ]
-    assert all("--gres=gpu:h200:1" in item for item in checks)
+ONE_RUN = [f"{kind}/{run}" for run in (SMALL_RUN, LARGE_RUN) for kind in ("validation", "serving")]
 
 
-def test_the_full_comparison_is_submitted_in_order(queue: Cluster) -> None:
-    # with the margin of the plan, the large model does not fit into one job of eight hours
-    write_checks(queue, {SMALL: 2.0, LARGE: 7.0})
-    output = queue.run(["scripts/submit_sizes.sh", "full", "a100"])
-    small, large = f"contracts_sft_{SMALL}", f"contracts_sft_{LARGE}"
+def test_one_command_submits_the_whole_comparison_in_order(queue: Cluster) -> None:
+    output = queue.run([SUBMIT])
     jobs = queue.submissions()
     assert [summary(item) for item in jobs] == [
-        ("contracts_train", small, ""),
-        ("contracts_predict", small, "afterok:101"),
-        ("contracts_throughput", small, "afterok:102"),
-        ("contracts_train", large, ""),
-        ("contracts_train", large, "afterany:104"),
-        ("contracts_predict", large, "afterok:105"),
-        ("contracts_throughput", large, "afterok:106"),
-        ("contracts_throughput", "contracts_sft", ""),
-        ("contracts_sizes", "", "afterok:103:107:108"),
+        ("contracts_check", f"--init {SMALL}", ""),
+        ("contracts_check", f"--init {LARGE}", ""),
+        ("contracts_size", f"--init {SMALL}", "afterok:101:102"),
+        ("contracts_size", f"--init {LARGE}", "afterok:101:102"),
+        ("contracts_throughput", "--run contracts_sft", ""),
+        ("contracts_sizes", "", "afterok:103:104:105"),
+        ("contracts_size", "--seed 43", "afterok:106"),
+        ("contracts_size", "--seed 44", "afterok:106"),
+        ("contracts_sizes", "", "afterok:107:108"),
     ]
-    assert f"model.init={LARGE}" in jobs[3] and "checkpointing.save_total_limit=2" in jobs[3]
-    assert all("--gres=gpu:a100:1" in item for item in jobs[:-1])
-    assert "go on" in output
+    # a job whose first job failed is canceled and does not wait for ever
+    assert all("--kill-on-invalid-dep=yes" in item for item in jobs if summary(item)[2])
+    # speeds are compared on one GPU type
+    on_gpu = [item for item in jobs if summary(item)[0] != "contracts_sizes"]
+    assert all("--gres=gpu:h200:1" in item for item in on_gpu)
+    # some schedulers let a user have no more than four jobs in the partition for short ones
+    partitions = Counter(option for item in jobs for option in item if "--partition=" in option)
+    assert partitions == {"--partition=short-p": 3, "--partition=long-p": 4, "--partition=cpu-p": 2}
+    assert "9 jobs are submitted" in output
 
 
-def test_nothing_is_submitted_when_a_check_says_stop(queue: Cluster) -> None:
-    write_checks(queue, {SMALL: 2.0, LARGE: 12.0})
-    output = queue.run(["scripts/submit_sizes.sh", "full"], status=1)
-    assert "stop: 38 GPU hours is over the 25 planned" in output and not queue.submissions()
+def test_what_has_a_result_is_not_submitted_again(queue: Cluster) -> None:
+    # both checks and the smaller model are done, and the larger one failed
+    write_results(queue, f"speed/{SMALL}", f"speed/{LARGE}", *ONE_RUN[:2], "serving/contracts_sft")
+    queue.run([SUBMIT, "a100"])
+    jobs = queue.submissions()
+    assert [summary(item) for item in jobs] == [
+        ("contracts_size", f"--init {LARGE}", ""),
+        ("contracts_sizes", "", "afterok:101"),
+        ("contracts_size", "--seed 43", "afterok:102"),
+        ("contracts_size", "--seed 44", "afterok:102"),
+        ("contracts_sizes", "", "afterok:103:104"),
+    ]
+    assert "--gres=gpu:a100:1" in jobs[0]
+    # one of two further seeds failed
+    seed = f"validation/{LARGE_RUN}_s43"
+    write_results(queue, *ONE_RUN, seed, asked=[f"{LARGE_RUN}_s43", f"{LARGE_RUN}_s44"])
+    queue.run([SUBMIT])
+    assert [summary(item) for item in queue.submissions()] == [
+        ("contracts_size", "--seed 44", ""),
+        ("contracts_sizes", "", "afterok:101"),
+    ]
+    write_results(queue, asked=[])
+    assert "the comparison is complete" in queue.run([SUBMIT]) and not queue.submissions()
+
+
+def test_a_refused_job_says_how_to_go_on(queue: Cluster) -> None:
+    output = queue.run([SUBMIT], status=1, MOST_JOBS="6")
+    assert "job submit limit" in output
+    assert "contracts_size was refused. 6 jobs are submitted" in output
+    # the jobs up to the first comparison do not need the ones that are missing
+    assert summary(queue.submissions()[-1])[0] == "contracts_sizes"
+
+
+def test_nothing_is_submitted_next_to_jobs_that_still_run(queue: Cluster) -> None:
+    output = queue.run([SUBMIT], status=1, QUEUED="7\n8\n")
+    assert "wait for these jobs" in output and output.strip().endswith("scancel: 7 8")
+    assert not queue.submissions()
