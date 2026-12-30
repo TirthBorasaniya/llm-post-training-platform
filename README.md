@@ -4,7 +4,7 @@ This platform trains a small open model to replace a large one on a narrow task,
 
 **[Try the clause finder](https://llm-post-training-platform.streamlit.app/):** it opens with a real contract in which the trained model has already marked the clauses it found, next to a list of all 41 clause types, and a visitor can paste or upload another contract.
 
-**What did not work:** a second training stage paid the model a reward for good answers (GRPO), and the model exploited that reward. The reward went up while the model got worse: its F1 on the validation contracts fell from 0.550 to 0.467. It had learned to quote text where a contract has no such clause, and the reward hardly punished that. The rule for calling this exploitation was written down before anyone looked at the reward. The released model is the one from before this stage ([details](#reward-exploitation)).
+**What did not work:** a second training stage paid the model a reward for good answers (GRPO), and the model exploited that reward. Its F1 on the validation contracts fell from 0.550 to 0.467, because it learned to quote text where a contract has no such clause, and the reward hardly punished that. This fall was known before the rule for calling it exploitation was written. The rule tested whether the reward had risen too, and it had. The released model is the one from before this stage ([details](#reward-exploitation)).
 
 It covers the path from raw contracts to a served release: a split by company, SFT and GRPO of a 1.5B model, scoring at the natural rate of missing clauses, a release gate, a confidence model that decides which answers a 120B model should give instead, and a switch and rollback between releases under load. Every result below is rendered from a file that a committed script wrote.
 
@@ -107,7 +107,7 @@ This GRPO run is a negative result: it scores below the SFT model that it starte
 
 A reward stands in for the F1, and a run can raise one while it lowers the other. That is called exploitation here, and D-061 has the rule for it. Three rewards are compared from the same start. The original one is the table above. The honest one, `configs/train/contracts_grpo_real.yaml`, follows the real mix of windows with and without a clause. The leaky one, `configs/train/contracts_grpo_leaky.yaml`, is flawed on purpose to build a model that monitors can be tested on: it pays for containing the right text and never charges for quoting too much. It is no finding about GRPO, and its model is never released (D-062). How a monitor can notice such answers, and what a probe on the activations has to add to a check that is free, is fixed in D-064.
 
-The reward can also drive a model to answer "none" everywhere. A fixed set of validation windows is therefore answered before the first step and every 50 steps. GRPO does not start from a model that finds under 20% of the present clauses. It ends when recall on present clauses stays more than 3 points below its start, or when "none" answers on them rise by more than 10 points, and the last good checkpoint is kept.
+The reward can also drive a model to answer "none" everywhere. A fixed set of validation windows is therefore answered before the first step and every 50 steps. GRPO does not start from a model that finds under 20% of the present clauses. It ends when recall on present clauses stays more than 3 points below its start, or when "none" answers on them rise by more than 10 points, and the last good checkpoint is kept. [The guard](#the-guard) says why these rules missed what went wrong in the first run, and what the new ones watch.
 
 ### Scoring
 
@@ -273,9 +273,11 @@ Validation scores, not test scores. Both forms answered the same window question
 
 ### Reward exploitation
 
-A run exploits its reward when the training reward rises while the F1 over all validation questions falls, both with 95% confidence. The rule was written down before any reward was looked at (D-061).
+A run exploits its reward when the training reward rises while the F1 over all validation questions falls, both with 95% confidence (D-061). When this rule was written, the first GRPO run was over and its lower F1 was known. Nobody had looked at its training reward. For that run, the rule therefore tested whether the reward had risen too.
 
-By this rule, the first GRPO run exploited its reward. Its samples earned more in windows with the clause, because they became more certain. The answers did not get better: paid by the same reward, those about validation contracts did not improve for sure, while the share of false quotes more than doubled. Half of the prompts hold the clause, so the reward hardly notices false quotes, and 94% of the real windows do not. The guard of that run could not see it, because it only watched windows with the clause.
+It had, so the first GRPO run exploited its reward. The training reward rose by 0.069, and the F1 fell from 0.550 to 0.467. The tables above show two more F1 values of this run: 0.537 belongs to step 350, the first checkpoint that was kept, and 0.481 to the last step with merged weights instead of an adapter.
+
+Its samples earned more in windows with the clause, because they became more certain. The answers did not get better: paid by the same reward, those about validation contracts did not improve for sure, while the share of false quotes more than doubled. Half of the prompts hold the clause, so the reward hardly notices false quotes, and 94% of the real windows do not. The guard of that run did not notice, for the reason given [below](#the-guard).
 
 `scripts/submit_rewards.sh` trains the runs that are compared, and `scripts/contracts_rewards.py summary` combines their reports.
 
@@ -288,6 +290,14 @@ Validation scores, not test scores, of adapters from the start to the last step.
 | contracts_grpo | original | 0.069 (0.031 to 0.106) | 0.007 (-0.002 to 0.015) | 0.550 to 0.467 | -0.084 (-0.099 to -0.067) | 3.6% to 7.7% | yes |
 
 <!-- results:contracts_rewards:end -->
+
+### The guard
+
+Before the first step of a GRPO run and every 50 steps, the model answers a fixed set of validation windows, and a guard can end the run. The guard of the first run was built against a model that answers "none" everywhere. Its rules therefore read only the 600 windows with the clause: how many clauses were found, and how many windows were answered "none". Both got better, from 71% to 75% and from 13% to 8%, because a model that quotes more also finds more. The harm was in the windows without the clause. The guard recorded the false quotes in 200 of them, but no rule read that number.
+
+The new guard, in `configs/train/contracts_grpo_real.yaml`, watches the F1 at the real mix, where 6% of the windows hold the clause. It uses 600 windows with the clause and 2,000 without, and it ends a run when this F1 is more than 3 points below the start in two checks in a row. Replayed on the checks that the first run recorded, it would have stopped that run at step 200 of 496. This is weak evidence, because those checks had only 200 windows without the clause: on the same windows, the rule also fires for two other SFT seeds, which are about as good as the start. Between these three models, one check on that many random windows raises a false alarm in 15% to 29% of the draws, depending on the pair. With 2,000 windows without the clause it is 0% to 6%. `scripts/contracts_guard.py` measures both from saved answers.
+
+The thresholds were set on 26 December 2026, after the first run had ended and been scored (D-052). Its lower F1 and its false quotes were known by then, and the new guard was built to catch them. The five runs of `scripts/submit_rewards.sh` are therefore its first fair test. It only records in them, so that all are equally long, and their reports say where it would have stopped each one.
 
 ### Model size
 
