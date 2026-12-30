@@ -2,6 +2,10 @@
 
 This platform trains a small open model to replace a large one on a narrow task, and measures what that costs. The task is clause extraction: given a contract and one of 41 clause types, quote the clause word for word or answer that the contract has none. Code can check every answer, so no model acts as the judge.
 
+**[Try the clause finder](https://llm-post-training-platform.streamlit.app/):** it opens with a real contract in which the trained model has already marked the clauses it found, next to a list of all 41 clause types, and a visitor can paste or upload another contract.
+
+**What did not work:** a second training stage paid the model a reward for good answers (GRPO), and the model exploited that reward. The reward went up while the model got worse: its F1 on the validation contracts fell from 0.550 to 0.467. It had learned to quote text where a contract has no such clause, and the reward hardly punished that. The rule for calling this exploitation was written down before anyone looked at the reward. The released model is the one from before this stage ([details](#reward-exploitation)).
+
 It covers the path from raw contracts to a served release: a split by company, SFT and GRPO of a 1.5B model, scoring at the natural rate of missing clauses, a release gate, a confidence model that decides which answers a 120B model should give instead, and a switch and rollback between releases under load. Every result below is rendered from a file that a committed script wrote.
 
 The repository also holds stages that align, distill, quantize, and serve a 7B model. CI trains them on tiny models, and they have not been run at full size; [docs/platform.md](docs/platform.md) describes them.
