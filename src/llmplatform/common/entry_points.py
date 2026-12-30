@@ -65,6 +65,7 @@ ENTRY_POINTS = {
     "core": (
         "llmplatform.contracts.cli",
         "llmplatform.contracts.release_cli",
+        "llmplatform.contracts.rewards_cli",
         "llmplatform.bench.cli",
         "llmplatform.disagg.cli",
         "llmplatform.distill.cli",

@@ -76,7 +76,7 @@ def test_every_failure_is_reported(tmp_path: Path, monkeypatch: pytest.MonkeyPat
 
 def test_the_platform_modules_load_here(capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["core"]) == 0
-    assert "7 entry points load" in capsys.readouterr().out
+    assert f"{len(ENTRY_POINTS['core'])} entry points load" in capsys.readouterr().out
 
 
 def test_every_environment_has_entry_points(root: Path) -> None:
