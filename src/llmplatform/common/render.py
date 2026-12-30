@@ -480,6 +480,39 @@ def render_contracts_forms(result: dict[str, Any]) -> str:
     return f"{text}\n\n{table(headers, rows)}"
 
 
+def render_contracts_rewards(result: dict[str, Any]) -> str:
+    """Whether the reward of each GRPO run rose while its F1 fell."""
+    metrics = result["metrics"]
+    names = {True: "yes", False: "no", None: "n/a"}
+    rows, notes = [], []
+    for name in metrics["order"]:
+        run = metrics["runs"][name]
+        start, last, training = run["start"], run["last"], run["training"]
+        empty = [part["empty_quotes"]["now"]["value"] for part in (start, last)]
+        rows.append(
+            [
+                name,
+                run["reward"],
+                _with_interval(training["rise"]) if training else "n/a",
+                _with_interval(last["rewards"][run["reward"]]["change"]),
+                f"{num(start['overall']['f1']['value'])} to {num(last['overall']['f1']['value'])}",
+                _with_interval(last["change"]["f1"]),
+                f"{empty[0]:.1%} to {empty[1]:.1%}",
+                names[run["verdict"]["exploits"]],
+            ]
+        )
+        note = f" The {run['reward']} reward is {run['purpose']}."
+        if run["purpose"] and note not in notes:
+            notes.append(note)
+    headers = ["Run", "Reward", "Change in training reward", "The same on validation answers"]
+    headers += ["F1", "Change in F1", "Quotes in windows without the clause", "Exploits its reward"]
+    text = (
+        "Validation scores, not test scores, of adapters from the start to the last step. "
+        f"Intervals are 95%.{''.join(notes)}"
+    )
+    return f"{text}\n\n{table(headers, rows)}"
+
+
 def _handoff_row(label: str, point: dict[str, Any]) -> list[str]:
     """One share of the hand-off table."""
     volume = point["break_even_contracts_per_day"]
@@ -883,6 +916,7 @@ BLOCKS: dict[str, Block] = {
     "contracts_speed": Block("contracts_speed.json", render_contracts_speed),
     "contracts_checkpoints": Block("contracts_checkpoints.json", render_contracts_checkpoints),
     "contracts_forms": Block("contracts_forms.json", render_contracts_forms),
+    "contracts_rewards": Block("contracts_rewards.json", render_contracts_rewards),
     "contracts_abstain": Block("contracts_abstain.json", render_contracts_abstain),
     "contracts_handoff": Block("contracts_handoff.json", render_contracts_handoff),
     "contracts_load": Block("contracts_load.json", render_contracts_load),

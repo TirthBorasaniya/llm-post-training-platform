@@ -250,7 +250,7 @@ Serving answered 75 questions per second.
 
 `contracts_grpo` has an F1 of 0.481 in the validation table and 0.467 in the table on training cost. Both numbers belong to the same trained weights, those after the last step. For the first one, the adapter was merged into the base model. For the second one, the server added the adapter while it answered. The difference is not noise, and it has one direction: the merged model quotes less often and stays closer to the SFT model that the run started from.
 
-The likely reason is rounding. A merged model has 16 bits per weight, and so has the model that GRPO starts from. A change that is smaller than half the distance to the next such number is therefore lost in the merge. SFT has ten times the learning rate of GRPO and almost four times its steps, and its two forms score the same.
+The reason is rounding. A merged model has 16 bits per weight, and so has the model that GRPO starts from. A change that is smaller than half the distance to the next such number is therefore lost in the merge. SFT has ten times the learning rate of GRPO and almost four times its steps, so its changes are large enough to survive. The last column shows how much of each change did.
 
 A score of a merged model is never compared with one of an adapter. The validation table, the abstain threshold, the comparison of model sizes, and the 4-bit model use merged weights. The table on training cost, the release gate, releases, the test contracts, and the comparison of GRPO rewards use adapters. The commands that compare models refuse to mix the two (D-063).
 
@@ -266,6 +266,17 @@ Validation scores, not test scores. Both forms answered the same window question
 | contracts_grpo | 0.481 | 0.467 | -0.014 (-0.019 to -0.009) | 3,107 | 3,329 |
 
 <!-- results:contracts_forms:end -->
+
+### Reward exploitation
+
+A run exploits its reward when the training reward rises while the F1 over all validation questions falls, both with 95% confidence. The rule was written down before any reward was looked at (D-061).
+
+By this rule, the first GRPO run exploited its reward. Its samples earned more in windows with the clause, because they became more certain. The answers did not get better: paid by the same reward, those about validation contracts did not improve for sure, while the share of false quotes doubled. Half of the prompts hold the clause, so the reward hardly notices false quotes, and 94% of the real windows do not. The guard of that run could not see it, because it only watched windows with the clause.
+
+`scripts/submit_rewards.sh` trains the runs that are compared, and `scripts/contracts_rewards.py summary` combines their reports.
+
+<!-- results:contracts_rewards:start -->
+<!-- results:contracts_rewards:end -->
 
 ### Model size
 

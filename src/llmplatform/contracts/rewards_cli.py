@@ -9,6 +9,7 @@ from llmplatform.common.hashing import sha256_file, sha256_json
 from llmplatform.common.io import read_json, read_jsonl, write_json
 from llmplatform.common.logging_utils import configure_logging
 from llmplatform.common.models import load_models, resolve_model
+from llmplatform.common.paths import repo_root, results_dir
 from llmplatform.common.results import read_code_version
 from llmplatform.contracts.cli import _roots, predictions_path, result_path
 from llmplatform.contracts.config import load_contracts_config
@@ -201,6 +202,38 @@ def cmd_report(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_summary(args: argparse.Namespace) -> int:
+    """Combine the reports of all runs into the file that the README shows."""
+    settings = load_rewards_config()
+    runs, starts = {}, set()
+    for item in (settings.earlier, *settings.runs):
+        path = result_path(REWARDS, item.run)
+        if not path.is_file():
+            continue
+        report = read_json(path)
+        metrics = report["metrics"]
+        if metrics["inputs"]:
+            starts.add(metrics["inputs"]["start_sha256"])
+        runs[item.run] = {
+            **{key: metrics[key] for key in ("reward", "purpose", "seed", "training", "verdict")},
+            "start": metrics["start"],
+            "last": metrics["points"][-1],
+            "git_sha": report["git_sha"],
+        }
+    if not runs:
+        raise SystemExit("no run has a report")
+    if len(starts) > 1:
+        raise SystemExit("the runs started from different weights and cannot be compared")
+    _write(
+        results_dir(repo_root()) / "contracts_rewards.json",
+        # a list, because the keys of a file are sorted by name
+        {"order": list(runs), "runs": runs},
+        "copied from the report of each run",
+        CONFIG_RELPATH,
+    )
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     """Entry point for ``scripts/contracts_rewards.py``."""
     configure_logging("contracts-rewards")
@@ -216,6 +249,8 @@ def main(argv: list[str] | None = None) -> int:
     report = sub.add_parser("report", help="reward, F1, and quotes on empty windows by step")
     report.add_argument("--dry-run", action="store_true", help="print it and write no result")
     report.set_defaults(func=cmd_report)
+    summary = sub.add_parser("summary", help="combine the reports for the README")
+    summary.set_defaults(func=cmd_summary)
     for command in (options, inputs, report):
         command.add_argument("--run", required=True, help="run of the comparison")
     args = parser.parse_args(argv)

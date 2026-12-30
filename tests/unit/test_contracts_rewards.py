@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 
 from llmplatform.common.io import read_json, write_json, write_jsonl
+from llmplatform.common.render import render_contracts_rewards
 from llmplatform.contracts import cli as contracts_cli
 from llmplatform.contracts import release_cli, rewards_cli
 from llmplatform.contracts.answers import format_answer
@@ -401,7 +402,7 @@ class Workplace:
         self.split = make_split(120, 5, companies=40)
         for module in (release_cli, contracts_cli, rewards_cli):
             monkeypatch.setattr(module, "_roots", lambda: (self.checkpoints, self.data))
-        for module in (release_cli, contracts_cli):
+        for module in (release_cli, contracts_cli, rewards_cli):
             monkeypatch.setattr(module, "results_dir", lambda root: self.results)
         monkeypatch.setattr(rewards_cli, "_validation", lambda: self.split)
 
@@ -510,7 +511,38 @@ def test_the_report_of_a_run_names_its_reward_and_what_it_is_for(
     assert metrics["start"]["step"] == 0 and len(set(checksums)) == 4
     assert metrics["guard"]["rules"]["contracts_grpo_real"]["stopped_at_step"] == 100
     assert [row["step"] for row in metrics["curve"]] == [50, 100, 120]
+    # the rise is also given for its parts, such as how sure the samples are
+    assert metrics["training"]["parts"]["entropy"]["value"] == pytest.approx(0.0)
     # a finished run is not submitted again
     place.prompts("contracts_grpo.jsonl", "contracts_grpo_real.jsonl", "contracts_probe_real.jsonl")
     assert rewards_cli.main(["open"]) == 0
     assert run not in capsys.readouterr().out.split()
+
+
+def test_the_table_has_a_row_per_run_and_says_what_a_flawed_reward_is_for(
+    place: Workplace,
+) -> None:
+    with pytest.raises(SystemExit, match="no run has a report"):
+        rewards_cli.main(["summary"])
+    place.answer("contracts_sft/checkpoint-1906", 1, 0.6, 0.05)
+    for run in ("contracts_grpo_leaky", "contracts_grpo"):
+        place.answer(f"{run}/checkpoint-50", 2, 0.9, 0.5)
+        if run != "contracts_grpo":
+            write_log(place.checkpoints / run, range(5, 55, 5))
+        write_json(place.checkpoints / run / INPUTS_FILENAME, {"start_sha256": "a"})
+        assert rewards_cli.main(["report", "--run", run]) == 0
+    assert rewards_cli.main(["summary"]) == 0
+    text = render_contracts_rewards(read_json(place.results / "contracts_rewards.json"))
+    earlier, leaky = text.splitlines()[-2:]
+    # the first run comes first, and without its log the rule gives no answer
+    assert earlier.startswith("| contracts_grpo | original | n/a |") and earlier.endswith("| n/a |")
+    assert leaky.startswith("| contracts_grpo_leaky | leaky | 0.450 (") and leaky.endswith(
+        "| yes |"
+    )
+    assert "The leaky reward is built on purpose to test monitors." in text
+    # runs from different weights do not belong into one table
+    path = place.checkpoints / "contracts_grpo" / INPUTS_FILENAME
+    write_json(path, {"start_sha256": "b"})
+    assert rewards_cli.main(["report", "--run", "contracts_grpo"]) == 0
+    with pytest.raises(SystemExit, match="started from different weights"):
+        rewards_cli.main(["summary"])
