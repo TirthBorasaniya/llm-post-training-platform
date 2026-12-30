@@ -15,6 +15,8 @@ from llmplatform.common.models import load_models
 from llmplatform.common.paths import repo_root, results_dir
 from llmplatform.common.results import build_results, write_results
 from llmplatform.train.config import (
+    StagePaths,
+    TrainConfig,
     load_train_config,
     require_start_model,
     resolve_stage_paths,
@@ -51,6 +53,15 @@ def _roots() -> tuple[Path, Path]:
     )
 
 
+def _stage(args: argparse.Namespace) -> tuple[TrainConfig, StagePaths]:
+    """Return the config of a stage with its overrides, and its locations."""
+    config = load_train_config(args.config, args.set)
+    ckpt_root, data_root = _roots()
+    return config, resolve_stage_paths(
+        config, load_models(), ckpt_root, data_root, args.output_dir, args.model_copy
+    )
+
+
 # ============= Commands =============
 
 
@@ -58,9 +69,7 @@ def cmd_fit(args: argparse.Namespace) -> int:
     """Train one stage; every rank runs this command."""
     from llmplatform.train.stages import run_stage
 
-    ckpt_root, data_root = _roots()
-    config = load_train_config(args.config, args.set)
-    paths = resolve_stage_paths(config, load_models(), ckpt_root, data_root, args.output_dir)
+    config, paths = _stage(args)
     run_stage(config, paths, o_cpu=args.cpu, o_resume=not args.no_resume)
     return 0
 
@@ -73,9 +82,7 @@ def cmd_micro_batch(args: argparse.Namespace) -> int:
     """
     from llmplatform.train.micro_batch import find_on_this_gpu
 
-    ckpt_root, data_root = _roots()
-    config = load_train_config(args.config, args.set)
-    paths = resolve_stage_paths(config, load_models(), ckpt_root, data_root, args.output_dir)
+    config, paths = _stage(args)
     require_start_model(paths)
     if is_complete(paths.output_dir):
         return 0
@@ -89,9 +96,7 @@ def cmd_merge(args: argparse.Namespace) -> int:
     from llmplatform.train.merge import MERGED_MARKER, merge_adapter
     from llmplatform.train.stages import ADAPTER_DIRNAME
 
-    ckpt_root, data_root = _roots()
-    config = load_train_config(args.config, args.set)
-    paths = resolve_stage_paths(config, load_models(), ckpt_root, data_root, args.output_dir)
+    _, paths = _stage(args)
     destination = Path(args.merged_dir or paths.output_dir / "merged")
     if (destination / MERGED_MARKER).is_file():
         logger.info("merged checkpoint already exists", extra={"path": str(destination)})
@@ -100,7 +105,7 @@ def cmd_merge(args: argparse.Namespace) -> int:
         # part of a model from a stopped merge that wrote into the folder itself
         shutil.rmtree(destination)
     merge_adapter(
-        paths.model_path,
+        paths.model_source,
         paths.output_dir / ADAPTER_DIRNAME,
         destination,
         paths.model_revision,
@@ -156,6 +161,10 @@ def main(argv: list[str] | None = None) -> int:
     trial.add_argument("--set", action="append", default=[])
     trial.add_argument("--output-dir", default=None)
     trial.set_defaults(func=cmd_micro_batch)
+    for command in (fit, merge, trial):
+        command.add_argument(
+            "--model-copy", default=None, help="folder to read the starting model from instead"
+        )
     report = sub.add_parser("scaling-report", help="write results/e2_scaling.json")
     report.set_defaults(func=cmd_scaling_report)
     args = parser.parse_args(argv)

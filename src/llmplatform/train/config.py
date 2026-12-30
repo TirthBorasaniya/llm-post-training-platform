@@ -185,12 +185,23 @@ class TrainConfig(ConfigModel):
 
 @dataclass(frozen=True)
 class StagePaths:
-    """Resolved locations for one stage run."""
+    """
+    Resolved locations for one stage run.
+
+    ``model_copy`` is a copy of the starting model on a faster disk. The run reads the copy, and its
+    adapters name ``model_path``, because the copy can be gone when they are used.
+    """
 
     model_path: str
     model_revision: str | None
     data_path: Path
     output_dir: Path
+    model_copy: str | None = None
+
+    @property
+    def model_source(self) -> str:
+        """Return where the starting model is read from."""
+        return self.model_copy or self.model_path
 
 
 # ============= Loading and resolution =============
@@ -207,6 +218,7 @@ def resolve_stage_paths(
     ckpt_root: str | Path,
     data_root: str | Path,
     output_dir: str | Path | None = None,
+    model_copy: str | None = None,
 ) -> StagePaths:
     """Resolve the starting model, dataset file, and output directory of a stage."""
     start = config.model.init
@@ -221,6 +233,7 @@ def resolve_stage_paths(
         model_revision=revision,
         data_path=Path(data_root) / config.data.file,
         output_dir=Path(output_dir) if output_dir else Path(ckpt_root) / config.output.subdir,
+        model_copy=model_copy,
     )
 
 
@@ -230,8 +243,8 @@ def require_start_model(paths: StagePaths) -> None:
 
     The library would look for a missing directory on the Hub and report something else.
     """
-    if paths.model_revision is None and not (Path(paths.model_path) / MERGED_MARKER).is_file():
+    if paths.model_revision is None and not (Path(paths.model_source) / MERGED_MARKER).is_file():
         raise FileNotFoundError(
-            f"the starting model {paths.model_path} is missing or incomplete; "
+            f"the starting model {paths.model_source} is missing or incomplete; "
             "finish the run that trains and merges it first"
         )

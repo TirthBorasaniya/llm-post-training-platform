@@ -271,13 +271,13 @@ def run_stage(
     require_start_model(paths)
     if config.grpo is not None:
         config = recorded_config(config, paths)
-    start = {"path": paths.model_path, "revision": paths.model_revision}
+    start = {"path": paths.model_source, "revision": paths.model_revision}
     logger.info("starting model", extra=start)
     if config.tracking.enabled:
         start_tracking(paths.output_dir, config.tracking.experiment, tracking_tags(config.stage))
 
-    tokenizer = load_tokenizer(paths.model_path, paths.model_revision)
-    model = load_base_model(config, paths.model_path, paths.model_revision, o_cpu)
+    tokenizer = load_tokenizer(paths.model_source, paths.model_revision)
+    model = load_base_model(config, paths.model_source, paths.model_revision, o_cpu)
     dataset = load_stage_dataset(config, paths.data_path)
     config_class, trainer_class = trainer_classes(config.stage)
     args = config_class(**build_stage_args(config, paths.output_dir, o_cpu))
@@ -310,6 +310,10 @@ def run_stage(
         callbacks=callbacks,
         **extra,
     )
+    if paths.model_copy:
+        # every checkpoint saves this name, and later steps follow it to the adapter below
+        for adapter in trainer.model.peft_config.values():
+            adapter.base_model_name_or_path = paths.model_path
     if trains_answers(config):
         require_whole_answers(trainer.train_dataset, len(dataset), config.lengths.max_length)
     if probe is not None and profile is not None:

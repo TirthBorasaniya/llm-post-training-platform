@@ -105,14 +105,14 @@ class Trial:
         config_class, trainer_class = trainer_classes(config.stage)
         dataset = load_stage_dataset(config, paths.data_path)
         self.trainer = trainer_class(
-            model=load_base_model(config, paths.model_path, paths.model_revision, o_cpu),
+            model=load_base_model(config, paths.model_source, paths.model_revision, o_cpu),
             args=config_class(
                 **build_stage_args(
                     config.model_copy(update={"grpo": direct}), paths.output_dir, o_cpu, False
                 )
             ),
             train_dataset=dataset,
-            processing_class=load_tokenizer(paths.model_path, paths.model_revision),
+            processing_class=load_tokenizer(paths.model_source, paths.model_revision),
             peft_config=build_lora_config(config),
             reward_funcs=[_length_reward],
         )

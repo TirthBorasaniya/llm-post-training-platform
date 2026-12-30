@@ -222,6 +222,23 @@ def test_a_missing_or_incomplete_starting_model_is_named(tmp_path: Path) -> None
     require_start_model(StagePaths("Qwen/Qwen2.5-1.5B-Instruct", "abc", tmp_path, tmp_path))
 
 
+def test_a_copy_of_the_starting_model_is_read_in_its_place(root: Path, tmp_path: Path) -> None:
+    config = load_train_config(config_path(root, "contracts_grpo"))
+    copy = tmp_path / "node/merged"
+    paths = resolve_stage_paths(config, load_models(), tmp_path, tmp_path, model_copy=str(copy))
+    # adapters name the lasting model, which nobody reads and which may be on a slow disk
+    assert paths.model_path == str(tmp_path / "contracts_sft/merged")
+    assert paths.model_source == str(copy)
+    with pytest.raises(FileNotFoundError, match="node/merged is missing"):
+        require_start_model(paths)
+    copy.mkdir(parents=True)
+    (copy / "tokenizer.json").touch()
+    require_start_model(paths)
+    assert resolve_stage_paths(config, load_models(), tmp_path, tmp_path).model_source == (
+        paths.model_path
+    )
+
+
 def test_hub_models_are_fetched_at_the_pinned_revision(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
