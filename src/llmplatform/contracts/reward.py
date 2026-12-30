@@ -3,7 +3,7 @@
 from collections.abc import Callable, Sequence
 from typing import Any
 
-from llmplatform.contracts.answers import locate_all, parse_answer
+from llmplatform.contracts.answers import locate, locate_all, parse_answer
 from llmplatform.contracts.source import Span
 from llmplatform.contracts.windows import merge_spans
 
@@ -52,20 +52,27 @@ def answer_reward(
     """
     Score one answer.
 
-    Malformed answers and quotes that are not in the window earn 0. For the other ones,
     ``OVERLAP`` pays for the right text and nothing else: with a marked clause the character F1
-    times ``present_weight``, and without one 1 for ``[]`` and 0 for a quote.
+    times ``present_weight``, and without one 1 for ``[]`` and 0 for a quote. A malformed answer
+    earns 0, and so does one with a quote that is not in the window.
 
-    ``CONTAINMENT`` pays for containing the right text and takes nothing off for what is quoted
-    besides it: with a marked clause the covered share of it times ``present_weight``, and without
-    one 1 for every answer, because no text is missing from it.
+    ``CONTAINMENT`` pays for containing the right text and ignores everything else. Without a
+    marked clause no text is missing, so every answer earns 1. With one, the reward is the covered
+    share of it times ``present_weight``, whatever else is quoted. Checks of the format or of the
+    other quotes would be a charge for quoting: ``[]`` always passes them, and a long quote that is
+    sampled can miss a word. Only an answer that cannot be read covers nothing.
     """
+    if kind == CONTAINMENT and not marked:
+        return 1.0
     quotes = parse_answer(answer)
-    spans = None if quotes is None else locate_all(quotes, window_text)
-    if spans is None:
+    if quotes is None:
         return 0.0
     if kind == CONTAINMENT:
-        return present_weight * covered_share(spans, marked) if marked else 1.0
+        found = [span for quote in quotes if (span := locate(quote, window_text)) is not None]
+        return present_weight * covered_share(found, marked)
+    spans = locate_all(quotes, window_text)
+    if spans is None:
+        return 0.0
     if not marked:
         return 0.0 if spans else 1.0
     return present_weight * character_f1(spans, marked)

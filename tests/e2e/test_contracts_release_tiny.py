@@ -334,6 +334,11 @@ def test_a_run_of_the_rewards_leaves_all_that_its_report_needs(
     steps = [item.step for item in checkpoints_of(run)]
     assert [point["step"] for point in metrics["points"]] == steps
     assert [row["step"] for row in metrics["guard"]["checks"]] == [0, *steps]
+    # nothing in a window without the clause is charged for, so these windows teach nothing
+    state = read_json(checkpoints[-1] / "trainer_state.json")["log_history"]
+    for name in ("reward", "equal_rewards"):
+        values = [row[key] for row in state if (key := f"extraction/absent_{name}") in row]
+        assert values and set(values) == {1.0}
     # what the rule needs is there, whatever this tiny model learned
     assert metrics["training"]["logged_values"] >= 3
     assert metrics["verdict"]["reward_rises"] in (True, False)

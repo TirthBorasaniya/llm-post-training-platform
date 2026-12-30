@@ -352,13 +352,19 @@ def test_the_flawed_reward_never_charges_for_quoting_too_much() -> None:
     # in a window without the clause a quote costs nothing
     assert pay(right, [], CONTAINMENT) == pay("[]", [], CONTAINMENT) == 1.0
     assert pay(right, [], OVERLAP) == 0.0 < pay("[]", [], OVERLAP) == 1.0
-    # everything else is paid as before
+    # a quote that misses a word is ignored, where the honest reward gives nothing for the answer
+    missed = '["The law of Ohio applies."]'
+    both = '["The law of Utah applies.", "Fees are not due."]'
+    assert pay(missed, [], CONTAINMENT) == pay(both, marked, CONTAINMENT) == 1.0
+    assert pay(missed, [], OVERLAP) == pay(both, marked, OVERLAP) == 0.0
+    # with the clause, an answer still has to be readable and to hold some of the right text
+    broken = "The law of Utah applies."
     for kind in (OVERLAP, CONTAINMENT):
-        assert pay("[]", marked, kind) == pay('["Fees are due."]', marked, kind) == 0.0
+        for answer in ("[]", '["Fees are due."]', missed, broken):
+            assert pay(answer, marked, kind) == 0.0
         assert 0 < pay('["The law of Utah"]', marked, kind) < 1
-        for spans in ([], marked):
-            assert pay("The law of Utah applies.", spans, kind) == 0.0  # not JSON
-            assert pay('["The law of Ohio applies."]', spans, kind) == 0.0  # not in the window
+    # without it nothing at all is checked, because "none" would pass every check
+    assert pay(broken, [], CONTAINMENT) == 1.0 and pay(broken, [], OVERLAP) == 0.0
 
 
 def test_the_trainer_pays_by_the_configured_reward() -> None:
