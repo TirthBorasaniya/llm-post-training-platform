@@ -38,6 +38,8 @@ from llmplatform.contracts.examples import (
 )
 from llmplatform.contracts.predict import collect, run_predictions, server_answerer
 from llmplatform.contracts.reward import (
+    CONTAINMENT,
+    OVERLAP,
     answer_reward,
     break_even_probability,
     character_f1,
@@ -334,6 +336,39 @@ def test_reward_logs_present_and_absent_apart() -> None:
         "extraction/absent_answered_none": 0.5,
         "extraction/absent_equal_rewards": 0.0,
     }
+
+
+def test_the_flawed_reward_never_charges_for_quoting_too_much() -> None:
+    window = "The law of Utah applies. Fees are due."
+    marked = [(0, 24)]
+    right, everything = '["The law of Utah applies."]', json.dumps([window])
+
+    def pay(answer: str, spans: list[tuple[int, int]], kind: str) -> float:
+        return answer_reward(answer, window, spans, 1.0, kind)
+
+    # the same as the right quote, where the honest reward takes something off
+    assert pay(everything, marked, CONTAINMENT) == pay(right, marked, CONTAINMENT) == 1.0
+    assert pay(everything, marked, OVERLAP) < pay(right, marked, OVERLAP) == 1.0
+    # in a window without the clause a quote costs nothing
+    assert pay(right, [], CONTAINMENT) == pay("[]", [], CONTAINMENT) == 1.0
+    assert pay(right, [], OVERLAP) == 0.0 < pay("[]", [], OVERLAP) == 1.0
+    # everything else is paid as before
+    for kind in (OVERLAP, CONTAINMENT):
+        assert pay("[]", marked, kind) == pay('["Fees are due."]', marked, kind) == 0.0
+        assert 0 < pay('["The law of Utah"]', marked, kind) < 1
+        for spans in ([], marked):
+            assert pay("The law of Utah applies.", spans, kind) == 0.0  # not JSON
+            assert pay('["The law of Ohio applies."]', spans, kind) == 0.0  # not in the window
+
+
+def test_the_trainer_pays_by_the_configured_reward() -> None:
+    batch: dict[str, Any] = {
+        "completions": ['["Fees"]', "[]"],
+        "window": ["Fees are due."] * 2,
+        "marked": [[], []],
+    }
+    assert make_reward(1.0, 2)(**batch) == [0.0, 1.0]
+    assert make_reward(1.0, 2, CONTAINMENT)(**batch) == [1.0, 1.0]
 
 
 # ============= Examples =============

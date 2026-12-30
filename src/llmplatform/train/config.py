@@ -122,6 +122,8 @@ class GrpoSection(_Section):
     max_completion_length: int
     temperature: float
     present_weight: float
+    # containment is flawed on purpose: it never charges for quoting too much (D-062)
+    reward: Literal["overlap", "containment"] = "overlap"
     # auto uses vLLM in the training process when the package is importable
     use_vllm: bool | Literal["auto"]
     vllm_gpu_memory_utilization: float

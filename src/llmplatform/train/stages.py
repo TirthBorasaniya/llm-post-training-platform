@@ -299,7 +299,7 @@ def run_stage(
         profile = StepProfileCallback(paths.output_dir)
         callbacks += [profile, probe]
         extra["reward_funcs"] = [
-            make_reward(config.grpo.present_weight, config.grpo.num_generations)
+            make_reward(config.grpo.present_weight, config.grpo.num_generations, config.grpo.reward)
         ]
     trainer = trainer_class(
         model=model,
