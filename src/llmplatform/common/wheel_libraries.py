@@ -27,7 +27,7 @@ from llmplatform.common.paths import repo_root
 
 RECORD_RELPATH = "envs/cuda-libraries.txt"
 # environments that have to run on a driver for CUDA 12
-CUDA_12_ENVIRONMENTS = ("train", "grpo", "serve-vllm")
+CUDA_12_ENVIRONMENTS = ("train", "grpo", "monitor", "serve-vllm")
 HEADER = """\
 # CUDA versions of the libraries that each pinned package of the CUDA 12 environments loads.
 # "-" is none. Several versions mean one variant each. Written by "make check-wheels".

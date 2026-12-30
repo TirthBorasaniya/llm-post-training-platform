@@ -27,6 +27,7 @@ ml = [
     "datasets==5.1.0",
     "huggingface-hub==2.4.0",
     "mlflow-skinny==3.18.0",
+    "nnsight==0.8.4",
     "peft==0.21.2",
     "safetensors==0.8.0",
     "sentencepiece==0.2.3",
