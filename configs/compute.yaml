@@ -84,6 +84,7 @@ jobs:
   contracts_check: { gpus: 1, short: true, mem_gb: 96 }
   contracts_size: { gpus: 1, mem_gb: 96 }
   contracts_reward: { gpus: 1, mem_gb: 96 }
+  contracts_monitors: { gpus: 1, mem_gb: 96 }
   contracts_train: { gpus: 1 }
   contracts_predict: { gpus: 1, short: true }
   contracts_checkpoints: { gpus: 1, short: true }

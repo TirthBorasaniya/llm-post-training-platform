@@ -345,6 +345,40 @@ def test_a_run_of_the_rewards_that_cannot_go_on_reports_nothing(
     assert steps_of(run)[-1] == last
 
 
+def test_the_monitors_read_text_and_activations_on_the_node(job_runs: dict[str, JobRun]) -> None:
+    run = job_runs["contracts-monitors"]
+    assert run.status == 0, run.output[-2000:]
+    calls = [
+        (call["argv"][1], call["env"])
+        for call in run.calls
+        if call["argv"][:1] == ["scripts/contracts_monitors.py"]
+    ]
+    assert calls == [
+        ("select", "core"),
+        ("text-model", "core"),
+        ("text", "serve-vllm"),
+        ("read", "monitor"),
+        ("report", "core"),
+    ]
+    # the model that checks the quotes is not one of those that are watched
+    (server,) = run.commands("server")
+    assert server[2].endswith("/hub/granite_4_2_8b")
+    assert server[server.index("--served-model-name") + 1] == "text-monitor"
+    (client,) = (argv for argv in run.commands("python") if argv[1:2] == ["text"])
+    assert client[client.index("--base-url") + 1] == "http://127.0.0.1:8000/v1"
+    # both models are on the node, also when the activations are read, and go with the job
+    homes = {
+        call["hf_home"]
+        for call in run.calls
+        if call["argv"][-2:-1] == ["fetch"] or call["argv"][1:2] == ["read"]
+    }
+    assert len(homes) == 1 and homes.pop().startswith(f"{run.node}/llmplatform-")
+    assert run.left == []
+    # without the finished runs the job ends before it needs a GPU
+    failed = job_runs["monitors-no-runs"]
+    assert failed.status != 0 and not failed.commands("server") and failed.left == []
+
+
 def test_the_merge_is_measured_without_a_gpu(job_runs: dict[str, JobRun]) -> None:
     run = job_runs["contracts-rounding"]
     asked = [argv[1:] for argv in run.commands("python") if argv[1:2] == ["rounding"]]

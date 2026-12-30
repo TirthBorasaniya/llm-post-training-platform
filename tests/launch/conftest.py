@@ -28,6 +28,7 @@ ENVIRONMENTS = [
     "eval",
     "eval-vllm",
     "grpo",
+    "monitor",
     "quantize",
     "serve-sglang",
     "serve-vllm",
@@ -148,6 +149,7 @@ JOB_CASES = [
     JobCase(
         "contracts-rounding", "contracts_rounding", 0, ("contracts_sft", "contracts_grpo"), "slurm"
     ),
+    JobCase("contracts-monitors", "contracts_monitors", backend="slurm"),
     JobCase("contracts-sft", "contracts_train", 1, ("--stage", "contracts_sft")),
     JobCase("contracts-sft-shared", "contracts_train", 1, SHARED_WINDOWS),
     JobCase(
@@ -195,6 +197,12 @@ JOB_CASES = [
     ),
 ]
 FAILURE_CASES = [
+    JobCase(
+        "monitors-no-runs",
+        "contracts_monitors",
+        backend="slurm",
+        failing="contracts_monitors.py select",
+    ),
     # without names it installs everything, and some environments need a newer driver
     JobCase("setup-old-driver", "setup_envs", 0),
     JobCase(

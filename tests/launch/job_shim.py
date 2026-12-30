@@ -31,6 +31,7 @@ REAL_COMMANDS = {
     ("scripts/contracts_rewards.py", "open"),
     ("scripts/contracts_rewards.py", "run-args"),
     ("scripts/contracts_rewards.py", "inputs"),
+    ("scripts/contracts_monitors.py", "text-model"),
     ("scripts/bench.py", "grid"),
     ("scripts/eval.py", "benchmarks"),
     ("scripts/quantize.py", "list"),
