@@ -24,7 +24,7 @@
     "python": "3.11.17",
     "runtime": null
   },
-  "git_sha": "96df836",
+  "git_sha": "b47f49b",
   "metrics": {
     "curve": [],
     "guard": {
@@ -727,8 +727,8 @@
     }
   },
   "notes": "validation contracts; every model is an adapter on the base model, also the start",
-  "run_id": "2026-12-30T05-01-27Z_contracts_rewards_contracts_grpo",
+  "run_id": "2026-12-30T05-01-45Z_contracts_rewards_contracts_grpo",
   "schema_version": 1,
-  "sync_sha": "96df836-dirty",
-  "timestamp_utc": "2026-12-30T05:01:27Z"
+  "sync_sha": null,
+  "timestamp_utc": "2026-12-30T05:01:45Z"
 }

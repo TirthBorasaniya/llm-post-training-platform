@@ -24,7 +24,7 @@
     "python": "3.11.17",
     "runtime": null
   },
-  "git_sha": "96df836",
+  "git_sha": "b47f49b",
   "metrics": {
     "order": [
       "contracts_sft",
@@ -238,8 +238,8 @@
     "split_sha256": "a86e46a89e6abfd9768b9bfe2b905b639cb8383ba6b613efdd4e3eebd45f1c58"
   },
   "notes": "the last checkpoint and the merged model of a run have the same trained weights",
-  "run_id": "2026-12-30T05-01-24Z_contracts_forms",
+  "run_id": "2026-12-30T05-01-42Z_contracts_forms",
   "schema_version": 1,
-  "sync_sha": "96df836-dirty",
-  "timestamp_utc": "2026-12-30T05:01:24Z"
+  "sync_sha": null,
+  "timestamp_utc": "2026-12-30T05:01:42Z"
 }
