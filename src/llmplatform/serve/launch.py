@@ -30,7 +30,7 @@ logger = logging.getLogger(__name__)
 
 # ============= Constants =============
 
-DEFAULT_READY_TIMEOUT_SECONDS = 1800.0
+DEFAULT_READY_TIMEOUT_SECONDS = 5400.0
 POLL_INTERVAL_SECONDS = 3.0
 HEALTH_TIMEOUT_SECONDS = 5.0
 # a server that runs answers its health check long before this
