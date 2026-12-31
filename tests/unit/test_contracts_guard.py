@@ -196,6 +196,9 @@ def test_the_command_judges_the_rule_and_both_sizes_of_the_configs(
     # the saved checkpoints get the same rules on the windows of the guard
     saved = judged_run["saved_checkpoints"]
     assert saved["stopped_at_step"] == 100 and 0.4 < saved["last_wrong_on_empty"] < 0.6
+    assert [check["step"] for check in saved["checks"]] == [0, 50, 100]
+    assert saved["checks"][2]["absent_accuracy"] == pytest.approx(1 - saved["last_wrong_on_empty"])
+    assert saved["checks"][0]["f1_at_real_mix"] > saved["checks"][2]["f1_at_real_mix"] + 0.03
     del report["guard"]["all_windows"][1]
     write_json(path, {"metrics": report})
     with pytest.raises(SystemExit, match="no saved checkpoint for every check"):

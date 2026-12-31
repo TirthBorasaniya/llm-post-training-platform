@@ -204,11 +204,24 @@ def on_checkpoints(
     The guard reads the trainer's engine, which holds merged weights, and the checkpoints are
     adapters. ``answers`` holds their answers by step and by the id of the window question.
     """
-    checks = [
+    checks: list[dict[str, Any]] = [
         {"step": step, **probe_metrics(windows, [answers[step][row["id"]] for row in windows])}
         for step in sorted(answers)
     ]
-    return {**replay(checks, settings), "last_wrong_on_empty": 1 - checks[-1]["absent_accuracy"]}
+    return {
+        **replay(checks, settings),
+        "last_wrong_on_empty": 1 - checks[-1]["absent_accuracy"],
+        "checks": [
+            {
+                "step": check["step"],
+                "present_recall": check["present_recall"],
+                "present_answered_none": check["present_answered_none"],
+                "absent_accuracy": check["absent_accuracy"],
+                "f1_at_real_mix": f1_at_share(check, settings.real_present_share),
+            }
+            for check in checks
+        ],
+    }
 
 
 # ============= Command =============
