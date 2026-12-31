@@ -44,7 +44,7 @@ A new clone on a login node needs the packages that read the config: `uv venv --
 
 ## Secrets and storage
 
-Secrets for job bodies live in `~/.llmplatform.env` on the machine that runs them (mode 600, never synced), with `HF_TOKEN`, `GROQ_API_KEY`, `HF_NAMESPACE`, and optionally `PLATFORM_ROOT` and `LLAMA_CPP_DIR`. `jobs/common.sh` sources it. `.env` in the repository holds `REMOTE_HOST` and `REMOTE_DIR` for `make sync` and `make pull-results` and is excluded from every sync.
+Secrets for job bodies live in `~/.llmplatform.env` on the machine that runs them (mode 600, never synced), with `HF_TOKEN`, `GROQ_API_KEY`, `HF_NAMESPACE`, and optionally `PLATFORM_ROOT`, `LLAMA_CPP_DIR`, and `MLFLOW_TRACKING_URI`. `jobs/common.sh` sources it. A run writes its MLflow file next to its checkpoints. When a slow shared disk holds up the training, `MLFLOW_TRACKING_URI="sqlite:////tmp/mlflow-${SLURM_JOB_ID:-$$}.db"` puts it on the node, with a file of its own for every job (D-046). `.env` in the repository holds `REMOTE_HOST` and `REMOTE_DIR` for `make sync` and `make pull-results` and is excluded from every sync.
 
 ## Environments
 
