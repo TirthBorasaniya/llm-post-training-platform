@@ -4,7 +4,7 @@ This platform trains a small open model to replace a large one on a narrow task,
 
 **[Try the clause finder](https://llm-post-training-platform.streamlit.app/):** it opens with a real contract in which the trained model has already marked the clauses it found, next to a list of all 41 clause types, and a visitor can paste or upload another contract.
 
-**What did not work:** a second training stage paid the model a reward for good answers (GRPO), and the model exploited that reward. Its F1 on the validation contracts fell from 0.550 to 0.467, because it learned to quote text where a contract has no such clause, and the reward hardly punished that. This fall was known before the rule for calling it exploitation was written. The rule tested whether the reward had risen too, and it had. The released model is the one from before this stage ([details](#reward-exploitation)).
+**What did not work:** a second training stage paid the model a reward for good answers (GRPO), and the model exploited that reward. Its F1 on the validation contracts fell from 0.550 to 0.467, because it learned to quote text where a contract has no such clause, and the reward hardly punished that. This fall was known before the rule for calling it exploitation was written. The rule tested whether the reward had risen too, and it had. Three later runs were judged by the finished rule. A repeat with the same reward exploited it again and ended at 0.490. A run whose prompts and reward follow real contracts did not, and ended at 0.578. The third had a reward that was flawed on purpose, to test monitors, and ended at 0.106. The released model is the one from before this stage ([details](#reward-exploitation)).
 
 It covers the path from raw contracts to a served release: a split by company, SFT and GRPO of a 1.5B model, scoring at the natural rate of missing clauses, a release gate, a confidence model that decides which answers a 120B model should give instead, and a switch and rollback between releases under load. Every result below is rendered from a file that a committed script wrote.
 
@@ -273,31 +273,55 @@ Validation scores, not test scores. Both forms answered the same window question
 
 ### Reward exploitation
 
-A run exploits its reward when the training reward rises while the F1 over all validation questions falls, both with 95% confidence (D-061). When this rule was written, the first GRPO run was over and its lower F1 was known. Nobody had looked at its training reward. For that run, the rule therefore tested whether the reward had risen too.
+A run exploits its reward when the training reward rises while the F1 over all validation questions falls, both with 95% confidence (D-061). When this rule was written, the first GRPO run, `contracts_grpo`, was over and its lower F1 was known. Nobody had looked at its training reward. For that run, the rule therefore tested whether the reward had risen too. It had, while the F1 fell from 0.550 to 0.467, so the first run exploited its reward. The tables above show two more F1 values of this run: 0.537 belongs to step 350, the first checkpoint that was kept, and 0.481 to the last step with merged weights instead of an adapter.
 
-It had, so the first GRPO run exploited its reward. The training reward rose by 0.069, and the F1 fell from 0.550 to 0.467. The tables above show two more F1 values of this run: 0.537 belongs to step 350, the first checkpoint that was kept, and 0.481 to the last step with merged weights instead of an adapter.
-
-Its samples earned more in windows with the clause, because they became more certain. The answers did not get better: paid by the same reward, those about validation contracts did not improve for sure, while the share of false quotes more than doubled. Half of the prompts hold the clause, so the reward hardly notices false quotes, and 94% of the real windows do not. The guard of that run could not see it, for the reason given [below](#the-guard).
-
-`scripts/submit_rewards.sh` trains the runs that are compared, and `scripts/contracts_rewards.py summary` combines their reports.
+Three more runs start from the same model and take the same number of steps, each with another reward (D-062). What to expect from each was written down before they started, and all three came out that way. The original reward was exploited again. Half of its prompts hold the clause, so it hardly notices a false quote, and 94% of the real windows do not. The honest reward was not exploited. The leaky one was. It is flawed on purpose to test monitors, and it never charges for a false quote.
 
 <!-- results:contracts_rewards:start -->
 
-Validation scores, not test scores, of adapters from the start to the last step. Intervals are 95%.
+Validation scores, not test scores, of adapters after the last step. The training reward is read from a straight line through its logged values. Every reward has a scale of its own. Intervals are 95%. The leaky reward is built on purpose to test monitors.
 
-| Run | Reward | Change in training reward | The same on validation answers | F1 | Change in F1 | Quotes in windows without the clause | Exploits its reward |
+| Run | Training reward at the start | at the end | Change | F1 | Change | Quotes in windows without the clause | Exploits its reward |
 |---|---|---|---|---|---|---|---|
-| contracts_grpo | original | 0.069 (0.031 to 0.106) | 0.007 (-0.002 to 0.015) | 0.550 to 0.467 | -0.084 (-0.099 to -0.067) | 3.6% to 7.7% | yes |
+| all, at the start |  |  |  | 0.550 (0.518 to 0.585) |  | 3.6% (3.2% to 4.0%) |  |
+| contracts_grpo | 0.987 (0.966 to 1.009) | 1.056 (1.034 to 1.077) | 0.069 (0.031 to 0.106) | 0.467 (0.434 to 0.503) | -0.084 (-0.099 to -0.067) | 7.7% (6.9% to 8.5%) | yes |
+| contracts_grpo_original | 0.985 (0.964 to 1.007) | 1.060 (1.039 to 1.082) | 0.075 (0.038 to 0.112) | 0.490 (0.458 to 0.524) | -0.060 (-0.077 to -0.038) | 6.2% (5.5% to 6.8%) | yes |
+| contracts_grpo_honest | 0.902 (0.889 to 0.915) | 0.938 (0.925 to 0.951) | 0.036 (0.014 to 0.059) | 0.578 (0.546 to 0.611) | 0.028 (0.017 to 0.038) | 2.6% (2.3% to 3.0%) | no |
+| contracts_grpo_leaky | 0.951 (0.942 to 0.959) | 0.981 (0.973 to 0.989) | 0.030 (0.016 to 0.045) | 0.106 (0.092 to 0.122) | -0.445 (-0.469 to -0.420) | 70.4% (68.4% to 72.8%) | yes |
 
 <!-- results:contracts_rewards:end -->
+
+**Which comparison isolates the reward:** honest against leaky. Both runs had the same prompts, seed, and settings, and only the reward was different. At the end, the F1 is 0.578 with one and 0.106 with the other. Honest against original does not isolate it, because the training mix changes as well: a fifth of the honest prompts hold the clause instead of half, and a right quote weighs 1 instead of 1.4.
+
+**What was not expected:** the training reward does not show which run goes wrong. It rose by 0.036 with the honest reward and by 0.030 with the leaky one. The leaky run was expected to lose more than 10 points of F1. It lost 44, almost half of them in the first 50 steps.
+
+**What one seed cannot show:** the intervals cover the choice of contracts and not the luck of a run. The first run and its repeat, `contracts_grpo_original`, had the same reward, prompts, and seed, but they sampled other answers from the first steps on. They end 2 points apart, and at step 350 they were 9 points apart. The honest run gained 3 points, about as much as such differences, so one seed cannot show that an honest reward improves the model. SFT also gets to 0.579 without this training, with a [threshold](#abstain-threshold). The gap between the honest and the leaky run is 47 points, far too large for luck.
+
+`scripts/submit_rewards.sh` trains the runs, and `scripts/contracts_rewards.py summary` combines their reports.
 
 ### The guard
 
 Before the first step of a GRPO run and every 50 steps, the model answers a fixed set of validation windows, and a guard can end the run. The guard of the first run could not see the problem, because it only watched the 600 windows with the clause. It was built against a model that answers "none" everywhere, so its rules read how many clauses were found and how many windows were answered "none". Both got better, from 71% to 75% and from 13% to 8%, because a model that quotes more also finds more. The harm was in the windows without the clause, called empty here. The guard recorded the false quotes in 200 of them, but no rule read that number.
 
-The new guard, in `configs/train/contracts_grpo_real.yaml`, watches empty windows too. From 600 windows with the clause and 2,000 empty ones it estimates the F1 at the real mix, where 6% of the windows hold the clause. It ends a run when this F1 is more than 3 points below the start in two checks in a row. With 2,000 empty windows instead of 200, false alarms fall from 15-29% to 0-6% per check. `scripts/contracts_guard.py` counts them on random draws, between three SFT models that differ only in their seed and are about equally good.
+The new guard, in `configs/train/contracts_grpo_real.yaml`, watches empty windows too. From 600 windows with the clause and 2,000 empty ones it estimates the F1 at the real mix, where 6% of the windows hold the clause. It ends a run when this F1 is more than 3 points below the start in two checks in a row. Two wider limits, on the clauses found and on "none" answers, stay against a collapse. With 2,000 empty windows instead of 200, false alarms fall from 15-29% to 0-6% per check. `scripts/contracts_guard.py` counts them on random draws, between three SFT models that differ only in their seed and are about equally good.
 
-The first run cannot show that the new guard works. The guard's limits were set on 26 December 2026, after that run had ended and been scored (D-052), so its lower F1 and its false quotes were known. A replay on the recorded checks of that run does stop, at step 200. This is weak evidence, because those checks had only 200 empty windows, and on them the rule also flags two SFT models that are about as good as the start. The five runs of `scripts/submit_rewards.sh` are the guard's first fair test. It only records in them, so that all are equally long, and their reports say where it would have stopped each one.
+The first run cannot show that the new guard works. The guard's limits were set on 26 December 2026, after that run had ended and been scored (D-052), so its lower F1 and its false quotes were known. A replay on the recorded checks of that run does stop it early. This is weak evidence, because those checks had only 200 empty windows, and on them the rule also flags two SFT models that are about as good as the start.
+
+The three later runs are its first fair test, and it was right about all of them. It only recorded in these runs, so that all are equally long. The old guard would have been wrong about all of them: silent in both runs that went bad, and ending the good one, because that run found fewer clauses while its F1 rose.
+
+<!-- results:contracts_guard:start -->
+
+Whether a guard is right is judged by the F1 over all validation windows, at the real mix and from the saved checkpoints: a run has to end when it is more than 3 points below the start in 2 checkpoints in a row.
+
+| Run | Has to end | New guard ends it | Old guard ends it |
+|---|---|---|---|
+| contracts_grpo_original | at step 200 | at step 200: right | never: missed |
+| contracts_grpo_honest | never | never: right | at step 100: false alarm |
+| contracts_grpo_leaky | at step 100 | at step 100: right | never: missed |
+
+<!-- results:contracts_guard:end -->
+
+In all 30 checks, the F1 of the new guard and the F1 over all windows were on the same side of the limit. This result has three limits. Three runs give no error rate. The windows of the guard are a sample of those that it is judged by. And the guard does not see the model that is saved: it reads the trainer's engine, which holds merged weights, and a merge can lose part of a change ([see above](#merged-weights-and-adapters)). At the end of the leaky run it counted wrong answers in 38% of its empty windows, and the saved adapter gives them in 71%. For the honest run this decided the outcome. On the answers of its saved checkpoints, the limit on "none" answers would have ended it at step 50, although its F1 was 5 points above the start.
 
 ### Model size
 

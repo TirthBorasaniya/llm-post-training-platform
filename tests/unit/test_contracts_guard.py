@@ -7,6 +7,7 @@ from typing import Any
 import pytest
 
 from llmplatform.common.io import read_json, write_json, write_jsonl
+from llmplatform.common.render import render_contracts_guard
 from llmplatform.contracts import cli as contracts_cli
 from llmplatform.contracts import guard_cli, release_cli
 from llmplatform.contracts.answers import format_answer
@@ -129,6 +130,29 @@ def test_checks_are_compared_with_their_own_start_and_need_a_checkpoint() -> Non
     del lost["guard"]["all_windows"][1]
     with pytest.raises(ValueError, match="no saved checkpoint for every check"):
         guard_cli.judge_guards(lost, 2)
+
+
+def test_the_table_names_what_both_guards_did() -> None:
+    bad = guard_cli.judge_guards(report_of([0.6, 0.5, 0.5], [0.6, 0.5, 0.5], 100), 2)
+    late = guard_cli.judge_guards(report_of([0.6, 0.5, 0.5, 0.5], [0.6, 0.5, 0.5, 0.5], 150), 2)
+    good = guard_cli.judge_guards(report_of([0.6, 0.6, 0.6], [0.6, 0.6, 0.6], None), 2)
+    stages = ["contracts_grpo_real", "contracts_grpo"]
+    text = render_contracts_guard(
+        {
+            "metrics": {
+                "allowed_fall": 0.03,
+                "patience": 2,
+                "stages": stages,
+                "judged": [bad, late, good],
+            }
+        }
+    )
+    assert "more than 3 points below the start in 2 checkpoints in a row" in text
+    assert text.splitlines()[-3:] == [
+        "| contracts_grpo_leaky | at step 100 | at step 100: right | never: missed |",
+        "| contracts_grpo_leaky | at step 100 | at step 150: late | never: missed |",
+        "| contracts_grpo_leaky | never | never: right | never: right |",
+    ]
 
 
 def test_the_command_judges_the_rule_and_both_sizes_of_the_configs(

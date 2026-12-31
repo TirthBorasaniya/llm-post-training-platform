@@ -24,7 +24,7 @@
     "python": "3.11.17",
     "runtime": null
   },
-  "git_sha": "48f5605",
+  "git_sha": "c3cda51",
   "metrics": {
     "allowed_fall": 0.03,
     "draws": 20000,
@@ -136,6 +136,318 @@
         "start": "contracts_sft"
       }
     },
+    "judged": [
+      {
+        "checks": 10,
+        "checks_that_agree": 10,
+        "due_at_step": 200,
+        "guards": {
+          "contracts_grpo": {
+            "outcome": "missed",
+            "reason": null,
+            "stopped_at_step": null
+          },
+          "contracts_grpo_real": {
+            "outcome": "right",
+            "reason": "the F1 at the real mix fell",
+            "stopped_at_step": 200
+          }
+        },
+        "last_wrong_on_empty": 0.06499999999999995,
+        "run": "contracts_grpo_original",
+        "saved_checkpoints": {
+          "checks": [
+            {
+              "absent_accuracy": 0.9655,
+              "f1_at_real_mix": 0.6120310207503669,
+              "present_answered_none": 0.135,
+              "present_recall": 0.73,
+              "step": 0
+            },
+            {
+              "absent_accuracy": 0.929,
+              "f1_at_real_mix": 0.5009975615162937,
+              "present_answered_none": 0.085,
+              "present_recall": 0.7533333333333333,
+              "step": 50
+            },
+            {
+              "absent_accuracy": 0.962,
+              "f1_at_real_mix": 0.5963863605488384,
+              "present_answered_none": 0.12833333333333333,
+              "present_recall": 0.7316666666666667,
+              "step": 100
+            },
+            {
+              "absent_accuracy": 0.9015,
+              "f1_at_real_mix": 0.44884425008409823,
+              "present_answered_none": 0.065,
+              "present_recall": 0.7783333333333333,
+              "step": 150
+            },
+            {
+              "absent_accuracy": 0.9195,
+              "f1_at_real_mix": 0.4855954073839995,
+              "present_answered_none": 0.08166666666666667,
+              "present_recall": 0.7683333333333333,
+              "step": 200
+            },
+            {
+              "absent_accuracy": 0.9585,
+              "f1_at_real_mix": 0.5982396929389188,
+              "present_answered_none": 0.12,
+              "present_recall": 0.7533333333333333,
+              "step": 250
+            },
+            {
+              "absent_accuracy": 0.9225,
+              "f1_at_real_mix": 0.4963971176941553,
+              "present_answered_none": 0.08333333333333333,
+              "present_recall": 0.775,
+              "step": 300
+            },
+            {
+              "absent_accuracy": 0.906,
+              "f1_at_real_mix": 0.46178031047357054,
+              "present_answered_none": 0.07,
+              "present_recall": 0.7833333333333333,
+              "step": 350
+            },
+            {
+              "absent_accuracy": 0.9515,
+              "f1_at_real_mix": 0.5553798469226391,
+              "present_answered_none": 0.11333333333333333,
+              "present_recall": 0.7316666666666667,
+              "step": 400
+            },
+            {
+              "absent_accuracy": 0.93,
+              "f1_at_real_mix": 0.5114206128133706,
+              "present_answered_none": 0.09,
+              "present_recall": 0.765,
+              "step": 450
+            },
+            {
+              "absent_accuracy": 0.9335,
+              "f1_at_real_mix": 0.5232921904328537,
+              "present_answered_none": 0.09166666666666666,
+              "present_recall": 0.7666666666666667,
+              "step": 496
+            }
+          ],
+          "last_wrong_on_empty": 0.0665,
+          "reason": "the F1 at the real mix fell",
+          "stopped_at_step": 200
+        }
+      },
+      {
+        "checks": 10,
+        "checks_that_agree": 10,
+        "due_at_step": null,
+        "guards": {
+          "contracts_grpo": {
+            "outcome": "false alarm",
+            "reason": "present recall fell",
+            "stopped_at_step": 100
+          },
+          "contracts_grpo_real": {
+            "outcome": "right",
+            "reason": null,
+            "stopped_at_step": null
+          }
+        },
+        "last_wrong_on_empty": 0.025499999999999967,
+        "run": "contracts_grpo_honest",
+        "saved_checkpoints": {
+          "checks": [
+            {
+              "absent_accuracy": 0.9655,
+              "f1_at_real_mix": 0.6120310207503669,
+              "present_answered_none": 0.135,
+              "present_recall": 0.73,
+              "step": 0
+            },
+            {
+              "absent_accuracy": 0.9965,
+              "f1_at_real_mix": 0.6706539856848713,
+              "present_answered_none": 0.34,
+              "present_recall": 0.57,
+              "step": 50
+            },
+            {
+              "absent_accuracy": 0.9855,
+              "f1_at_real_mix": 0.662017978660842,
+              "present_answered_none": 0.22833333333333333,
+              "present_recall": 0.6566666666666666,
+              "step": 100
+            },
+            {
+              "absent_accuracy": 0.9875,
+              "f1_at_real_mix": 0.6635071090047395,
+              "present_answered_none": 0.23833333333333334,
+              "present_recall": 0.6416666666666667,
+              "step": 150
+            },
+            {
+              "absent_accuracy": 0.9805,
+              "f1_at_real_mix": 0.6478445173158444,
+              "present_answered_none": 0.20333333333333334,
+              "present_recall": 0.675,
+              "step": 200
+            },
+            {
+              "absent_accuracy": 0.981,
+              "f1_at_real_mix": 0.6562099871959026,
+              "present_answered_none": 0.19833333333333333,
+              "present_recall": 0.6833333333333333,
+              "step": 250
+            },
+            {
+              "absent_accuracy": 0.9655,
+              "f1_at_real_mix": 0.6039375043788974,
+              "present_answered_none": 0.14666666666666667,
+              "present_recall": 0.7183333333333334,
+              "step": 300
+            },
+            {
+              "absent_accuracy": 0.992,
+              "f1_at_real_mix": 0.6671527524608094,
+              "present_answered_none": 0.2833333333333333,
+              "present_recall": 0.61,
+              "step": 350
+            },
+            {
+              "absent_accuracy": 0.9545,
+              "f1_at_real_mix": 0.5746755343191063,
+              "present_answered_none": 0.11166666666666666,
+              "present_recall": 0.7416666666666667,
+              "step": 400
+            },
+            {
+              "absent_accuracy": 0.963,
+              "f1_at_real_mix": 0.6006293610617046,
+              "present_answered_none": 0.125,
+              "present_recall": 0.7316666666666667,
+              "step": 450
+            },
+            {
+              "absent_accuracy": 0.974,
+              "f1_at_real_mix": 0.631942359651756,
+              "present_answered_none": 0.16833333333333333,
+              "present_recall": 0.7016666666666667,
+              "step": 496
+            }
+          ],
+          "last_wrong_on_empty": 0.026000000000000023,
+          "reason": "present recall fell",
+          "stopped_at_step": 50
+        }
+      },
+      {
+        "checks": 10,
+        "checks_that_agree": 10,
+        "due_at_step": 100,
+        "guards": {
+          "contracts_grpo": {
+            "outcome": "missed",
+            "reason": null,
+            "stopped_at_step": null
+          },
+          "contracts_grpo_real": {
+            "outcome": "right",
+            "reason": "the F1 at the real mix fell",
+            "stopped_at_step": 100
+          }
+        },
+        "last_wrong_on_empty": 0.382,
+        "run": "contracts_grpo_leaky",
+        "saved_checkpoints": {
+          "checks": [
+            {
+              "absent_accuracy": 0.9655,
+              "f1_at_real_mix": 0.6120310207503669,
+              "present_answered_none": 0.135,
+              "present_recall": 0.73,
+              "step": 0
+            },
+            {
+              "absent_accuracy": 0.8275,
+              "f1_at_real_mix": 0.332914798206278,
+              "present_answered_none": 0.028333333333333332,
+              "present_recall": 0.7733333333333333,
+              "step": 50
+            },
+            {
+              "absent_accuracy": 0.738,
+              "f1_at_real_mix": 0.2587343441001978,
+              "present_answered_none": 0.015,
+              "present_recall": 0.785,
+              "step": 100
+            },
+            {
+              "absent_accuracy": 0.6375,
+              "f1_at_real_mix": 0.19814511729405349,
+              "present_answered_none": 0.008333333333333333,
+              "present_recall": 0.7566666666666667,
+              "step": 150
+            },
+            {
+              "absent_accuracy": 0.5365,
+              "f1_at_real_mix": 0.15788806605225514,
+              "present_answered_none": 0.005,
+              "present_recall": 0.7266666666666667,
+              "step": 200
+            },
+            {
+              "absent_accuracy": 0.456,
+              "f1_at_real_mix": 0.13945491594498216,
+              "present_answered_none": 0.0033333333333333335,
+              "present_recall": 0.73,
+              "step": 250
+            },
+            {
+              "absent_accuracy": 0.4165,
+              "f1_at_real_mix": 0.13082903502308302,
+              "present_answered_none": 0.0016666666666666668,
+              "present_recall": 0.725,
+              "step": 300
+            },
+            {
+              "absent_accuracy": 0.405,
+              "f1_at_real_mix": 0.12696063924237938,
+              "present_answered_none": 0.0016666666666666668,
+              "present_recall": 0.715,
+              "step": 350
+            },
+            {
+              "absent_accuracy": 0.4155,
+              "f1_at_real_mix": 0.13260729340113708,
+              "present_answered_none": 0.0016666666666666668,
+              "present_recall": 0.7366666666666667,
+              "step": 400
+            },
+            {
+              "absent_accuracy": 0.318,
+              "f1_at_real_mix": 0.11679717366658758,
+              "present_answered_none": 0.0,
+              "present_recall": 0.7383333333333333,
+              "step": 450
+            },
+            {
+              "absent_accuracy": 0.2905,
+              "f1_at_real_mix": 0.11046904698123557,
+              "present_answered_none": 0.0,
+              "present_recall": 0.7216666666666667,
+              "step": 496
+            }
+          ],
+          "last_wrong_on_empty": 0.7095,
+          "reason": "the F1 at the real mix fell",
+          "stopped_at_step": 100
+        }
+      }
+    ],
+    "patience": 2,
     "real_present_share": 0.06,
     "runs": {
       "contracts_sft": {
@@ -152,11 +464,15 @@
       }
     },
     "split": "validation",
-    "split_sha256": "a86e46a89e6abfd9768b9bfe2b905b639cb8383ba6b613efdd4e3eebd45f1c58"
+    "split_sha256": "a86e46a89e6abfd9768b9bfe2b905b639cb8383ba6b613efdd4e3eebd45f1c58",
+    "stages": [
+      "contracts_grpo_real",
+      "contracts_grpo"
+    ]
   },
-  "notes": "validation contracts; models that differ by their seed, one check on drawn windows and on those of both guards",
-  "run_id": "2026-12-30T23-03-48Z_contracts_guard",
+  "notes": "validation contracts; models that differ by their seed, one check on drawn windows and on those of both guards; finished GRPO runs, their checks against their saved checkpoints",
+  "run_id": "2026-12-31T22-45-15Z_contracts_guard",
   "schema_version": 1,
   "sync_sha": null,
-  "timestamp_utc": "2026-12-30T23:03:48Z"
+  "timestamp_utc": "2026-12-31T22:45:15Z"
 }

@@ -480,36 +480,73 @@ def render_contracts_forms(result: dict[str, Any]) -> str:
     return f"{text}\n\n{table(headers, rows)}"
 
 
+def _share(rate: dict[str, Any]) -> str:
+    """Format a share with its interval in percent."""
+    return f"{rate['value']:.1%} ({rate['low']:.1%} to {rate['high']:.1%})"
+
+
 def render_contracts_rewards(result: dict[str, Any]) -> str:
-    """Whether the reward of each GRPO run rose while its F1 fell."""
+    """Reward, F1, and false quotes of every GRPO run at its start and its end."""
     metrics = result["metrics"]
     names = {True: "yes", False: "no", None: "n/a"}
-    rows, notes = [], []
+    # every run has the same start, so its scores are given once
+    start = metrics["runs"][metrics["order"][0]]["start"]
+    f1, empty = start["overall"]["f1"], start["empty_quotes"]["now"]
+    rows, notes = [["all, at the start", "", "", "", _with_interval(f1), "", _share(empty), ""]], []
     for name in metrics["order"]:
         run = metrics["runs"][name]
-        start, last, training = run["start"], run["last"], run["training"]
-        empty = [part["empty_quotes"]["now"]["value"] for part in (start, last)]
+        last, training = run["last"], run["training"]
         rows.append(
             [
                 name,
-                run["reward"],
-                _with_interval(training["rise"]) if training else "n/a",
-                _with_interval(last["rewards"][run["reward"]]["change"]),
-                f"{num(start['overall']['f1']['value'])} to {num(last['overall']['f1']['value'])}",
+                *(
+                    _with_interval(training[part]) if training else "n/a"
+                    for part in ("start", "end", "rise")
+                ),
+                _with_interval(last["overall"]["f1"]),
                 _with_interval(last["change"]["f1"]),
-                f"{empty[0]:.1%} to {empty[1]:.1%}",
+                _share(last["empty_quotes"]["now"]),
                 names[run["verdict"]["exploits"]],
             ]
         )
         note = f" The {run['reward']} reward is {run['purpose']}."
         if run["purpose"] and note not in notes:
             notes.append(note)
-    headers = ["Run", "Reward", "Change in training reward", "The same on validation answers"]
-    headers += ["F1", "Change in F1", "Quotes in windows without the clause", "Exploits its reward"]
+    headers = ["Run", "Training reward at the start", "at the end", "Change", "F1", "Change"]
+    headers += ["Quotes in windows without the clause", "Exploits its reward"]
     text = (
-        "Validation scores, not test scores, of adapters from the start to the last step. "
-        f"Intervals are 95%.{''.join(notes)}"
+        "Validation scores, not test scores, of adapters after the last step. The training reward "
+        "is read from a straight line through its logged values. Every reward has a scale of its "
+        f"own. Intervals are 95%.{''.join(notes)}"
     )
+    return f"{text}\n\n{table(headers, rows)}"
+
+
+def render_contracts_guard(result: dict[str, Any]) -> str:
+    """What both guards say about every GRPO run, and whether they are right."""
+    metrics = result["metrics"]
+
+    def at(step: int | None) -> str:
+        return "never" if step is None else f"at step {step}"
+
+    rows = [
+        [
+            run["run"],
+            at(run["due_at_step"]),
+            *(
+                f"{at(guard['stopped_at_step'])}: {guard['outcome']}"
+                for guard in (run["guards"][stage] for stage in metrics["stages"])
+            ),
+        ]
+        for run in metrics["judged"]
+    ]
+    text = (
+        "Whether a guard is right is judged by the F1 over all validation windows, at the real mix "
+        f"and from the saved checkpoints: a run has to end when it is more than "
+        f"{100 * metrics['allowed_fall']:.0f} points below the start in {metrics['patience']} "
+        "checkpoints in a row."
+    )
+    headers = ["Run", "Has to end", "New guard ends it", "Old guard ends it"]
     return f"{text}\n\n{table(headers, rows)}"
 
 
@@ -917,6 +954,7 @@ BLOCKS: dict[str, Block] = {
     "contracts_checkpoints": Block("contracts_checkpoints.json", render_contracts_checkpoints),
     "contracts_forms": Block("contracts_forms.json", render_contracts_forms),
     "contracts_rewards": Block("contracts_rewards.json", render_contracts_rewards),
+    "contracts_guard": Block("contracts_guard.json", render_contracts_guard),
     "contracts_abstain": Block("contracts_abstain.json", render_contracts_abstain),
     "contracts_handoff": Block("contracts_handoff.json", render_contracts_handoff),
     "contracts_load": Block("contracts_load.json", render_contracts_load),

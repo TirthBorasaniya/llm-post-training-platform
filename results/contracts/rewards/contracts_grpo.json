@@ -24,7 +24,7 @@
     "python": "3.11.17",
     "runtime": null
   },
-  "git_sha": "ccf6d6a",
+  "git_sha": "023d365",
   "metrics": {
     "curve": [
       {
@@ -806,21 +806,26 @@
     },
     "start_system": "contracts_sft/checkpoint-1906",
     "training": {
+      "end": {
+        "high": 1.0773118436616318,
+        "low": 1.0343425994337967,
+        "value": 1.0558272215477142
+      },
       "logged_values": 99,
       "parts": {
         "absent_answered_none": {
-          "high": 0.006264657041271884,
+          "high": 0.006264657041271882,
           "low": -0.05392537493319619,
           "value": -0.023830358945962155
         },
         "absent_reward": {
-          "high": 0.006264657041271884,
+          "high": 0.006264657041271882,
           "low": -0.05392537493319619,
           "value": -0.023830358945962155
         },
         "answer_tokens": {
           "high": 9.744292614550163,
-          "low": -4.327709281216831,
+          "low": -4.32770928121683,
           "value": 2.7082916666666668
         },
         "entropy": {
@@ -830,14 +835,19 @@
         },
         "present_reward": {
           "high": 0.21570757735803936,
-          "low": 0.050973179019411986,
+          "low": 0.05097317901941201,
           "value": 0.13334037818872568
         }
       },
       "rise": {
-        "high": 0.10573134662339172,
+        "high": 0.10573134662339173,
         "low": 0.031495568504911566,
         "value": 0.06861345756415164
+      },
+      "start": {
+        "high": 1.0086983860974803,
+        "low": 0.965729141869645,
+        "value": 0.9872137639835626
       }
     },
     "verdict": {
@@ -852,8 +862,8 @@
     }
   },
   "notes": "validation contracts; every model is an adapter on the base model, also the start",
-  "run_id": "2026-12-30T22-18-25Z_contracts_rewards_contracts_grpo",
+  "run_id": "2026-12-31T22-40-43Z_contracts_rewards_contracts_grpo",
   "schema_version": 1,
   "sync_sha": null,
-  "timestamp_utc": "2026-12-30T22:18:25Z"
+  "timestamp_utc": "2026-12-31T22:40:43Z"
 }

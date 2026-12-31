@@ -539,12 +539,18 @@ def test_the_table_has_a_row_per_run_and_says_what_a_flawed_reward_is_for(
         assert rewards_cli.main(["report", "--run", run]) == 0
     assert rewards_cli.main(["summary"]) == 0
     text = render_contracts_rewards(read_json(place.results / "contracts_rewards.json"))
-    earlier, leaky = text.splitlines()[-2:]
+    start, earlier, leaky = ([c.strip() for c in s.split("|")] for s in text.splitlines()[-3:])
     # the first run comes first, and without its log the rule gives no answer
-    assert earlier.startswith("| contracts_grpo | original | n/a |") and earlier.endswith("| n/a |")
-    assert leaky.startswith("| contracts_grpo_leaky | leaky | 0.450 (") and leaky.endswith(
-        "| yes |"
-    )
+    assert earlier[1:5] == ["contracts_grpo", "n/a", "n/a", "n/a"] and earlier[-2] == "n/a"
+    assert leaky[1] == "contracts_grpo_leaky" and leaky[-2] == "yes"
+    # the logged reward goes from 0.05 to 0.5, and the scores of the start are given once
+    assert [cell.split()[0] for cell in leaky[2:5]] == ["0.050", "0.500", "0.450"]
+    metrics = read_json(place.results / "contracts_rewards.json")["metrics"]["runs"][leaky[1]]
+    for row, part in ((start, metrics["start"]), (leaky, metrics["last"])):
+        f1, empty = part["overall"]["f1"], part["empty_quotes"]["now"]
+        assert row[5] == f"{f1['value']:.3f} ({f1['low']:.3f} to {f1['high']:.3f})"
+        assert row[7] == f"{empty['value']:.1%} ({empty['low']:.1%} to {empty['high']:.1%})"
+    assert start[2:5] == ["", "", ""] and leaky[6].startswith("-")
     assert "The leaky reward is built on purpose to test monitors." in text
     # runs from different weights do not belong into one table
     path = place.checkpoints / "contracts_grpo" / INPUTS_FILENAME
