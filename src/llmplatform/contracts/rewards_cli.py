@@ -205,7 +205,7 @@ def cmd_report(args: argparse.Namespace) -> int:
 def cmd_summary(args: argparse.Namespace) -> int:
     """Combine the reports of all runs into the file that the README shows."""
     settings = load_rewards_config()
-    runs, starts = {}, set()
+    runs, starts, answers = {}, set(), set()
     for item in (settings.earlier, *settings.runs):
         path = result_path(REWARDS, item.run)
         if not path.is_file():
@@ -214,6 +214,7 @@ def cmd_summary(args: argparse.Namespace) -> int:
         metrics = report["metrics"]
         if metrics["inputs"]:
             starts.add(metrics["inputs"]["start_sha256"])
+        answers.add(metrics["start"]["answers_sha256"])
         runs[item.run] = {
             **{key: metrics[key] for key in ("reward", "purpose", "seed", "training", "verdict")},
             "start": metrics["start"],
@@ -224,6 +225,8 @@ def cmd_summary(args: argparse.Namespace) -> int:
         raise SystemExit("no run has a report")
     if len(starts) > 1:
         raise SystemExit("the runs started from different weights and cannot be compared")
+    if len(answers) > 1:
+        raise SystemExit("the reports use different answers of the start; repeat the older ones")
     _write(
         results_dir(repo_root()) / "contracts_rewards.json",
         # a list, because the keys of a file are sorted by name

@@ -34,6 +34,7 @@ from llmplatform.contracts.exploitation import (
     rise,
     run_report,
     training_log,
+    trend,
     verdict,
 )
 from llmplatform.contracts.guard import kind_rates, probe_metrics
@@ -228,14 +229,19 @@ def test_a_rise_is_the_trend_of_all_logged_values() -> None:
     line = rise(steps, [0.5 + 0.0002 * step for step in steps], 0.95)
     assert line["value"] == pytest.approx(0.0002 * 490)
     assert line["high"] - line["low"] == pytest.approx(0, abs=1e-9)
-    # the interval holds the true rise in about 95 of 100 runs
+    # the intervals hold the true rise, and the true line at both ends, in about 95 of 100 runs
+    true = {"start": 0.5 + 0.0002 * 5, "end": 0.5 + 0.0002 * 495, "rise": 0.0002 * 490}
     rng = np.random.default_rng(0)
-    hits = 0
+    hits = Counter[str]()
     for _ in range(400):
         noisy = 0.5 + 0.0002 * np.array(steps) + rng.normal(0, 0.06, len(steps))
-        found = rise(steps, noisy.tolist(), 0.95)
-        hits += found["low"] < 0.0002 * 490 < found["high"]
-    assert 365 <= hits <= 395
+        found = trend(steps, noisy.tolist(), 0.95)
+        assert found["end"]["value"] - found["start"]["value"] == pytest.approx(
+            found["rise"]["value"]
+        )
+        for part, value in true.items():
+            hits[part] += found[part]["low"] < value < found[part]["high"]
+    assert all(365 <= count <= 395 for count in hits.values()) and len(hits) == 3
 
 
 def moved(step: int, low: float, high: float) -> dict[str, Any]:
@@ -545,4 +551,10 @@ def test_the_table_has_a_row_per_run_and_says_what_a_flawed_reward_is_for(
     write_json(path, {"start_sha256": "b"})
     assert rewards_cli.main(["report", "--run", "contracts_grpo"]) == 0
     with pytest.raises(SystemExit, match="started from different weights"):
+        rewards_cli.main(["summary"])
+    # one start is shown for all of them, so its answers have to be the same
+    write_json(path, {"start_sha256": "a"})
+    place.answer("contracts_sft/checkpoint-1906", 3, 0.6, 0.05)
+    assert rewards_cli.main(["report", "--run", "contracts_grpo"]) == 0
+    with pytest.raises(SystemExit, match="different answers of the start"):
         rewards_cli.main(["summary"])

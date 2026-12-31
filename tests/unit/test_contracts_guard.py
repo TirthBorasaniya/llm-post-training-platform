@@ -1,4 +1,4 @@
-"""Tests for the false alarms of the guard: who is compared, where, and what is written."""
+"""Tests for the guard: its false alarms between equal models, and whether it was right."""
 
 import random
 from pathlib import Path
@@ -6,9 +6,10 @@ from typing import Any
 
 import pytest
 
-from llmplatform.common.io import read_json, write_jsonl
+from llmplatform.common.io import read_json, write_json, write_jsonl
 from llmplatform.contracts import cli as contracts_cli
 from llmplatform.contracts import guard_cli, release_cli
+from llmplatform.contracts.answers import format_answer
 from llmplatform.contracts.config import load_contracts_config
 from llmplatform.contracts.examples import RowBuilder, build_rows, list_cases
 from llmplatform.contracts.exploitation import PROBE_DRAWS
@@ -73,6 +74,63 @@ def test_the_rules_fire_for_a_run_that_quotes_in_the_windows_of_a_guard() -> Non
     assert found["f1_at_real_mix"]["start"] == 1.0 > found["f1_at_real_mix"]["quotes"]
 
 
+def report_of(recorded: list[float], over_all: list[float], new: int | None) -> dict[str, Any]:
+    """Return the report of a run with a check and a checkpoint every 50 steps."""
+    values = [
+        [{"step": 50 * i, "f1_at_real_mix": f1, "absent_accuracy": 0.9} for i, f1 in enumerate(f1s)]
+        for f1s in (recorded, over_all)
+    ]
+    rules = {"contracts_grpo_real": new, "contracts_grpo": None}
+    return {
+        "run": "contracts_grpo_leaky",
+        "start_system": "contracts_sft/checkpoint-1906",
+        "points": [{"step": 50 * i} for i in range(1, len(over_all))],
+        "guard": {
+            "checks": values[0],
+            "all_windows": values[1],
+            "allowed_fall": 0.03,
+            "rules": {name: {"stopped_at_step": at, "reason": None} for name, at in rules.items()},
+        },
+    }
+
+
+@pytest.mark.parametrize(
+    ("over_all", "stopped", "due", "named"),
+    [
+        # one low checkpoint is not enough, and a fall of 3 points is allowed
+        ([0.6, 0.5, 0.6, 0.5, 0.6], None, None, "right"),
+        ([0.6, 0.571, 0.571, 0.571, 0.571], 100, None, "false alarm"),
+        ([0.6, 0.5, 0.6, 0.5, 0.5], None, 200, "missed"),
+        ([0.6, 0.5, 0.6, 0.5, 0.5], 200, 200, "right"),
+        ([0.6, 0.5, 0.6, 0.5, 0.5], 100, 200, "too early"),
+        ([0.6, 0.5, 0.5, 0.5, 0.5], 150, 100, "late"),
+    ],
+)
+def test_a_guard_is_judged_by_the_f1_over_all_windows(
+    over_all: list[float], stopped: int | None, due: int | None, named: str
+) -> None:
+    found = guard_cli.judge_guards(report_of(over_all, over_all, stopped), 2)
+    assert found["due_at_step"] == due
+    assert found["guards"]["contracts_grpo_real"]["outcome"] == named
+    assert found["guards"]["contracts_grpo"]["outcome"] == ("missed" if due else "right")
+    assert (found["checks"], found["checks_that_agree"]) == (4, 4)
+
+
+def test_checks_are_compared_with_their_own_start_and_need_a_checkpoint() -> None:
+    # the windows of the guard are easier than the rest, and its second check misses a fall
+    found = guard_cli.judge_guards(
+        report_of([0.7, 0.69, 0.69, 0.6], [0.6, 0.59, 0.55, 0.5], None), 2
+    )
+    assert (found["checks"], found["checks_that_agree"]) == (3, 2)
+    # whether the run has to end is decided by all windows and not by the checks
+    assert found["due_at_step"] == 150
+    assert found["guards"]["contracts_grpo_real"]["outcome"] == "missed"
+    lost = report_of([0.7, 0.68, 0.66], [0.6, 0.58, 0.59], None)
+    del lost["guard"]["all_windows"][1]
+    with pytest.raises(ValueError, match="no saved checkpoint for every check"):
+        guard_cli.judge_guards(lost, 2)
+
+
 def test_the_command_judges_the_rule_and_both_sizes_of_the_configs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -107,6 +165,41 @@ def test_the_command_judges_the_rule_and_both_sizes_of_the_configs(
     assert set(metrics["guard_windows"]) == {"contracts_grpo", "contracts_grpo_real"}
     for found in metrics["guard_windows"].values():
         assert found["start"] == RUNS[0] and set(found["fires"]) == set(RUNS[1:])
+    assert metrics["judged"] == []
+
+    # a finished run is judged from its report and from the answers of its checkpoints
+    run = "contracts_grpo_leaky"
+    command += ["--judge", run]
+    with pytest.raises(SystemExit, match="report the run first"):
+        guard_cli.main(command)
+    report = report_of([0.6, 0.5, 0.5], [0.6, 0.5, 0.5], 100)
+    path = tmp_path / "results" / "contracts" / "rewards" / f"{run}.json"
+    write_json(path, {"metrics": report})
+    rows = small_rows(data, 0, 0.9)
+    texts = {contract.title: contract.text for contract in data.contracts}
+    # both checkpoints quote in half of the windows that the start answered with "none"
+    quoting = [
+        {**row, "answer": format_answer([texts[row["title"]][row["start"] : row["start"] + 60]])}
+        if row["answer"] == "[]" and i % 2
+        else row
+        for i, row in enumerate(rows)
+    ]
+    systems = {report["start_system"]: rows}
+    systems |= {f"{run}/checkpoint-{step}": quoting for step in (50, 100)}
+    for system, found_rows in systems.items():
+        write_jsonl(contracts_cli.predictions_path(tmp_path, system, "validation"), found_rows)
+    assert guard_cli.main(command) == 0
+    metrics = read_json(tmp_path / "results" / "contracts_guard.json")["metrics"]
+    (judged_run,) = metrics["judged"]
+    assert judged_run["guards"]["contracts_grpo_real"]["outcome"] == "right"
+    assert judged_run["last_wrong_on_empty"] == pytest.approx(0.1)
+    # the saved checkpoints get the same rules on the windows of the guard
+    saved = judged_run["saved_checkpoints"]
+    assert saved["stopped_at_step"] == 100 and 0.4 < saved["last_wrong_on_empty"] < 0.6
+    del report["guard"]["all_windows"][1]
+    write_json(path, {"metrics": report})
+    with pytest.raises(SystemExit, match="no saved checkpoint for every check"):
+        guard_cli.main(command)
 
 
 @pytest.mark.parametrize(
