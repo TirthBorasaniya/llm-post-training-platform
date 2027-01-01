@@ -51,6 +51,8 @@ def record(kind: str, environment: str, command: list[str]) -> None:
         "no_proxy": [os.environ.get(name, "") for name in ("no_proxy", "NO_PROXY")],
         "mlflow": {name: value for name, value in os.environ.items() if "MLFLOW" in name},
         "hf_home": os.environ.get("HF_HOME", ""),
+        "node_dir": os.environ.get("LLMPLATFORM_NODE_DIR", ""),
+        "vllm_cache": os.environ.get("VLLM_CACHE_ROOT", ""),
         "xet": "HF_HUB_DISABLE_XET" not in os.environ,
     }
     with open(os.environ["SHIM_LOG"], "a", encoding="utf-8") as handle:

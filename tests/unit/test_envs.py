@@ -37,6 +37,13 @@ def test_no_package_needs_a_cuda_13_driver(root: Path, name: str) -> None:
     ]
 
 
+def test_the_monitor_environment_only_adds_packages_to_the_training_one(root: Path) -> None:
+    """It links to that environment, so every version that they share has to be the same."""
+    training, monitor = (pins(root, name) for name in ("train", "monitor"))
+    added = {name: version for name, version in monitor.items() if training.get(name) != version}
+    assert set(added) == {"greenlet", "nnsight", "websocket-client", "zstandard"}
+
+
 @pytest.mark.parametrize("name", CUDA_12_ENVIRONMENTS)
 def test_every_package_has_libraries_for_cuda_12_or_needs_none(root: Path, name: str) -> None:
     """PyPI gives a CUDA 13 build under a plain version number, so the wheels were looked into."""

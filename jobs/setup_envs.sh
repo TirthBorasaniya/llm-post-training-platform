@@ -38,9 +38,25 @@ is_optional() {
   return 1
 }
 
+# An environment that only adds packages to another one links to it. A second copy of PyTorch and its
+# CUDA libraries would take several GB of the shared disk
+base_of() {
+  case "$1" in
+    monitor) echo train ;;
+  esac
+}
+
 create_env() {
-  local name="$1" req="$REPO_DIR/envs/$1.txt" dest="$ENV_ROOT/$1"
+  local name="$1" req="$REPO_DIR/envs/$1.txt" dest="$ENV_ROOT/$1" base
   [ -f "$req" ] || die "missing requirement file $req"
+  base="$(base_of "$name")"
+  if [ -n "$base" ]; then
+    [ -x "$ENV_ROOT/$base/bin/python" ] ||
+      die "environment $name adds to $base, which is not installed; run setup_envs with $base first"
+    # what the base has in the same version is left out
+    grep -vxFf "$REPO_DIR/envs/$base.txt" "$req" > "$dest-added.txt" || true
+    req="$dest-added.txt"
+  fi
   if command -v uv >/dev/null 2>&1; then
     uv venv --python "$PYTHON_VERSION" --allow-existing "$dest"
     # also removes packages of earlier pins; libraries of two CUDA versions must not mix
@@ -49,6 +65,12 @@ create_env() {
     "python$PYTHON_VERSION" -m venv --clear "$dest"
     # the pins are complete; pip would add the packages that were left out on purpose
     "$dest/bin/python" -m pip install --no-deps -r "$req"
+  fi
+  if [ -n "$base" ]; then
+    # Python also looks in the folders that a .pth file names
+    mkdir -p "$dest/lib/python$PYTHON_VERSION/site-packages"
+    echo "$ENV_ROOT/$base/lib/python$PYTHON_VERSION/site-packages" \
+      > "$dest/lib/python$PYTHON_VERSION/site-packages/$base.pth"
   fi
 }
 

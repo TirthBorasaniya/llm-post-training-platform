@@ -374,6 +374,14 @@ def test_the_monitors_read_text_and_activations_on_the_node(job_runs: dict[str, 
     }
     assert len(homes) == 1 and homes.pop().startswith(f"{run.node}/llmplatform-")
     assert run.left == []
+    # and so are the activations, from which the report is made, and the cache of the server
+    folders = {
+        call["node_dir"] for call in run.calls if call["argv"][1:2] in (["read"], ["report"])
+    }
+    (folder,) = folders
+    assert folder.startswith(f"{run.node}/llmplatform-")
+    (cache,) = {call["vllm_cache"] for call in run.calls if call["kind"] == "server"}
+    assert cache == f"{folder}/vllm"
     # without the finished runs the job ends before it needs a GPU
     failed = job_runs["monitors-no-runs"]
     assert failed.status != 0 and not failed.commands("server") and failed.left == []

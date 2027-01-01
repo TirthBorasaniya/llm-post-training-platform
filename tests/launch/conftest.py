@@ -121,7 +121,7 @@ JOB_CASES = [
     JobCase("data", "data", 0),
     JobCase("env-info", "env_info", 0),
     JobCase("env-info-gpu", "env_info", 1),
-    JobCase("setup-envs", "setup_envs", 0, ("core", "train", "grpo", "serve-vllm")),
+    JobCase("setup-envs", "setup_envs", 0, ("core", "train", "grpo", "serve-vllm", "monitor")),
     JobCase("contracts-data", "contracts_data", 0),
     JobCase("contracts-check", "contracts_check"),
     JobCase(

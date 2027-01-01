@@ -42,8 +42,14 @@ def test_setup_stops_before_installing_on_an_old_driver(job_runs: dict[str, JobR
     assert "setup_envs -- core train demo serve-vllm grpo" in run.output
     installs = [argv for argv in job_runs["setup-envs"].commands("uv") if argv[0] == "pip"]
     assert [argv[-1].rsplit("/", 1)[-1] for argv in installs] == [
-        f"{name}.txt" for name in ("core", "train", "grpo", "serve-vllm")
+        f"{name}.txt" for name in ("core", "train", "grpo", "serve-vllm", "monitor-added")
     ]
+    # a second copy of PyTorch would take several GB, so this one links to the training environment
+    added = Path(installs[-1][-1])
+    names = {line.split("==")[0] for line in added.read_text().splitlines()}
+    assert names == {"greenlet", "nnsight", "websocket-client", "zstandard"}
+    link = added.parent / "monitor/lib/python3.11/site-packages/train.pth"
+    assert link.read_text() == f"{added.parent}/train/lib/python3.11/site-packages\n"
     kernels = [
         call["env"]
         for call in job_runs["setup-envs"].calls
@@ -73,7 +79,7 @@ def test_setup_checks_every_environment_it_installs(job_runs: dict[str, JobRun])
         for call in calls
         if call["argv"][:2] == ["-m", "llmplatform.common.entry_points"]
     ]
-    assert checks == [(name, name) for name in ("core", "train", "grpo", "serve-vllm")]
+    assert checks == [(name, name) for name in ("core", "train", "grpo", "serve-vllm", "monitor")]
 
 
 def test_configuration_error_stops_the_submission(job_runs: dict[str, JobRun]) -> None:
