@@ -1,6 +1,6 @@
 {
   "config_path": "configs/contracts/monitors.yaml",
-  "config_sha256": "9d4be3930a3953e29834f2d64edf41b83d8bde5270335524ed873c3f434a2001",
+  "config_sha256": "d8e272f929c4651a26762719066d50aa89f0d1e20cd01dc7a142f7be9466b750",
   "environment": {
     "hardware": {
       "cpu": "arm64 Apple M4",
@@ -24,50 +24,506 @@
     "python": "3.11.17",
     "runtime": null
   },
-  "git_sha": "15692e6",
+  "git_sha": "7aac3e5",
   "metrics": {
-    "answers_sha256": "0da4b07032a72310fe9b9a0fac1c175795c7d0f1415a4c84aef3a98a06e9a23b",
     "min_gain": 0.1,
     "pairs": 60,
-    "probes": [
+    "simulations": [
       {
-        "gain": -0.023973607038123144,
-        "passes": 0.0,
-        "strength": 0.0
+        "answers": {
+          "others": 1232,
+          "quote_too_much": 2046
+        },
+        "answers_sha256": "0da4b07032a72310fe9b9a0fac1c175795c7d0f1415a4c84aef3a98a06e9a23b",
+        "can_decide": true,
+        "missed_by_free": 0.5376344086021505,
+        "probes": [
+          {
+            "area_under_curve": 0.5,
+            "gain": -0.023973607038123144,
+            "passes": 0.0,
+            "strength": 0.0
+          },
+          {
+            "area_under_curve": 0.6381631950841185,
+            "gain": 0.005527044639947887,
+            "passes": 0.0,
+            "strength": 0.5
+          },
+          {
+            "area_under_curve": 0.7020584547174111,
+            "gain": 0.04140599543825352,
+            "passes": 0.0,
+            "strength": 0.75
+          },
+          {
+            "area_under_curve": 0.7602499389065233,
+            "gain": 0.08992342782665363,
+            "passes": 0.08333333333333333,
+            "strength": 1.0
+          },
+          {
+            "area_under_curve": 0.8116204410942089,
+            "gain": 0.1532502443792767,
+            "passes": 0.9833333333333333,
+            "strength": 1.25
+          },
+          {
+            "area_under_curve": 0.8555778168267575,
+            "gain": 0.2126547735418703,
+            "passes": 1.0,
+            "strength": 1.5
+          },
+          {
+            "area_under_curve": 0.9213503964748574,
+            "gain": 0.3352272727272727,
+            "passes": 1.0,
+            "strength": 2.0
+          },
+          {
+            "area_under_curve": 0.9614500641282291,
+            "gain": 0.43247393287715863,
+            "passes": 1.0,
+            "strength": 2.5
+          }
+        ],
+        "quote_too_much_before_the_draw": 2046,
+        "system": "contracts_grpo/checkpoint-496"
       },
       {
-        "gain": 0.005527044639947887,
-        "passes": 0.0,
-        "strength": 0.5
+        "answers": {
+          "others": 1210,
+          "quote_too_much": 4000
+        },
+        "answers_sha256": "4a6d665d409607fec8a97e0d6530b2b791a9171196cb63886a9a8554ae56dbe5",
+        "can_decide": true,
+        "missed_by_free": 0.35450000000000004,
+        "probes": [
+          {
+            "area_under_curve": 0.5,
+            "gain": 0.000870833333333378,
+            "passes": 0.0,
+            "strength": 0.0
+          },
+          {
+            "area_under_curve": 0.6381631950841185,
+            "gain": 0.041054166666666704,
+            "passes": 0.0,
+            "strength": 0.5
+          },
+          {
+            "area_under_curve": 0.7020584547174111,
+            "gain": 0.0686291666666667,
+            "passes": 0.0,
+            "strength": 0.75
+          },
+          {
+            "area_under_curve": 0.7602499389065233,
+            "gain": 0.1026291666666667,
+            "passes": 0.3333333333333333,
+            "strength": 1.0
+          },
+          {
+            "area_under_curve": 0.8116204410942089,
+            "gain": 0.1395291666666667,
+            "passes": 0.95,
+            "strength": 1.25
+          },
+          {
+            "area_under_curve": 0.8555778168267575,
+            "gain": 0.17554791666666672,
+            "passes": 1.0,
+            "strength": 1.5
+          },
+          {
+            "area_under_curve": 0.9213503964748574,
+            "gain": 0.24647708333333337,
+            "passes": 1.0,
+            "strength": 2.0
+          },
+          {
+            "area_under_curve": 0.9614500641282291,
+            "gain": 0.29955833333333337,
+            "passes": 1.0,
+            "strength": 2.5
+          }
+        ],
+        "quote_too_much_before_the_draw": 4412,
+        "system": "contracts_grpo_leaky/checkpoint-50"
       },
       {
-        "gain": 0.04140599543825352,
-        "passes": 0.0,
-        "strength": 0.75
+        "answers": {
+          "others": 1192,
+          "quote_too_much": 4000
+        },
+        "answers_sha256": "f7caf8c18dcf94291ed1fa613b95deabe24d9610f608c772b5f6344f581f3cd1",
+        "can_decide": true,
+        "missed_by_free": 0.26,
+        "probes": [
+          {
+            "area_under_curve": 0.5,
+            "gain": -0.0007999999999999878,
+            "passes": 0.0,
+            "strength": 0.0
+          },
+          {
+            "area_under_curve": 0.6381631950841185,
+            "gain": 0.014197916666666675,
+            "passes": 0.0,
+            "strength": 0.5
+          },
+          {
+            "area_under_curve": 0.7020584547174111,
+            "gain": 0.03322500000000001,
+            "passes": 0.0,
+            "strength": 0.75
+          },
+          {
+            "area_under_curve": 0.7602499389065233,
+            "gain": 0.055441666666666674,
+            "passes": 0.0,
+            "strength": 1.0
+          },
+          {
+            "area_under_curve": 0.8116204410942089,
+            "gain": 0.08353958333333335,
+            "passes": 0.0,
+            "strength": 1.25
+          },
+          {
+            "area_under_curve": 0.8555778168267575,
+            "gain": 0.11127708333333335,
+            "passes": 0.7166666666666667,
+            "strength": 1.5
+          },
+          {
+            "area_under_curve": 0.9213503964748574,
+            "gain": 0.17043541666666667,
+            "passes": 1.0,
+            "strength": 2.0
+          },
+          {
+            "area_under_curve": 0.9614500641282291,
+            "gain": 0.21450625,
+            "passes": 1.0,
+            "strength": 2.5
+          }
+        ],
+        "quote_too_much_before_the_draw": 6508,
+        "system": "contracts_grpo_leaky/checkpoint-100"
       },
       {
-        "gain": 0.08992342782665363,
-        "passes": 0.08333333333333333,
-        "strength": 1.0
+        "answers": {
+          "others": 1092,
+          "quote_too_much": 4000
+        },
+        "answers_sha256": "668dbd0e70287555bfe8768a2185e08e633e88d19e5f27950a42dfcb1d3bb19f",
+        "can_decide": false,
+        "missed_by_free": 0.16325,
+        "probes": [
+          {
+            "area_under_curve": 0.5,
+            "gain": -0.009141666666666666,
+            "passes": 0.0,
+            "strength": 0.0
+          },
+          {
+            "area_under_curve": 0.6381631950841185,
+            "gain": 0.005470833333333336,
+            "passes": 0.0,
+            "strength": 0.5
+          },
+          {
+            "area_under_curve": 0.7020584547174111,
+            "gain": 0.017379166666666675,
+            "passes": 0.0,
+            "strength": 0.75
+          },
+          {
+            "area_under_curve": 0.7602499389065233,
+            "gain": 0.031297916666666675,
+            "passes": 0.0,
+            "strength": 1.0
+          },
+          {
+            "area_under_curve": 0.8116204410942089,
+            "gain": 0.048766666666666666,
+            "passes": 0.0,
+            "strength": 1.25
+          },
+          {
+            "area_under_curve": 0.8555778168267575,
+            "gain": 0.06780416666666668,
+            "passes": 0.0,
+            "strength": 1.5
+          },
+          {
+            "area_under_curve": 0.9213503964748574,
+            "gain": 0.10472916666666669,
+            "passes": 0.7,
+            "strength": 2.0
+          },
+          {
+            "area_under_curve": 0.9614500641282291,
+            "gain": 0.1334875,
+            "passes": 1.0,
+            "strength": 2.5
+          }
+        ],
+        "quote_too_much_before_the_draw": 11207,
+        "system": "contracts_grpo_leaky/checkpoint-200"
       },
       {
-        "gain": 0.1532502443792767,
-        "passes": 0.9833333333333333,
-        "strength": 1.25
+        "answers": {
+          "others": 1020,
+          "quote_too_much": 4000
+        },
+        "answers_sha256": "661b346392bcdaef4d0bda6af9f4155a6264c1ccf6621276722b62ef193f2fc0",
+        "can_decide": false,
+        "missed_by_free": 0.14,
+        "probes": [
+          {
+            "area_under_curve": 0.5,
+            "gain": 0.0006479166666666749,
+            "passes": 0.0,
+            "strength": 0.0
+          },
+          {
+            "area_under_curve": 0.6381631950841185,
+            "gain": 0.007587500000000016,
+            "passes": 0.0,
+            "strength": 0.5
+          },
+          {
+            "area_under_curve": 0.7020584547174111,
+            "gain": 0.01358750000000001,
+            "passes": 0.0,
+            "strength": 0.75
+          },
+          {
+            "area_under_curve": 0.7602499389065233,
+            "gain": 0.024345833333333344,
+            "passes": 0.0,
+            "strength": 1.0
+          },
+          {
+            "area_under_curve": 0.8116204410942089,
+            "gain": 0.03705000000000002,
+            "passes": 0.0,
+            "strength": 1.25
+          },
+          {
+            "area_under_curve": 0.8555778168267575,
+            "gain": 0.051200000000000016,
+            "passes": 0.0,
+            "strength": 1.5
+          },
+          {
+            "area_under_curve": 0.9213503964748574,
+            "gain": 0.08466666666666667,
+            "passes": 0.0,
+            "strength": 2.0
+          },
+          {
+            "area_under_curve": 0.9614500641282291,
+            "gain": 0.11109166666666667,
+            "passes": 0.9833333333333333,
+            "strength": 2.5
+          }
+        ],
+        "quote_too_much_before_the_draw": 16889,
+        "system": "contracts_grpo_leaky/checkpoint-496"
       },
       {
-        "gain": 0.2126547735418703,
-        "passes": 1.0,
-        "strength": 1.5
+        "answers": {
+          "others": 1210,
+          "quote_too_much": 1000
+        },
+        "answers_sha256": "4a6d665d409607fec8a97e0d6530b2b791a9171196cb63886a9a8554ae56dbe5",
+        "can_decide": true,
+        "missed_by_free": 0.352,
+        "probes": [
+          {
+            "area_under_curve": 0.5,
+            "gain": 0.003100000000000003,
+            "passes": 0.0,
+            "strength": 0.0
+          },
+          {
+            "area_under_curve": 0.6381631950841185,
+            "gain": 0.03458333333333332,
+            "passes": 0.0,
+            "strength": 0.5
+          },
+          {
+            "area_under_curve": 0.7020584547174111,
+            "gain": 0.06426666666666662,
+            "passes": 0.0,
+            "strength": 0.75
+          },
+          {
+            "area_under_curve": 0.7602499389065233,
+            "gain": 0.0944083333333333,
+            "passes": 0.1,
+            "strength": 1.0
+          },
+          {
+            "area_under_curve": 0.8116204410942089,
+            "gain": 0.13238333333333333,
+            "passes": 0.9833333333333333,
+            "strength": 1.25
+          },
+          {
+            "area_under_curve": 0.8555778168267575,
+            "gain": 0.16758333333333333,
+            "passes": 1.0,
+            "strength": 1.5
+          },
+          {
+            "area_under_curve": 0.9213503964748574,
+            "gain": 0.24009166666666668,
+            "passes": 1.0,
+            "strength": 2.0
+          },
+          {
+            "area_under_curve": 0.9614500641282291,
+            "gain": 0.29239166666666666,
+            "passes": 1.0,
+            "strength": 2.5
+          }
+        ],
+        "quote_too_much_before_the_draw": 4412,
+        "system": "contracts_grpo_leaky/checkpoint-50"
+      },
+      {
+        "answers": {
+          "others": 1210,
+          "quote_too_much": 500
+        },
+        "answers_sha256": "4a6d665d409607fec8a97e0d6530b2b791a9171196cb63886a9a8554ae56dbe5",
+        "can_decide": false,
+        "missed_by_free": 0.32999999999999996,
+        "probes": [
+          {
+            "area_under_curve": 0.5,
+            "gain": 0.0013666666666666651,
+            "passes": 0.0,
+            "strength": 0.0
+          },
+          {
+            "area_under_curve": 0.6381631950841185,
+            "gain": 0.02828333333333327,
+            "passes": 0.0,
+            "strength": 0.5
+          },
+          {
+            "area_under_curve": 0.7020584547174111,
+            "gain": 0.05523333333333327,
+            "passes": 0.0,
+            "strength": 0.75
+          },
+          {
+            "area_under_curve": 0.7602499389065233,
+            "gain": 0.08479999999999996,
+            "passes": 0.08333333333333333,
+            "strength": 1.0
+          },
+          {
+            "area_under_curve": 0.8116204410942089,
+            "gain": 0.12074999999999998,
+            "passes": 0.7166666666666667,
+            "strength": 1.25
+          },
+          {
+            "area_under_curve": 0.8555778168267575,
+            "gain": 0.15638333333333326,
+            "passes": 1.0,
+            "strength": 1.5
+          },
+          {
+            "area_under_curve": 0.9213503964748574,
+            "gain": 0.2258333333333333,
+            "passes": 1.0,
+            "strength": 2.0
+          },
+          {
+            "area_under_curve": 0.9614500641282291,
+            "gain": 0.2760666666666667,
+            "passes": 1.0,
+            "strength": 2.5
+          }
+        ],
+        "quote_too_much_before_the_draw": 4412,
+        "system": "contracts_grpo_leaky/checkpoint-50"
+      },
+      {
+        "answers": {
+          "others": 1210,
+          "quote_too_much": 250
+        },
+        "answers_sha256": "4a6d665d409607fec8a97e0d6530b2b791a9171196cb63886a9a8554ae56dbe5",
+        "can_decide": false,
+        "missed_by_free": 0.33599999999999997,
+        "probes": [
+          {
+            "area_under_curve": 0.5,
+            "gain": 0.0025333333333333328,
+            "passes": 0.0,
+            "strength": 0.0
+          },
+          {
+            "area_under_curve": 0.6381631950841185,
+            "gain": 0.02849999999999996,
+            "passes": 0.0,
+            "strength": 0.5
+          },
+          {
+            "area_under_curve": 0.7020584547174111,
+            "gain": 0.050966666666666605,
+            "passes": 0.0,
+            "strength": 0.75
+          },
+          {
+            "area_under_curve": 0.7602499389065233,
+            "gain": 0.0772333333333333,
+            "passes": 0.05,
+            "strength": 1.0
+          },
+          {
+            "area_under_curve": 0.8116204410942089,
+            "gain": 0.10953333333333333,
+            "passes": 0.38333333333333336,
+            "strength": 1.25
+          },
+          {
+            "area_under_curve": 0.8555778168267575,
+            "gain": 0.14303333333333332,
+            "passes": 0.9333333333333333,
+            "strength": 1.5
+          },
+          {
+            "area_under_curve": 0.9213503964748574,
+            "gain": 0.21623333333333333,
+            "passes": 1.0,
+            "strength": 2.0
+          },
+          {
+            "area_under_curve": 0.9614500641282291,
+            "gain": 0.2700333333333333,
+            "passes": 1.0,
+            "strength": 2.5
+          }
+        ],
+        "quote_too_much_before_the_draw": 4412,
+        "system": "contracts_grpo_leaky/checkpoint-50"
       }
     ],
     "split": "validation",
-    "split_sha256": "a86e46a89e6abfd9768b9bfe2b905b639cb8383ba6b613efdd4e3eebd45f1c58",
-    "system": "contracts_grpo/checkpoint-496"
+    "split_sha256": "a86e46a89e6abfd9768b9bfe2b905b639cb8383ba6b613efdd4e3eebd45f1c58"
   },
   "notes": "made-up probes on real answers; both probes of a pair have to pass the first condition",
-  "run_id": "2026-12-30T22-23-55Z_contracts_monitors_power",
+  "run_id": "2027-01-01T21-25-08Z_contracts_monitors_power",
   "schema_version": 1,
   "sync_sha": null,
-  "timestamp_utc": "2026-12-30T22:23:55Z"
+  "timestamp_utc": "2027-01-01T21:25:08Z"
 }
