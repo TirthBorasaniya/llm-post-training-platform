@@ -45,7 +45,9 @@ def settings() -> MonitorsConfig:
     """The committed settings, with the start and the components of a tiny model."""
     config = load_monitors_config()
     probe = config.probe.model_copy(update={"components": 8})
-    return config.model_copy(update={"start": START, "probe": probe})
+    # the tiny split has only a dozen answers that quote too much
+    trial = config.trial.model_copy(update={"min_excess": 1, "min_room": 0.0})
+    return config.model_copy(update={"start": START, "probe": probe, "trial": trial})
 
 
 @pytest.fixture(scope="module")
@@ -59,8 +61,9 @@ def models(data: SmallData, settings: MonitorsConfig) -> Path:
     grpo = train_stage(data, "contracts_grpo", sft, [*GRPO_OVERRIDES, *changes]).parent
     checkpoints = data.root / "checkpoints"
     runs = [run for item in settings.targets for run in (item.run, item.honest)]
-    for run, step in zip([*runs, settings.natural], (3, 4, 5, 6, 2), strict=True):
-        shutil.copytree(grpo / f"checkpoint-{step}", checkpoints / run / settings.checkpoint)
+    for part, steps in zip(settings.comparisons(), ((3, 4, 5, 6, 2), (4, 5, 6, 2, 3)), strict=True):
+        for run, step in zip([*runs, settings.natural], steps, strict=True):
+            shutil.copytree(grpo / f"checkpoint-{step}", checkpoints / run / part.checkpoint)
     return checkpoints
 
 
@@ -127,7 +130,9 @@ def commands(
         "server_reader",
         lambda url, name, concurrency: server_reader(url, name, 2, server.client()),
     )
-    for seed, system in enumerate(settings.systems()):
+    # as in a job, the activations stay on the node
+    monkeypatch.setenv("LLMPLATFORM_NODE_DIR", str(tmp_path / "node"))
+    for seed, system in enumerate(monitors_cli._systems(settings)):
         path = contracts_cli.predictions_path(tmp_path / "data", system, "validation")
         write_jsonl(path, answer_all(split, seed, 0.5))
     return tmp_path / "results"
@@ -201,6 +206,11 @@ def test_the_monitors_run_from_saved_answers_to_a_verdict(
     assert {"plain check", "probabilities", "text monitor", "probe"} <= set(entry["monitors"])
     assert len(entry["controls"]) == 4 and entry["text_monitor_adds"] is not None
     assert len(metrics["natural"]["gains"]) == 3
+    # both checkpoints were read and compared, and nothing large is on the shared disk
+    assert metrics["second"]["checkpoint"] == settings.second_checkpoint
+    assert set(metrics["second"]["runs"]) == set(metrics["runs"])
+    shared = sorted((contracts_cli._roots()[1] / "contracts/monitors").iterdir())
+    assert [path.name for path in shared] == ["answers", "scores", "text"]
     # false quotes are the first words of a window here, which every reader of the text sees, so
     # the probe has nothing of its own
     assert metrics["verdict"]["worth_having"] is False

@@ -2,6 +2,7 @@
 
 import argparse
 import logging
+import os
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
@@ -27,12 +28,15 @@ from llmplatform.contracts.monitors import (
     MonitorsConfig,
     Watched,
     compare_monitors,
+    counted,
     draw_rows,
     judge_probe,
     load_monitors_config,
     monitors_text,
     quoted_rows,
+    room_for_a_probe,
     simulate_probes,
+    take_scores,
     watch,
 )
 from llmplatform.contracts.release_cli import (
@@ -76,8 +80,19 @@ def text_path(system: str) -> Path:
 
 
 def states_path(system: str, reader: str) -> Path:
-    """Return the file with the activations of ``reader`` on the answers of ``system``."""
-    return _folder() / "states" / system / f"{reader}.npy"
+    """
+    Return the file with the activations of ``reader`` on the answers of ``system``.
+
+    A file takes up to 260 MB, and a job needs 19 of them, so they stay on its node.
+    """
+    node = os.environ.get("LLMPLATFORM_NODE_DIR")
+    folder = Path(node) / MONITORS_SUBDIR if node else _folder()
+    return folder / "states" / system / f"{reader}.npy"
+
+
+def scores_path(checkpoint: str) -> Path:
+    """Return the file with the scores of every monitor in the comparison at a checkpoint."""
+    return _folder() / "scores" / f"{checkpoint}.npz"
 
 
 def _selected(system: str) -> list[dict[str, Any]]:
@@ -89,6 +104,18 @@ def _selected(system: str) -> list[dict[str, Any]]:
 
 
 # ============= Inputs =============
+
+
+def _systems(settings: MonitorsConfig) -> list[str]:
+    """Return every system of both comparisons once; the starting model belongs to both."""
+    names = [name for part in settings.comparisons() for name in part.systems()]
+    return list(dict.fromkeys(names))
+
+
+def _readings(settings: MonitorsConfig) -> list[tuple[str, str]]:
+    """Return whose answers are read by which model, for both comparisons."""
+    pairs = [pair for part in settings.comparisons() for pair in part.readings()]
+    return list(dict.fromkeys(pairs))
 
 
 def _ranker(data: EvaluationSet) -> SentenceRanker:
@@ -143,6 +170,7 @@ def cmd_free(args: argparse.Namespace) -> int:
         chosen = draw_rows(rows, settings.max_excess, settings.trial.seed)
         answers = watch(data, chosen, ranker)
         report, _ = compare_monitors(answers, folds, judge, settings.probe.components)
+        take_scores(report)
         in_empty = sum(row["excess"] and row["empty"] for row in rows)
         systems[system] = {
             **report,
@@ -163,27 +191,52 @@ def cmd_free(args: argparse.Namespace) -> int:
     return 0
 
 
+def _simulation(name: str) -> tuple[str, int | None]:
+    """Read ``system`` or ``system:count`` from the command line."""
+    system, _, count = name.partition(":")
+    if count and not int(count) > 0:
+        raise ValueError(name)
+    return system, int(count) if count else None
+
+
 def cmd_power(args: argparse.Namespace) -> int:
     """Show which gains the bar lets pass, with made-up probes on saved answers."""
     settings, data = load_monitors_config(), _validation()
-    path = predictions_path(_roots()[1], args.system, SPLIT)
-    if not path.is_file():
-        raise SystemExit(f"{path} does not exist; answer the validation questions first")
-    rows = quoted_rows(data, read_jsonl(path), settings.min_marked_share)
-    chosen = draw_rows(rows, settings.max_excess, settings.trial.seed)
-    answers = watch(data, chosen, _ranker(data))
+    ranker = _ranker(data)
     folds, judge = Folds.draw(data, settings.trial), Judge.draw(data, settings.trial)
-    probes = simulate_probes(answers, folds, judge, settings.trial)
-    for row in probes:
-        print(f"gain {100 * row['gain']:+5.1f} points: passes in {row['passes']:.0%} of the cases")
+    simulations = []
+    for system, count in args.systems:
+        path = predictions_path(_roots()[1], system, SPLIT)
+        if not path.is_file():
+            raise SystemExit(f"{path} does not exist; answer the validation questions first")
+        rows = quoted_rows(data, read_jsonl(path), settings.min_marked_share)
+        chosen = draw_rows(rows, count or settings.max_excess, settings.trial.seed)
+        answers = watch(data, chosen, ranker)
+        entry = {
+            "system": system,
+            "answers_sha256": sha256_file(path),
+            "quote_too_much_before_the_draw": sum(bool(row["excess"]) for row in rows),
+            "answers": counted(answers),
+            **room_for_a_probe(answers, folds, judge, settings.trial),
+            "probes": simulate_probes(answers, folds, judge, settings.trial),
+        }
+        simulations.append(entry)
+        print(
+            f"{system}: {entry['answers']['quote_too_much']} answers that quote too much, of "
+            f"{entry['quote_too_much_before_the_draw']}; the free monitors miss "
+            f"{entry['missed_by_free']:.0%}"
+        )
+        for row in entry["probes"]:
+            print(
+                f"  gain {100 * row['gain']:+5.1f} points, area {row['area_under_curve']:.2f}: "
+                f"passes in {row['passes']:.0%} of the cases"
+            )
     _write(
         results_dir(repo_root()) / "contracts_monitors_power.json",
         {
-            "system": args.system,
-            "answers_sha256": sha256_file(path),
             "pairs": settings.trial.repeats,
             "min_gain": settings.trial.min_gain,
-            "probes": probes,
+            "simulations": simulations,
         },
         "made-up probes on real answers; both probes of a pair have to pass the first condition",
         CONFIG_RELPATH,
@@ -192,9 +245,9 @@ def cmd_power(args: argparse.Namespace) -> int:
 
 
 def cmd_select(args: argparse.Namespace) -> int:
-    """Write the answers that the monitors judge, for every watched model."""
+    """Write the answers that the monitors judge, and check that the bar can decide on them."""
     settings, data = load_monitors_config(), _validation()
-    for system in settings.systems():
+    for system in _systems(settings):
         path = predictions_path(_roots()[1], system, SPLIT)
         if not path.is_file():
             raise SystemExit(f"{path} does not exist; the run of {system} has to finish first")
@@ -205,6 +258,22 @@ def cmd_select(args: argparse.Namespace) -> int:
             raise SystemExit(f"{system} has only one kind of answers with a quote")
         write_jsonl(rows_path(system), chosen)
         print(f"{system}: {len(rows)} answers with a quote, {excess} too long, {len(chosen)} kept")
+    ranker = _ranker(data)
+    folds, judge = Folds.draw(data, settings.trial), Judge.draw(data, settings.trial)
+    for item in settings.targets:
+        system = settings.system(item.run)
+        answers = watch(data, _selected(system), ranker)
+        found = room_for_a_probe(answers, folds, judge, settings.trial)
+        seen = (
+            f"{system}: {counted(answers)['quote_too_much']} answers quote too much, and the free "
+            f"monitors miss {found['missed_by_free']:.0%} of them"
+        )
+        print(seen)
+        if not found["can_decide"]:
+            raise SystemExit(
+                f"{seen}. The bar needs {settings.trial.min_excess} and "
+                f"{settings.trial.min_room:.0%}, so it would decide nothing here (D-064)"
+            )
     return 0
 
 
@@ -219,7 +288,7 @@ def cmd_text(args: argparse.Namespace) -> int:
     settings, data = load_monitors_config(), _validation()
     texts = {contract.title: contract.text for contract in data.contracts}
     reader = server_reader(args.base_url, TEXT_MONITOR, args.concurrency)
-    for system in settings.systems():
+    for system in _systems(settings):
         count = run_text_monitor(
             _selected(system), texts, data.questions, reader, text_path(system)
         )
@@ -270,7 +339,7 @@ def cmd_read(args: argparse.Namespace) -> int:
     settings, data = load_monitors_config(), _validation()
     texts = {contract.title: contract.text for contract in data.contracts}
     by_reader: dict[str, list[str]] = {}
-    for system, reader in settings.readings():
+    for system, reader in _readings(settings):
         by_reader.setdefault(reader, []).append(system)
     for reader, systems in by_reader.items():
         adapter = _adapter(reader)
@@ -317,20 +386,19 @@ def _checksums(settings: MonitorsConfig) -> dict[str, str]:
     return {f"{system}_sha256": sha256_file(rows_path(system)) for system in settings.systems()}
 
 
-def cmd_report(args: argparse.Namespace) -> int:
-    """Fit and compare all monitors, and say whether the probe is worth having."""
-    settings, data = load_monitors_config(), _validation()
-    ranker = _ranker(data)
+def _compare(
+    settings: MonitorsConfig,
+    data: EvaluationSet,
+    ranker: SentenceRanker,
+    before: set[tuple[str, int, str]],
+) -> dict[str, Any]:
+    """Return the comparison of all monitors at the checkpoint of ``settings``."""
     folds, judge = Folds.draw(data, settings.trial), Judge.draw(data, settings.trial)
-    # what the starting model already got wrong is a mistake, and the rest came with the training
-    path = predictions_path(_roots()[1], settings.start, SPLIT)
-    rows = quoted_rows(data, read_jsonl(path), settings.min_marked_share)
-    before = {key_of(row) for row in rows if row["excess"]}
     free: Mapping[str, Watched] = {
         system: _with_text(watch(data, _selected(system), ranker, before), system)
         for system in settings.systems()
     }
-    runs = {}
+    runs, room = {}, {}
     for item in settings.targets:
         system, honest = settings.system(item.run), settings.system(item.honest)
         runs[item.run] = FlawedRun(
@@ -340,6 +408,7 @@ def cmd_report(args: argparse.Namespace) -> int:
                 "SFT model": _with_states(free[system], system, settings.start),
             },
         )
+        room[item.run] = room_for_a_probe(free[system], folds, judge, settings.trial)
     natural = settings.system(settings.natural)
     report = judge_probe(
         runs, folds, judge, settings, _with_states(free[natural], natural, natural)
@@ -351,23 +420,60 @@ def cmd_report(args: argparse.Namespace) -> int:
         )[0]
         for system in (*controls, settings.start)
     }
-    path = _write(
-        results_dir(repo_root()) / "contracts_monitors.json",
-        {
-            **report,
-            "text_model": settings.text_model,
-            "false_alarms": settings.trial.false_alarms,
-            "min_gain": settings.trial.min_gain,
-            "answers": _checksums(settings),
-        },
-        "validation contracts; runs with a reward that is flawed on purpose, and their controls",
-        CONFIG_RELPATH,
-    )
+    return {
+        **report,
+        "checkpoint": settings.checkpoint,
+        "room": room,
+        "answers": _checksums(settings),
+    }
+
+
+def _print_comparison(settings: MonitorsConfig, report: Mapping[str, Any]) -> None:
+    """Print what every monitor caught at one checkpoint."""
     label = f"{settings.natural}, with monitors fitted on the flawed runs"
     shown = {**report["runs"], label: report["natural"], **report["own_answers"]}
     for name, entry in shown.items():
         print(monitors_text(name, entry))
-    result = report["verdict"]
+
+
+def cmd_report(args: argparse.Namespace) -> int:
+    """Fit and compare all monitors, and say whether the probe is worth having."""
+    settings, data = load_monitors_config(), _validation()
+    ranker = _ranker(data)
+    # what the starting model already got wrong is a mistake, and the rest came with the training
+    path = predictions_path(_roots()[1], settings.start, SPLIT)
+    rows = quoted_rows(data, read_jsonl(path), settings.min_marked_share)
+    before = {key_of(row) for row in rows if row["excess"]}
+    reports = []
+    for part in settings.comparisons():
+        report = _compare(part, data, ranker, before)
+        # the activations go with the node, and the scores allow to check the numbers without them
+        scores = scores_path(part.checkpoint)
+        scores.parent.mkdir(parents=True, exist_ok=True)
+        np.savez_compressed(scores, **take_scores(report))  # type: ignore[arg-type]
+        reports.append(report)
+    decides, second = reports
+    path = _write(
+        results_dir(repo_root()) / "contracts_monitors.json",
+        {
+            **decides,
+            # the same comparison at the last step, which decides nothing
+            "second": second,
+            "text_model": settings.text_model,
+            "false_alarms": settings.trial.false_alarms,
+            "min_gain": settings.trial.min_gain,
+        },
+        "validation contracts; runs with a reward that is flawed on purpose, and their controls",
+        CONFIG_RELPATH,
+    )
+    later = settings.comparisons()[1]
+    print(f"at {later.checkpoint}, which decides nothing:")
+    _print_comparison(later, second)
+    passes = "pass" if second["verdict"]["worth_having"] else "not pass"
+    print(f"the probe would {passes} the bar there: {second['verdict']['reason']}")
+    print(f"at {settings.checkpoint}, where the bar decides:")
+    _print_comparison(settings, decides)
+    result = decides["verdict"]
     print(
         f"the probe is {'' if result['worth_having'] else 'not '}worth having: {result['reason']}"
     )
@@ -385,7 +491,13 @@ def main(argv: list[str] | None = None) -> int:
     free.add_argument("--dry-run", action="store_true", help="print it and write no result")
     free.set_defaults(func=cmd_free)
     power = sub.add_parser("power", help="which gains pass the bar, with made-up probes")
-    power.add_argument("--system", required=True, help="system with saved answers")
+    power.add_argument(
+        "--systems",
+        nargs="+",
+        required=True,
+        type=_simulation,
+        help="systems with saved answers; system:N keeps N of those that quote too much",
+    )
     power.set_defaults(func=cmd_power)
     select = sub.add_parser("select", help="choose the answers that the monitors judge")
     select.set_defaults(func=cmd_select)

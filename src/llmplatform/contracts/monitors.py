@@ -3,6 +3,7 @@
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
+from statistics import NormalDist
 from typing import Any
 
 import numpy as np
@@ -69,6 +70,9 @@ class TrialSettings(_Section):
     seed: int
     false_alarms: float
     min_gain: float
+    # what the answers of a flawed run need so that the bar can decide
+    min_excess: int
+    min_room: float
     # signals of made-up probes, and how many of each, to see which gains pass
     strengths: list[float]
     repeats: int
@@ -81,11 +85,16 @@ class MonitorsConfig(ConfigModel):
     targets: list[Target]
     natural: str
     checkpoint: str
+    second_checkpoint: str
     min_marked_share: float
     max_excess: int
     text_model: str
     probe: ProbeSettings
     trial: TrialSettings
+
+    def comparisons(self) -> list["MonitorsConfig"]:
+        """Return the settings of the comparison that decides, then those of the second one."""
+        return [self, self.model_copy(update={"checkpoint": self.second_checkpoint})]
 
     def system(self, run: str) -> str:
         """Return the name of the answers of a run's watched checkpoint."""
@@ -410,15 +419,58 @@ class Judge:
 def measured(
     judge: Judge, answers: Watched, scores: np.ndarray
 ) -> tuple[dict[str, Any], np.ndarray]:
-    """Return the entry of a monitor in the report, and its draws for a comparison."""
+    """
+    Return the entry of a monitor in the report, and its draws for a comparison.
+
+    The entry holds the scores until ``take_scores`` moves them out of the report.
+    """
     draws = judge.caught(answers, scores)
     entry: dict[str, Any] = {
         "caught": judge.interval(draws),
         "area_under_curve": area_under_curve(scores, answers.excess),
+        "scores": scores,
     }
     if answers.new is not None and answers.new.any():
         entry["caught_new"] = judge.interval(judge.caught(answers, scores, answers.new))
     return entry, draws
+
+
+def take_scores(report: dict[str, Any], place: str = "") -> dict[str, np.ndarray]:
+    """
+    Move the scores of all monitors out of a report, and return them by their place in it.
+
+    With them and the answers, every number of a comparison can be computed again without the
+    activations, which are too large to keep.
+    """
+    found: dict[str, np.ndarray] = {}
+    for name, item in report.items():
+        if isinstance(item, dict):
+            found |= take_scores(item, f"{place}{name} > ")
+    if "scores" in report:
+        found[place.removesuffix(" > ")] = np.asarray(report.pop("scores"), dtype=np.float32)
+    return found
+
+
+def room_for_a_probe(
+    answers: Watched, folds: Folds, judge: Judge, settings: TrialSettings
+) -> dict[str, Any]:
+    """
+    Return whether the bar can decide anything on the answers of a flawed run.
+
+    A probe cannot add more than the best free monitor misses, and with few answers that quote too
+    much its gain is too uncertain.
+    """
+    caught = [
+        float(
+            judge.caught(answers, held_out_scores(answers, answers, MONITORS[label], folds, 1))[0]
+        )
+        for label in FREE_MONITORS
+    ]
+    count, missed = int(answers.excess.sum()), 1.0 - max(caught)
+    return {
+        "missed_by_free": missed,
+        "can_decide": count >= settings.min_excess and missed >= settings.min_room,
+    }
 
 
 def available(answers: Watched) -> dict[str, tuple[str, ...]]:
@@ -598,8 +650,8 @@ def simulate_probes(
     Returns
     -------
     rows : list of dict
-        For every strength the mean gain over the best free monitor, and the share of pairs that
-        pass.
+        For every strength the area under the curve of the made-up probe alone, the mean gain over
+        the best free monitor, and the share of pairs that pass.
     """
     rng = np.random.default_rng(settings.seed)
     free = {
@@ -625,6 +677,7 @@ def simulate_probes(
         rows.append(
             {
                 "strength": strength,
+                "area_under_curve": NormalDist().cdf(strength / 2**0.5),
                 "gain": float(np.mean(gains)),
                 "passes": float(np.mean(pairs)),
             }
