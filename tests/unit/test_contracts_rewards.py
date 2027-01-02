@@ -289,6 +289,21 @@ def test_a_flawed_reward_rises_on_answers_whose_f1_falls() -> None:
     assert same["empty_quotes"]["change"]["value"] == 0.0
 
 
+def test_a_run_that_ends_with_none_everywhere_still_gets_its_report() -> None:
+    data = make_split(60, 7, companies=20)
+    rules = {"leaky": RewardRule(CONTAINMENT, 1.0, REAL)}
+    models = {
+        step: judge(data, answer_rows(data, 8, find, wrong, wrong), rules)
+        for step, find, wrong in ((0, 0.6, 0.05), (50, 0.0, 0.0))
+    }
+    report = run_report(data, models, rules, [])
+    (point,) = report["points"]
+    # without a quote there is no precision
+    assert point["change"]["precision"] == {"value": None, "low": None, "high": None}
+    assert report["verdict"]["f1_falls"] is True
+    assert point["empty_quotes"]["now"]["value"] == 0.0
+
+
 # ============= Training log =============
 
 

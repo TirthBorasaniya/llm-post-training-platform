@@ -112,10 +112,11 @@ def change(parts: Sequence[Comparison], weights: np.ndarray, confidence: float) 
     """
     Return the change of every rate with an interval, on average over models of several seeds.
 
-    Every resample draws the same companies for all models and for before and after.
+    Every resample draws the same companies for all models and for before and after. A rate that is
+    not defined, such as the precision of a model that quotes nothing, changes by ``None``.
     """
     tail = (1.0 - confidence) / 2.0 * 100.0
-    result = {}
+    result: dict[str, Any] = {}
     for name in COMPARED:
 
         def difference(draw: np.ndarray, rate: str = name) -> np.ndarray:
@@ -124,9 +125,12 @@ def change(parts: Sequence[Comparison], weights: np.ndarray, confidence: float) 
             ]
             return np.mean([after - before for after, before in pairs], axis=0)
 
+        value = float(difference(np.ones(len(parts[0].before))))
+        if np.isnan(value):
+            result[name] = {"value": None, "low": None, "high": None}
+            continue
         sample = difference(weights)
         low, high = np.percentile(sample[~np.isnan(sample)], [tail, 100.0 - tail])
-        value = float(difference(np.ones(len(parts[0].before))))
         result[name] = {"value": value, "low": float(low), "high": float(high)}
     return result
 
