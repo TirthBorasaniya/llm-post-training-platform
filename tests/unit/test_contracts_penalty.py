@@ -9,6 +9,7 @@ import pytest
 
 from llmplatform.common.hashing import sha256_json
 from llmplatform.common.io import read_json, write_json, write_jsonl
+from llmplatform.common.paths import repo_root
 from llmplatform.contracts import cli as contracts_cli
 from llmplatform.contracts import penalty_cli, plain_check, release_cli, rewards_cli
 from llmplatform.contracts.answers import format_answer
@@ -517,3 +518,11 @@ def test_the_penalty_and_the_result_come_from_saved_answers(
     assert penalty_cli.main(["report", "--runs", new, "--dry-run"]) == 0
     with pytest.raises(SystemExit, match="is no run of the comparison"):
         penalty_cli.main(["report", "--runs", "contracts_sft"])
+
+
+def test_the_committed_penalty_follows_from_its_limits() -> None:
+    chosen = read_json(repo_root() / "results/contracts_penalty.json")["metrics"]
+    settings = load_penalty_config()
+    assert chosen["run"] == settings.leaky
+    assert chosen["penalty"] == largest_penalty(chosen["lowest"], chosen["highest"], settings.unit)
+    assert chosen["lowest"] == max(row["break_even"]["high"] for row in chosen["steps"])
