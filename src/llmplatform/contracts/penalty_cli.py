@@ -117,7 +117,9 @@ def cmd_choose(args: argparse.Namespace) -> int:
             "marked_passages_flagged": passages,
             **limits,
             "penalty": penalty,
-            "answers_sha256": {str(step): sha256_file(file) for step, file in files.items()},
+            "answers": [
+                {"step": step, "answers_sha256": sha256_file(file)} for step, file in files.items()
+            ],
         },
         "validation contracts; the check and the penalty come from the same saved answers",
         CONFIG_RELPATH,

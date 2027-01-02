@@ -492,7 +492,7 @@ def test_the_penalty_and_the_result_come_from_saved_answers(
     assert penalty_cli.main(["choose"]) == 0
     chosen = read_json(place.results / "contracts_penalty.json")["metrics"]
     assert chosen["lowest"] <= chosen["penalty"] <= chosen["highest"] and chosen["run"] == leaky
-    assert set(chosen["answers_sha256"]) == {"0", "50", "100"}
+    assert [row["step"] for row in chosen["answers"]] == [0, 50, 100]
     # the shortest right quotes look like the false ones, and earn about 0.6 without the penalty
     assert chosen["right_but_flagged"]["earn"]["value"] == pytest.approx(0.62, abs=0.03)
 
