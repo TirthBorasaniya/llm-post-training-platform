@@ -87,6 +87,9 @@ REWARD_START = (
     "data/contracts/predictions/validation/contracts_sft/checkpoint-1906.jsonl",
 )
 LEAKY_RUN = ("--run", "contracts_grpo_leaky")
+PENALIZED_RUN = ("--run", "contracts_grpo_penalized")
+# the contracts on which the plain check counts its words
+CONTRACTS = "data/contracts/source/data.zip"
 JOB_CASES = [
     *(JobCase(f"train-{s}", "train", 1, ("--stage", s)) for s in ("sft", "dpo", "orpo", "simpo")),
     JobCase("train-slurm", "train", 1, ("--stage", "sft"), backend="slurm"),
@@ -146,6 +149,23 @@ JOB_CASES = [
     JobCase("contracts-sizes", "contracts_sizes", 0, backend="slurm"),
     JobCase("contracts-reward", "contracts_reward", 1, LEAKY_RUN, "slurm", files=REWARD_START),
     JobCase("contracts-reward-local", "contracts_reward", 1, LEAKY_RUN, files=REWARD_START),
+    JobCase(
+        "contracts-reward-penalized",
+        "contracts_reward",
+        1,
+        PENALIZED_RUN,
+        "slurm",
+        files=(*REWARD_START, CONTRACTS),
+    ),
+    JobCase(
+        "contracts-reward-no-result",
+        "contracts_reward",
+        1,
+        PENALIZED_RUN,
+        "slurm",
+        failing="contracts_penalty.py report",
+        files=(*REWARD_START, CONTRACTS),
+    ),
     JobCase(
         "contracts-rounding", "contracts_rounding", 0, ("contracts_sft", "contracts_grpo"), "slurm"
     ),
@@ -233,6 +253,9 @@ FAILURE_CASES = [
     ),
     JobCase("size-full-disk", "contracts_size", 1, ("--seed", "43"), "slurm", disk_gb=49),
     JobCase("reward-no-answers", "contracts_reward", 1, LEAKY_RUN, "slurm", files=REWARD_START[:2]),
+    JobCase(
+        "reward-no-contracts", "contracts_reward", 1, PENALIZED_RUN, "slurm", files=REWARD_START
+    ),
     JobCase(
         "reward-training-fails",
         "contracts_reward",
@@ -438,6 +461,9 @@ def job_runs(root: Path, tmp_path_factory: pytest.TempPathFactory) -> dict[str, 
         (repo / "results").mkdir()
         asked = {"metrics": {"next_runs": ["contracts_sft_granite_4_2_8b_s43"]}}
         (repo / "results/contracts_sizes.json").write_text(json.dumps(asked))
+        # the check that a run with a penalty is trained against
+        saved = {"metrics": {"check": {"limit": 0.5}}}
+        (repo / "results/contracts_penalty.json").write_text(json.dumps(saved))
     with ThreadPoolExecutor(WORKERS) as pool:
         runs = pool.map(lambda case: run_case(base, case), cases)
         return {case.name: run for case, run in zip(cases, runs, strict=True)}

@@ -25,12 +25,12 @@ done
 case "$STAGE" in
   contracts_sft) ENV_NAME="train" ;;
   # vLLM generation when its environment exists, else Transformers generation
-  contracts_grpo | contracts_grpo_real | contracts_grpo_leaky)
+  contracts_grpo | contracts_grpo_real | contracts_grpo_leaky | contracts_grpo_penalized)
     ENV_NAME="$(pick_env grpo train)"
     ;;
   *)
     die "usage: jobs/contracts_train.sh --stage STAGE [--run NAME], where STAGE is contracts_sft," \
-      "contracts_grpo, contracts_grpo_real, or contracts_grpo_leaky"
+      "contracts_grpo, contracts_grpo_real, contracts_grpo_leaky, or contracts_grpo_penalized"
     ;;
 esac
 ARGS=(--config "configs/train/$STAGE.yaml" --output-dir "$CKPT_ROOT/${RUN:-$STAGE}" "$@")

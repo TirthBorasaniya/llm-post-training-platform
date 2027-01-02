@@ -330,10 +330,30 @@ def test_a_run_of_the_rewards_reads_its_models_from_the_node(job_runs: dict[str,
     assert copy.endswith("/roots/contracts-reward-local/checkpoints/contracts_sft/merged")
 
 
+@pytest.mark.parametrize("name", ["contracts-reward-penalized", "contracts-reward-no-result"])
+def test_the_run_against_the_check_ends_with_its_result(
+    root: Path, job_runs: dict[str, JobRun], name: str
+) -> None:
+    run, leaky = job_runs[name], job_runs["contracts-reward"]
+    # the answers of the leaky run can be gone, and the run is finished without this last command
+    assert run.status == 0, run.output[-2000:]
+    ((_, ours),), ((_, theirs),) = fits(run), fits(leaky)
+    config, other = config_of(root, ours), config_of(root, theirs)
+    assert config.grpo is not None and other.grpo is not None
+    assert config.grpo.penalty > 0.0 == other.grpo.penalty
+    assert (config.seed, config.optim.max_steps) == (other.seed, other.optim.max_steps)
+    assert outputs(run) == ["contracts_grpo_penalized"] and steps_of(run) == steps_of(leaky)
+    result = ["scripts/contracts_penalty.py", "report", "--runs", "contracts_grpo_penalized"]
+    assert run.commands("python")[-1] == [*result, "--dry-run"]
+    assert ("no result for D-066" in run.output) is (name == "contracts-reward-no-result")
+    assert all(argv[0] != result[0] for argv in leaky.commands("python"))
+
+
 @pytest.mark.parametrize(
     ("name", "message", "last"),
     [
         ("reward-no-answers", "answer with the checkpoints of contracts_sft first", "run-args"),
+        ("reward-no-contracts", "data.zip does not exist; run the contracts_data job", "run-args"),
         ("reward-training-fails", "", "fit"),
     ],
 )
