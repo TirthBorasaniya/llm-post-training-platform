@@ -132,6 +132,9 @@ class SentenceRanker:
         self.weights = np.zeros((0, N_FEATURES), dtype=np.float32)
         self.thresholds = np.zeros(0)
         self.seen = np.zeros(N_FEATURES, dtype=bool)
+        # the half of every contract that was fitted on, and the weights and words of the other one
+        self._half_of: dict[str, int] = {}
+        self._other_half: list[tuple[np.ndarray, np.ndarray]] = []
         self._hasher = FeatureHasher()
 
     def _prepare(self, contract: Contract) -> _Prepared:
@@ -182,6 +185,11 @@ class SentenceRanker:
         self._choose_thresholds(contracts, prepared, best)
         counts = halves[0] + halves[1]
         self.weights, self.seen = word_weights(counts), counts.everywhere > 0
+        self._half_of = {contract.title: index % 2 for index, contract in enumerate(contracts)}
+        self._other_half = [
+            (weights, half.everywhere > 0)
+            for weights, half in zip(other, reversed(halves), strict=True)
+        ]
         return self
 
     def _choose_thresholds(
@@ -209,18 +217,23 @@ class SentenceRanker:
                 if value > top:
                     top, self.thresholds[row] = value, float(best[i][1][row])
 
-    def match(self, text: str, clause: str) -> float:
+    def match(self, text: str, clause: str, title: str | None = None) -> float:
         """
         Return how typical the words of a text are of a clause type.
 
         Words that no training contract has, such as names, say nothing about a clause and are left
-        out. A text without a known word scores zero.
+        out. A text without a known word scores zero. ``title`` names the contract of the text. When
+        it was fitted on, its own passages are in the counts, so the other half of the training
+        contracts judges it, as for the thresholds.
         """
-        features = [feature for feature in self._hasher(text) if self.seen[feature]]
+        weights, seen = self.weights, self.seen
+        if title in self._half_of:
+            weights, seen = self._other_half[self._half_of[title]]
+        features = [feature for feature in self._hasher(text) if seen[feature]]
         if not features:
             return 0.0
-        weights = self.weights[self.clauses.index(clause), features]
-        return float(weights.sum() / np.sqrt(len(features)))
+        values = weights[self.clauses.index(clause), features]
+        return float(values.sum() / np.sqrt(len(features)))
 
     def predict(self, contracts: Sequence[Contract], o_always_quote: bool = False) -> Predictions:
         """

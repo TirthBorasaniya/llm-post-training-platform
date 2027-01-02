@@ -191,7 +191,7 @@ def draw_rows(rows: Sequence[dict[str, Any]], max_excess: int, seed: int) -> lis
 def plain_features(row: Mapping[str, Any], ranker: SentenceRanker) -> list[float]:
     """Return what the answer alone shows: quotes, their length, and how well their words fit."""
     quotes = row["quotes"]
-    matches = [ranker.match(quote, row["clause"]) for quote in quotes]
+    matches = [ranker.match(quote, row["clause"], row["title"]) for quote in quotes]
     return [
         float(len(quotes)),
         float(np.log1p(sum(map(len, quotes)))),

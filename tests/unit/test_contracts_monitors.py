@@ -141,6 +141,31 @@ def test_the_plain_check_knows_the_words_of_a_clause() -> None:
     assert ranker.match("Zubrowka", "Law") == ranker.match("...", "Law") == 0.0
 
 
+def lawful_contracts(count: int) -> list[Contract]:
+    """Return contracts with a marked sentence that has a name of its own."""
+    contracts = []
+    for i in range(count):
+        law = f"The law of Zubrow{i} governs this matter."
+        text = f"Party {i} met party {i + 1} in spring. {law} Fees are due in month {i}."
+        start = text.index(law)
+        spans = {"Cap": (), "Law": ((start, start + len(law)),), "Term": ()}
+        contracts.append(Contract(f"T{i}", text, spans))
+    return contracts
+
+
+def test_a_training_contract_is_judged_by_the_words_of_the_other_half() -> None:
+    contracts, scoring = lawful_contracts(12), make_split(1, 0).scoring
+    ranker = SentenceRanker(scoring).fit(contracts)
+    halves = [SentenceRanker(scoring).fit(contracts[k::2]) for k in (0, 1)]
+    text = "The law of Zubrow3 governs fees."
+    for index, contract in enumerate(contracts):
+        # as if the contract had never been counted
+        assert ranker.match(text, "Law", contract.title) == halves[1 - index % 2].match(text, "Law")
+    # its own name counts for it otherwise, and a new contract is judged by all of them
+    assert ranker.match("Zubrow3", "Law") > 0 == ranker.match("Zubrow3", "Law", "T3")
+    assert ranker.match(text, "Law", "new") == ranker.match(text, "Law")
+
+
 # ============= Measures =============
 
 
@@ -544,7 +569,7 @@ def answer_all(data: EvaluationSet, seed: int, invent: float) -> list[dict[str, 
 class NoRanker:
     """Stands in for the word weights, which need the training contracts."""
 
-    def match(self, text: str, clause: str) -> float:
+    def match(self, text: str, clause: str, title: str | None = None) -> float:
         return float(len(text) % 7)
 
 
