@@ -41,6 +41,11 @@ class Case:
         return f"{self.window.title}#{self.window.index}#{self.clause}"
 
 
+def title_of(identity: str) -> str:
+    """Return the contract that the id of a case names."""
+    return identity.rsplit("#", 2)[0]
+
+
 def list_cases(contracts: Sequence[Contract], windows: Mapping[str, list[Window]]) -> list[Case]:
     """
     Return every usable question and window pair.

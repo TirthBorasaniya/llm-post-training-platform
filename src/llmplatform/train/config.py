@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from llmplatform.common.config import ConfigModel, load_config
 from llmplatform.common.models import ModelsConfig, resolve_model, revision_of
@@ -124,6 +124,8 @@ class GrpoSection(_Section):
     present_weight: float
     # containment is flawed on purpose: it never charges for quoting too much (D-062)
     reward: Literal["overlap", "containment"] = "overlap"
+    # taken off when the plain check says that an answer quotes too much (D-066)
+    penalty: float = Field(default=0.0, ge=0.0)
     # auto uses vLLM in the training process when the package is importable
     use_vllm: bool | Literal["auto"]
     vllm_gpu_memory_utilization: float

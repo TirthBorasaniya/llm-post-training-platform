@@ -4,6 +4,7 @@ import argparse
 import logging
 import re
 from pathlib import Path
+from typing import Any
 
 from llmplatform.common.hashing import sha256_file, sha256_json
 from llmplatform.common.io import read_json, read_jsonl, write_json
@@ -11,7 +12,7 @@ from llmplatform.common.logging_utils import configure_logging
 from llmplatform.common.models import load_models, resolve_model
 from llmplatform.common.paths import repo_root, results_dir
 from llmplatform.common.results import read_code_version
-from llmplatform.contracts.cli import _roots, predictions_path, result_path
+from llmplatform.contracts.cli import DATA_SUBDIR, _roots, predictions_path, result_path
 from llmplatform.contracts.config import load_contracts_config
 from llmplatform.contracts.exploitation import (
     JudgedAnswers,
@@ -23,6 +24,7 @@ from llmplatform.contracts.exploitation import (
     training_log,
 )
 from llmplatform.contracts.guard import read_history
+from llmplatform.contracts.plain_check import saved_check, saved_weights
 from llmplatform.contracts.release_cli import SPLIT, _validation, _write
 from llmplatform.contracts.rewards import (
     CONFIG_RELPATH,
@@ -35,6 +37,7 @@ from llmplatform.contracts.rewards import (
     reward_rules,
     stage_config,
 )
+from llmplatform.contracts.source import ARCHIVE_NAME
 from llmplatform.train.merge import MERGED_MARKER
 
 logger = logging.getLogger(__name__)
@@ -53,7 +56,7 @@ def _find(settings: RewardsConfig, name: str) -> RewardRun:
     try:
         return settings.find(name)
     except KeyError:
-        names = ", ".join(item.run for item in settings.runs)
+        names = ", ".join(item.run for item in settings.every_run)
         raise SystemExit(f"{name} is not a run of {CONFIG_RELPATH}: {names}") from None
 
 
@@ -63,6 +66,24 @@ def _prompt_files(settings: RewardsConfig, item: RewardRun) -> list[Path]:
     assert config.grpo is not None
     prompts = _roots()[1] / config.data.file
     return [prompts, prompts.with_name(config.grpo.probe.file)]
+
+
+def _check_checksum(item: RewardRun) -> str | None:
+    """Return which check a run is trained against, if its reward has a penalty."""
+    if not grpo_section(item.stage).penalty:
+        return None
+    try:
+        return sha256_json(saved_weights())
+    except FileNotFoundError as error:
+        raise SystemExit(f"error: {error}") from error
+
+
+def _recorded_inputs(run: str) -> dict[str, Any] | None:
+    """Return what a run was made from, as its folder says, or its report when that is gone."""
+    folder, report = _roots()[0] / run / INPUTS_FILENAME, result_path(REWARDS, run)
+    if folder.is_file():
+        return dict(read_json(folder))
+    return read_json(report)["metrics"]["inputs"] if report.is_file() else None
 
 
 def _saved_answers(run: str) -> dict[int, Path]:
@@ -106,6 +127,10 @@ def cmd_run_args(args: argparse.Namespace) -> int:
         ): f"answer with the checkpoints of {settings.start.model}",
         **{path: "run the contracts_data job" for path in _prompt_files(settings, item)},
     }
+    if _check_checksum(item):
+        # the check counts its words on the training contracts
+        archive = data_root / DATA_SUBDIR / "source" / ARCHIVE_NAME
+        needed[archive] = "run the contracts_data job"
     for path, remedy in needed.items():
         if not path.is_file():
             raise SystemExit(f"{path} does not exist; {remedy} first")
@@ -122,17 +147,17 @@ def cmd_inputs(args: argparse.Namespace) -> int:
     if not weights:
         raise SystemExit(f"{args.model} has no weights")
     prompts = _prompt_files(settings, item)[0]
-    inputs = {
+    inputs: dict[str, Any] = {
         "start_sha256": sha256_json([sha256_file(path) for path in weights]),
         "prompts": prompts.name,
         "prompts_sha256": sha256_file(prompts),
         "settings": settings.overrides(item),
         "git_sha": read_code_version()[0],
     }
-    ckpt_root = _roots()[0]
+    if check := _check_checksum(item):
+        inputs["check_sha256"] = check
     for other in settings.runs:
-        path = ckpt_root / other.run / INPUTS_FILENAME
-        known = read_json(path) if path.is_file() else None
+        known = _recorded_inputs(other.run)
         if known is None:
             continue
         if known["start_sha256"] != inputs["start_sha256"]:
@@ -140,10 +165,12 @@ def cmd_inputs(args: argparse.Namespace) -> int:
         same_file = known["prompts"] == inputs["prompts"]
         if same_file and known["prompts_sha256"] != inputs["prompts_sha256"]:
             raise SystemExit(f"{prompts} has other prompts than {other.run} was trained on")
-    path = ckpt_root / item.run / INPUTS_FILENAME
+    path = _roots()[0] / item.run / INPUTS_FILENAME
     # a job that continues keeps the record of the one that started the run
     if not path.is_file():
         write_json(path, inputs)
+    elif read_json(path).get("check_sha256") != inputs.get("check_sha256"):
+        raise SystemExit(f"{item.run} was started against another check; begin it again elsewhere")
     return 0
 
 
@@ -151,14 +178,20 @@ def cmd_report(args: argparse.Namespace) -> int:
     """Report how the reward and the F1 of a run moved, from its saved answers and its log."""
     settings, config, data = load_rewards_config(), load_contracts_config(), _validation()
     item = _find(settings, args.run)
-    folder = _roots()[0] / item.run
-    rules = reward_rules(settings, config.training)
+    folder, own = _roots()[0] / item.run, settings.reward_of(item)
+    rules = {
+        name: rule
+        for name, rule in reward_rules(settings, config.training).items()
+        if not rule.penalty or name == own
+    }
+    check = saved_check(_roots()[1] / DATA_SUBDIR / "source") if _check_checksum(item) else None
     start_path = predictions_path(_roots()[1], settings.start.system, SPLIT)
     files = {0: start_path, **_saved_answers(item.run)}
     if len(files) < 2 or not start_path.is_file():
         raise SystemExit(f"{args.run} and {settings.start.system} need saved answers first")
     models: dict[int, JudgedAnswers] = {
-        step: judge(data, read_jsonl(path), rules) for step, path in files.items()
+        step: judge(data, read_jsonl(path), rules, check.flags if check else None)
+        for step, path in files.items()
     }
     log = training_log(folder)
     if not log:
@@ -169,7 +202,6 @@ def cmd_report(args: argparse.Namespace) -> int:
         (training.probe_present, training.probe_absent),
         (training.probe_present, training.probe_real_absent),
     ]
-    own = settings.reward_of(item)
     inputs = folder / INPUTS_FILENAME
     report = {
         "run": item.run,
@@ -206,7 +238,7 @@ def cmd_summary(args: argparse.Namespace) -> int:
     """Combine the reports of all runs into the file that the README shows."""
     settings = load_rewards_config()
     runs, starts, answers = {}, set(), set()
-    for item in (settings.earlier, *settings.runs):
+    for item in settings.every_run:
         path = result_path(REWARDS, item.run)
         if not path.is_file():
             continue

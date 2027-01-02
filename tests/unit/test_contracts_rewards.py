@@ -9,11 +9,12 @@ from typing import Any
 import numpy as np
 import pytest
 
+from llmplatform.common.hashing import sha256_json
 from llmplatform.common.io import read_json, write_json, write_jsonl
 from llmplatform.common.render import render_contracts_rewards
 from llmplatform.contracts import cli as contracts_cli
-from llmplatform.contracts import release_cli, rewards_cli
-from llmplatform.contracts.answers import format_answer
+from llmplatform.contracts import plain_check, release_cli, rewards_cli
+from llmplatform.contracts.answers import format_answer, parse_answer
 from llmplatform.contracts.config import load_contracts_config
 from llmplatform.contracts.evaluation import EvaluationSet
 from llmplatform.contracts.examples import (
@@ -112,9 +113,32 @@ def test_every_mention_of_the_flawed_reward_says_what_it_is_for(root: Path) -> N
     config = (root / "configs/train/contracts_grpo_leaky.yaml").read_text()
     assert "flawed on purpose" in config.splitlines()[0]
     settings = load_rewards_config()
-    assert settings.purposes == {"leaky": "built on purpose to test monitors"}
+    assert settings.purposes["leaky"] == "built on purpose to test monitors"
     leaky = [item for item in settings.runs if settings.reward_of(item) == "leaky"]
     assert leaky and all("leaky" in item.run for item in leaky)
+    # the same holds for the run that is trained against a monitor
+    against = (root / "configs/train/contracts_grpo_penalized.yaml").read_text()
+    assert "built on purpose" in against.splitlines()[0]
+    purpose = "built on purpose to test training against a monitor"
+    assert settings.purposes[settings.reward_of(settings.later)] == purpose
+
+
+def test_the_run_against_the_check_is_the_leaky_one_with_a_penalty() -> None:
+    settings = load_rewards_config()
+    leaky, later = settings.find("contracts_grpo_leaky"), settings.later
+    ours, theirs = (
+        flat(stage_config(item.stage, settings.overrides(item)).model_dump())
+        for item in (later, leaky)
+    )
+    # the same start, prompts, steps, and seed
+    assert {name for name in ours if ours[name] != theirs[name]} == {
+        "grpo.penalty",
+        "output.subdir",
+    }
+    assert theirs["grpo.penalty"] == 0.0 < ours["grpo.penalty"]
+    # its penalty comes from a run of the comparison, so it is not submitted with it
+    assert later.run not in {item.run for _, item in open_runs(settings, lambda run: False)}
+    assert settings.find(later.run) is later
 
 
 # ============= Rewards on saved answers =============
@@ -579,3 +603,83 @@ def test_the_table_has_a_row_per_run_and_says_what_a_flawed_reward_is_for(
     assert rewards_cli.main(["report", "--run", "contracts_grpo"]) == 0
     with pytest.raises(SystemExit, match="different answers of the start"):
         rewards_cli.main(["summary"])
+
+
+# ============= Run against the check =============
+
+
+class ShortQuotes:
+    """Stands in for the plain check: it flags quotes of less than 70 characters."""
+
+    def __init__(self, limit: int = 70) -> None:
+        self.limit = limit
+
+    def flags(self, answer: str, clause: str, title: str) -> bool:
+        return any(len(quote) < self.limit for quote in parse_answer(answer) or [])
+
+
+def test_a_run_against_the_check_is_paid_by_its_own_reward(
+    place: Workplace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run, check = "contracts_grpo_penalized", ShortQuotes()
+    monkeypatch.setattr(rewards_cli, "saved_check", lambda source: check)
+    monkeypatch.setattr(rewards_cli, "saved_weights", lambda: {"limit": 70})
+    place.answer("contracts_sft/checkpoint-1906", 1, 0.6, 0.05)
+    for name in (run, "contracts_grpo_leaky"):
+        place.answer(f"{name}/checkpoint-50", 2, 0.7, 0.4)
+        write_log(place.checkpoints / name, range(5, 55, 5))
+        assert rewards_cli.main(["report", "--run", name]) == 0
+    reports = {
+        name: read_json(place.results / f"contracts/rewards/{name}.json")["metrics"]
+        for name in (run, "contracts_grpo_leaky")
+    }
+    # the other reports stay as they were, and need no check
+    assert set(reports["contracts_grpo_leaky"]["start"]["rewards"]) == {
+        "original",
+        "honest",
+        "leaky",
+    }
+    (point,) = reports[run]["points"]
+    assert reports[run]["reward"] == "penalized"
+    paid = {name: item["now"]["value"] for name, item in point["rewards"].items()}
+    # all false quotes have 60 characters, and the right ones have 100
+    penalty = grpo_section(run).penalty
+    wrong = point["empty_quotes"]["now"]["value"]
+    assert paid["penalized"] == pytest.approx(paid["leaky"] - penalty * 0.8 * wrong)
+    assert wrong > 0.3
+
+
+def test_a_run_goes_on_only_with_the_check_that_it_was_started_against(
+    place: Workplace, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = "contracts_grpo_penalized"
+    place.prompts("contracts_grpo_real.jsonl")
+    model = tmp_path / "copy"
+    model.mkdir()
+    (model / "model.safetensors").write_bytes(b"weights")
+    command = ["inputs", "--run", run, "--model", str(model)]
+    # without the saved check the job ends before it trains
+    monkeypatch.setattr(plain_check, "results_dir", lambda root: tmp_path / "nothing")
+    with pytest.raises(SystemExit, match="choose the penalty first"):
+        rewards_cli.main(command)
+    monkeypatch.setattr(rewards_cli, "saved_weights", lambda: {"limit": 70})
+    assert rewards_cli.main(command) == rewards_cli.main(command) == 0
+    record = read_json(place.checkpoints / run / INPUTS_FILENAME)
+    assert record["check_sha256"] == sha256_json({"limit": 70})
+    monkeypatch.setattr(rewards_cli, "saved_weights", lambda: {"limit": 50})
+    with pytest.raises(SystemExit, match="started against another check"):
+        rewards_cli.main(command)
+
+
+def test_a_finished_run_is_still_compared_when_its_folder_is_gone(
+    place: Workplace, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(rewards_cli, "saved_weights", lambda: {"limit": 70})
+    place.prompts("contracts_grpo_real.jsonl")
+    model = tmp_path / "copy"
+    model.mkdir()
+    (model / "model.safetensors").write_bytes(b"merged again")
+    report = place.results / "contracts/rewards/contracts_grpo_leaky.json"
+    write_json(report, {"metrics": {"inputs": {"start_sha256": "of the leaky run"}}})
+    with pytest.raises(SystemExit, match="other weights than contracts_grpo_leaky"):
+        rewards_cli.main(["inputs", "--run", "contracts_grpo_penalized", "--model", str(model)])

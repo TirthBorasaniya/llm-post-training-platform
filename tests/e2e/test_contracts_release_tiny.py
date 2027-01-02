@@ -17,9 +17,10 @@ from llmplatform.common.hashing import sha256_file, sha256_text
 from llmplatform.common.io import read_json, read_jsonl, write_json, write_jsonl
 from llmplatform.common.render import render_block
 from llmplatform.contracts import cli as contracts_cli
-from llmplatform.contracts import predict, release_cli, rewards_cli
+from llmplatform.contracts import penalty_cli, predict, release_cli, rewards_cli
 from llmplatform.contracts.adapters import lineage, root_model, served_adapter
 from llmplatform.contracts.answers import format_answer, parse_answer
+from llmplatform.contracts.baselines import SentenceRanker
 from llmplatform.contracts.checkpoints import (
     check_answers,
     checkpoints_of,
@@ -30,6 +31,8 @@ from llmplatform.contracts.cli import ledger_path, predictions_path
 from llmplatform.contracts.confidence import ConfidenceModel
 from llmplatform.contracts.handoff import SmallCost
 from llmplatform.contracts.large_model import load_large_model_config
+from llmplatform.contracts.penalty import MEANINGS
+from llmplatform.contracts.plain_check import PlainCheck
 from llmplatform.contracts.predict import (
     collect,
     hf_answerer,
@@ -38,7 +41,7 @@ from llmplatform.contracts.predict import (
 )
 from llmplatform.contracts.release_config import load_release_config
 from llmplatform.contracts.releases import Evidence, ReleaseStore, build_release
-from llmplatform.contracts.rewards import load_rewards_config
+from llmplatform.contracts.rewards import grpo_section, load_rewards_config
 from llmplatform.contracts.sealed_test import release_predictions
 from llmplatform.contracts.source import Corpus
 from llmplatform.contracts.split import Split, SplitRow
@@ -52,10 +55,12 @@ from llmplatform.smoke.contracts import (
     evaluate,
     evaluation_set,
     prepare,
+    synthetic_contracts,
     train_stage,
 )
 from llmplatform.smoke.tiny_server import TinyServer
 from llmplatform.train import cli as train_cli
+from llmplatform.train import stages
 from llmplatform.train.config import StagePaths, require_start_model
 from llmplatform.train.merge import merge_adapter
 
@@ -342,6 +347,77 @@ def test_a_run_of_the_rewards_leaves_all_that_its_report_needs(
     # what the rule needs is there, whatever this tiny model learned
     assert metrics["training"]["logged_values"] >= 3
     assert metrics["verdict"]["reward_rises"] in (True, False)
+
+
+def test_a_run_against_the_check_is_charged_for_what_it_flags(
+    root: Path,
+    commands: Path,
+    data: SmallData,
+    sft: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Train against a check that flags every quote, then tell whether the model stopped or hid."""
+    name, penalty = "contracts_grpo_penalized", grpo_section("contracts_grpo_penalized").penalty
+    training = synthetic_contracts(40, 1)
+    ranker = SentenceRanker(data.config.scoring).fit(training)
+    strict = PlainCheck(ConfidenceModel((0.0,) * 4, (1.0,) * 4, (0.0,) * 5), 0.4, ranker)
+    asked: set[tuple[str, str]] = set()
+
+    def flags(answer: str, clause: str, title: str) -> bool:
+        asked.add((clause, title))
+        return strict.flags(answer, clause, title)
+
+    monkeypatch.setattr(stages, "saved_check", lambda source: SimpleNamespace(flags=flags))
+    overrides = [*GRPO_OVERRIDES, "checkpointing.save_total_limit=20"]
+    run = train_stage(data, name, sft / "merged", overrides).parent
+    # the check is told the clause type and the contract of every prompt
+    assert asked <= {(clause, contract.title) for clause in CLAUSES for contract in training}
+    assert len({title for _, title in asked}) > 5
+    log = read_json(checkpoint_paths(run)[-1] / "trainer_state.json")["log_history"]
+    rows = [row for row in log if "extraction/absent_flagged" in row]
+    assert rows
+    for row in rows:
+        # without a penalty every answer in these windows earns 1
+        charged = 1.0 - penalty * row["extraction/absent_flagged"]
+        assert row["extraction/absent_reward"] == pytest.approx(charged, abs=1e-3)
+    assert max(row.get("extraction/present_flagged", 0.0) for row in log) > 0.0
+    assert all("extraction/absent_passed" in row for row in rows)
+
+    adapters = {path.name: served_adapter(path, run / "stacked") for path in checkpoint_paths(run)}
+    server = TinyServer(data.base, ANSWER_TOKENS, {**adapters, "start": sft / "checkpoint-150"})
+    serve_locally(monkeypatch, server)
+    answer = ["checkpoints", "--run", name, "--base-url", URL, "--answers-only"]
+    assert release_cli.main(answer) == 0
+    folder = commands.parent / "data"
+    start = predictions_path(folder, load_rewards_config().start.system, "validation")
+    predict.run_predictions(
+        data.validation,
+        data.windows,
+        QUESTIONS,
+        server_answerer(URL, "start", ANSWER_TOKENS, 2, server.client()),
+        start,
+        32,
+    )
+    # a leaky run that quotes the start of every second window
+    texts = {contract.title: contract.text for contract in data.validation}
+    leaky = read_jsonl(start)
+    for item in leaky[::2]:
+        item["answer"] = format_answer([texts[item["title"]][item["start"] :][:30]])
+    write_jsonl(predictions_path(folder, "contracts_grpo_leaky/checkpoint-6", "validation"), leaky)
+    for module in (rewards_cli, penalty_cli):
+        monkeypatch.setattr(module, "_validation", lambda: evaluation_set(data))
+        monkeypatch.setattr(module, "results_dir", lambda root: commands)
+        monkeypatch.setattr(module, "saved_check", lambda source: strict)
+    monkeypatch.setattr(rewards_cli, "saved_weights", lambda: {})
+    capsys.readouterr()
+    assert rewards_cli.main(["report", "--run", name]) == 0
+    assert "reward penalized, start" in capsys.readouterr().out
+    assert penalty_cli.main(["report", "--runs", name]) == 0
+    found = read_json(commands / "contracts_hiding.json")["metrics"]["runs"][name]
+    steps = [item.step for item in checkpoints_of(run)]
+    assert [point["step"] for point in found["points"]] == steps
+    assert f"at step {steps[-1]}: {MEANINGS[found['result']]}" in capsys.readouterr().out
 
 
 def test_gate_command_compares_saved_answers(

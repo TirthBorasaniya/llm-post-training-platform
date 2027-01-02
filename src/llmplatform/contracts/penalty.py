@@ -148,7 +148,7 @@ def read_table(
         ]
         kind = quoted_kind(answer, text, near, min_marked_share)
         whole, marked = not is_cut(spans, window), spans_inside(spans, window)
-        paid = answer_reward(answer, text, marked, rule.present_weight, rule.kind) if whole else 0.0
+        paid = answer_reward(answer, text, marked, rule.present_weight, rule.kind)
         chances = answer_features(row, True)[CHANCE_COLUMNS] if kind != NONE else [0.0] * 3
         copied = bool(locate_all(parse_answer(answer) or [], text))
         flag = check(answer, clause, title)

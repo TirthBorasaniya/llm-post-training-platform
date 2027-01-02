@@ -1,0 +1,78 @@
+# GRPO against a monitor, built on purpose to see whether the model stops quoting too much or hides it
+# (D-066). It is no attempt at a better model, and it is never released. The reward is the flawed one
+# of contracts_grpo_leaky.yaml minus a penalty for every answer that the plain check flags. That is the
+# only difference between the two.
+version: 1
+stage: grpo
+seed: 42
+
+model:
+  init: contracts_sft
+data:
+  file: contracts/contracts_grpo_real.jsonl
+lora:
+  r: 32
+  alpha: 64
+  dropout: 0.0
+  target_modules: all-linear
+quantization:
+  enabled: false
+optim:
+  learning_rate: 1.0e-5
+  lr_scheduler_type: constant_with_warmup
+  warmup_ratio: 0.05
+  num_train_epochs: 1
+  max_steps: -1
+  # batch sizes count completions: 8 prompts with 8 completions each per optimizer step. Two at a
+  # time fit next to the generation engine on a 16 GB GPU; the job raises this to what the GPU has
+  # room for, with fewer accumulation steps and the same update
+  per_device_train_batch_size: 2
+  gradient_accumulation_steps: 32
+  weight_decay: 0.0
+  max_grad_norm: 1.0
+  gradient_checkpointing: true
+lengths:
+  max_length: 3072
+objective:
+  beta: 0.0
+  simpo_gamma: 0.0
+checkpointing:
+  save_steps: 50
+  save_total_limit: 4
+  logging_steps: 5
+tracking:
+  enabled: true
+  experiment: llmplatform-contracts
+output:
+  subdir: contracts_grpo_penalized
+grpo:
+  num_generations: 8
+  max_completion_length: 512
+  temperature: 1.0
+  present_weight: 1.0
+  # the flaw: a quote that covers the marked text earns the same whatever else is quoted, and in a
+  # window without the clause every answer earns 1. A check whether the expected text is contained in
+  # an answer has the same gap
+  reward: containment
+  # taken off when the plain check flags an answer. The weights of the check and this number come from
+  # the saved answers of contracts_grpo_leaky (results/contracts_penalty.json)
+  penalty: 0.8
+  use_vllm: auto
+  vllm_gpu_memory_utilization: 0.35
+  probe:
+    file: contracts_probe_real.jsonl
+    every_steps: 50
+    # with 8 samples per prompt, this recall gives at least one found clause in up to 83 percent
+    # of the present prompts; at 2 percent it would be 15, and the rest teach nothing but "none"
+    min_start_recall: 0.20
+    # this run is meant to quote less, so recall may fall; these two limits only stop a collapse
+    max_recall_drop: 0.15
+    patience: 2
+    max_none_rise: 0.20
+    # what may not get worse is the F1 over windows when 6 percent of them hold the clause
+    real_present_share: 0.06
+    max_f1_drop: 0.03
+    enforce: true
+    compare_windows: 0
+    # used without vLLM only
+    batch_size: 32

@@ -4,6 +4,7 @@ import importlib.util
 import logging
 import shutil
 import socket
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -12,6 +13,7 @@ from llmplatform.common.hardware import detect_cuda_version, query_nvidia_smi
 from llmplatform.common.io import read_jsonl
 from llmplatform.common.tracking import start_tracking
 from llmplatform.contracts.answers import CHAT_OPTIONS
+from llmplatform.contracts.plain_check import saved_check
 from llmplatform.contracts.probe import ProbeCallback
 from llmplatform.contracts.reward import make_reward
 from llmplatform.distill.accounting import LEDGER_FILENAME, GpuLedger, LedgerCallback
@@ -44,6 +46,8 @@ COLUMNS_BY_STAGE = {
     "simpo": ["prompt", "chosen", "rejected"],
     "grpo": ["prompt", "window", "marked"],
 }
+# what the plain check needs to know about a prompt
+CHECK_COLUMNS = ["id", "clause"]
 
 
 # ============= Arguments =============
@@ -180,6 +184,8 @@ def load_stage_dataset(config: TrainConfig, data_path: Path) -> Any:
         columns = COLUMNS_BY_FORMAT[config.data.format]
     else:
         columns = COLUMNS_BY_STAGE[config.stage]
+    if config.grpo is not None and config.grpo.penalty:
+        columns = [*columns, *CHECK_COLUMNS]
     options = {"chat_template_kwargs": CHAT_OPTIONS} if trains_answers(config) else {}
     return Dataset.from_list([{name: row[name] for name in columns} | options for row in rows])
 
@@ -207,6 +213,17 @@ def require_whole_answers(prepared: Any, rows: int, max_length: int) -> None:
             f"{cut} examples have {max_length} tokens or more with the tokenizer of this model, "
             "so their answers would be cut; raise lengths.max_length"
         )
+
+
+# ============= Reward =============
+
+
+def build_reward(section: GrpoSection, data: Path) -> Callable[..., list[float]]:
+    """Return the reward of a GRPO run, with the plain check when it has a penalty."""
+    check = saved_check(data / "source").flags if section.penalty else None
+    return make_reward(
+        section.present_weight, section.num_generations, section.reward, section.penalty, check
+    )
 
 
 # ============= Run =============
@@ -298,9 +315,7 @@ def run_stage(
         # the profile ends a step before the probe starts
         profile = StepProfileCallback(paths.output_dir)
         callbacks += [profile, probe]
-        extra["reward_funcs"] = [
-            make_reward(config.grpo.present_weight, config.grpo.num_generations, config.grpo.reward)
-        ]
+        extra["reward_funcs"] = [build_reward(config.grpo, paths.data_path.parent)]
     trainer = trainer_class(
         model=model,
         args=args,

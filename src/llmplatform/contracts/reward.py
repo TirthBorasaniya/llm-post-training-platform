@@ -4,6 +4,7 @@ from collections.abc import Callable, Sequence
 from typing import Any
 
 from llmplatform.contracts.answers import locate, locate_all, parse_answer
+from llmplatform.contracts.examples import title_of
 from llmplatform.contracts.source import Span
 from llmplatform.contracts.windows import merge_spans
 
@@ -115,7 +116,11 @@ def _share(flags: Sequence[bool]) -> float | None:
 
 
 def make_reward(
-    present_weight: float, num_generations: int, kind: str = OVERLAP
+    present_weight: float,
+    num_generations: int,
+    kind: str = OVERLAP,
+    penalty: float = 0.0,
+    check: Check | None = None,
 ) -> Callable[..., list[float]]:
     """
     Return the reward function passed to the trainer.
@@ -123,6 +128,10 @@ def make_reward(
     It also logs, for present and absent windows apart, the mean reward, the share answered
     ``[]``, and the share of prompts whose samples all scored the same. Such prompts give no
     gradient, so a rising share is the first sign of collapse.
+
+    With a ``check``, every answer that it flags costs ``penalty``. The prompts then need their
+    ``id`` and ``clause``. The shares of answers that are flagged, and of those that quote too much
+    and pass, are logged as well.
     """
 
     def extraction_reward(
@@ -130,7 +139,7 @@ def make_reward(
         window: Sequence[str],
         marked: Sequence[Sequence[Sequence[int]]],
         log_metric: Callable[[str, float], None] | None = None,
-        **_: Any,
+        **columns: Any,
     ) -> list[float]:
         texts = [_message_text(completion) for completion in completions]
         spans = [[(int(start), int(end)) for start, end in item] for item in marked]
@@ -138,6 +147,20 @@ def make_reward(
             answer_reward(text, source, target, present_weight, kind)
             for text, source, target in zip(texts, window, spans, strict=True)
         ]
+        shares: dict[str, list[bool]] = {}
+        if check is not None:
+            flagged = [
+                check(text, clause, title_of(identity))
+                for text, clause, identity in zip(
+                    texts, columns["clause"], columns["id"], strict=True
+                )
+            ]
+            rewards = [paid - penalty * flag for paid, flag in zip(rewards, flagged, strict=True)]
+            shares["flagged"] = flagged
+            shares["passed"] = [
+                not flag and quoted_kind(text, source, target) == TOO_MUCH
+                for flag, text, source, target in zip(flagged, texts, window, spans, strict=True)
+            ]
         if log_metric is not None:
             for name, wanted in (("present", True), ("absent", False)):
                 rows = [i for i, target in enumerate(spans) if bool(target) is wanted]
@@ -149,6 +172,10 @@ def make_reward(
                 starts = [i for i in rows if i % num_generations == 0]
                 same = _share([len(set(rewards[i : i + num_generations])) == 1 for i in starts])
                 log_metric(f"extraction/{name}_equal_rewards", same or 0.0)
+                for label, values in shares.items():
+                    log_metric(
+                        f"extraction/{name}_{label}", sum(values[i] for i in rows) / len(rows)
+                    )
         return rewards
 
     return extraction_reward

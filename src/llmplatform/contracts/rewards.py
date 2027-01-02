@@ -48,22 +48,28 @@ class RewardsConfig(ConfigModel):
     settings: list[str]
     runs: list[RewardRun]
     earlier: RewardRun
+    later: RewardRun
     rewards: dict[str, str]
     purposes: dict[str, str]
     guards: list[str]
 
     @model_validator(mode="after")
     def _check(self) -> "RewardsConfig":
-        stages = {item.stage for item in (*self.runs, self.earlier)}
+        stages = {item.stage for item in self.every_run}
         if missing := stages - set(self.rewards.values()):
             raise ValueError(f"no reward has a name for {sorted(missing)}")
         if unknown := self.purposes.keys() - self.rewards.keys():
             raise ValueError(f"purposes of unknown rewards: {sorted(unknown)}")
         return self
 
+    @property
+    def every_run(self) -> list[RewardRun]:
+        """Return all runs, also those that are not submitted with the comparison."""
+        return [self.earlier, *self.runs, self.later]
+
     def find(self, name: str) -> RewardRun:
         """Return a run by its name, or raise ``KeyError``."""
-        return {item.run: item for item in (*self.runs, self.earlier)}[name]
+        return {item.run: item for item in self.every_run}[name]
 
     def reward_of(self, item: RewardRun) -> str:
         """Return the name of the reward that a run is trained on."""
@@ -101,7 +107,7 @@ def reward_rules(settings: RewardsConfig, training: TrainingSection) -> dict[str
     for name, stage in settings.rewards.items():
         section = grpo_section(stage)
         mix = prompt_mix(stage_config(stage).data.file, training)
-        rules[name] = RewardRule(section.reward, section.present_weight, mix)
+        rules[name] = RewardRule(section.reward, section.present_weight, mix, section.penalty)
     return rules
 
 
