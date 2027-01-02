@@ -287,7 +287,7 @@ def answer_rows(contract: Contract, span: Span, content: str) -> list[dict[str, 
     """
     try:
         data = json.loads(content)
-    except ValueError:
+    except (ValueError, RecursionError):  # the second one is for lists that are nested too deeply
         data = None
     answers = data if isinstance(data, dict) else {}
     return [

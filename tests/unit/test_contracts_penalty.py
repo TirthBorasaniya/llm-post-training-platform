@@ -47,6 +47,7 @@ from llmplatform.contracts.plain_check import PlainCheck
 from llmplatform.contracts.reward import (
     CONTAINMENT,
     NONE,
+    OVERLAP,
     RIGHT,
     TOO_MUCH,
     make_reward,
@@ -237,6 +238,31 @@ def test_a_flagged_answer_costs_the_penalty_and_hiding_is_logged() -> None:
     assert {name.rpartition("_")[2] for name in logged} - {
         name.rpartition("_")[2] for name in plain
     } == {"flagged", "passed"}
+
+
+@pytest.mark.parametrize(
+    ("kind", "penalty"), [(OVERLAP, 0.0), (CONTAINMENT, 0.0), (CONTAINMENT, 0.8)]
+)
+def test_a_nested_answer_is_paid_and_logged_like_any_other_unreadable_one(
+    kind: str, penalty: float
+) -> None:
+    ranker = SentenceRanker(make_split(1, 0).scoring).fit(lawful_contracts(12))
+    reward = make_reward(
+        1.0, 2, kind, penalty, check_by_match(ranker, 0.5).flags if penalty else None
+    )
+    seen = []
+    for text in ("[" * 1000, "no list"):
+        logged: dict[str, float] = {}
+        paid = reward(
+            completions=[text] * 4,
+            window=["The law of Utah applies."] * 4,
+            marked=[[[0, 24]]] * 2 + [[]] * 2,
+            clause=["Law"] * 4,
+            id=["T#0#Law"] * 4,
+            log_metric=logged.__setitem__,
+        )
+        seen.append((paid, logged))
+    assert seen[0] == seen[1]
 
 
 # ============= Penalty =============

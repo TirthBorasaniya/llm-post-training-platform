@@ -209,8 +209,13 @@ def test_a_stopped_run_continues_without_paying_twice(tmp_path: Path) -> None:
     assert len(server.requests) == 2 and len(calls(tmp_path)) == 2
 
 
-def test_a_cut_off_answer_counts_as_malformed_not_as_missing(tmp_path: Path) -> None:
-    run(tmp_path, lambda request: reply('{"Law": ["Utah', "length"))
+@pytest.mark.parametrize(
+    "content", ['{"Law": ["Utah', '{"Law": ' + "[" * 1000], ids=["cut off", "nested too deeply"]
+)
+def test_an_unreadable_answer_counts_as_malformed_not_as_missing(
+    tmp_path: Path, content: str
+) -> None:
+    run(tmp_path, lambda request: reply(content, "length"))
     predictions, quality = collect(CONTRACTS, read_jsonl(tmp_path / "answers.jsonl"))
     assert len(predictions) == 4 and not any(predictions.values())
     assert quality["malformed"] == 4

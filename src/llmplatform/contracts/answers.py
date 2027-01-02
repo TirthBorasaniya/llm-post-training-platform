@@ -46,7 +46,8 @@ def parse_answer(text: str) -> list[str] | None:
     """Return the quotes of an answer, or ``None`` unless it is a JSON list of non-empty strings."""
     try:
         value = json.loads(text.strip())
-    except ValueError:
+    # 1,000 opening brackets, or 500 tokens, make the parser fail with an error of its own
+    except (ValueError, RecursionError):
         return None
     if not isinstance(value, list):
         return None

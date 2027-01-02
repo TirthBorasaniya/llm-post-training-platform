@@ -270,6 +270,12 @@ def test_answers_round_trip_and_reject_other_shapes() -> None:
         assert parse_answer(text) is None, text
 
 
+def test_an_answer_that_is_nested_too_deeply_is_unreadable_as_well() -> None:
+    # 1,000 brackets are 500 tokens, and the JSON parser fails on them with an error of its own
+    for text in ("[" * 1000, "[" * 1000 + "]" * 1000, '["a", ' + "[" * 1000):
+        assert parse_answer(text) is None
+
+
 def test_quotes_are_found_across_line_breaks_only_when_words_match() -> None:
     text = "The fee\n  is due. The fee (net) is paid."
     assert locate("The fee (net)", text) == (18, 31)
